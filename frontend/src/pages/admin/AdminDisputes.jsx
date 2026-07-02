@@ -129,7 +129,7 @@ const AdminDisputes = () => {
             onChange={(e) => setStatusFilter(e.target.value)}
             className="px-4 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-red-500 outline-none bg-white cursor-pointer"
           >
-            <option value="">All Statuses</option>
+            <option value="">All Status</option>
             <option value="open">Open</option>
             <option value="under_review">Under Review</option>
             <option value="resolved">Resolved</option>

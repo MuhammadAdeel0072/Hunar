@@ -33,20 +33,20 @@ const Register = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-gray-50">
+    <div className="min-h-screen flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 bg-gray-50">
       <div className="sm:mx-auto sm:w-full sm:max-w-md flex flex-col items-center">
         <div className="flex justify-center mb-6 items-center gap-2">
-          <div className="h-12 w-12 bg-green-600 rounded-xl flex items-center justify-center text-white font-extrabold text-3xl shadow-lg shadow-green-200">
+          <div className="h-12 w-12 bg-black rounded-xl flex items-center justify-center text-white font-extrabold text-3xl shadow-lg shadow-black/20">
             B
           </div>
           <span className="text-4xl font-black tracking-tight text-gray-900">
-            Bidzy<span className="text-green-600">.</span>
+            Bidzy.
           </span>
         </div>
       </div>
 
       <div className="mt-2 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white py-8 px-4 shadow-sm sm:rounded-2xl sm:px-10 border border-gray-200">
+        <div className="bg-white py-8 px-6 shadow-2xl shadow-black/5 rounded-3xl sm:px-10 border border-gray-200">
           <h2 className="text-center text-2xl font-extrabold text-gray-900 tracking-tight mb-6">
             Create a new account
           </h2>
