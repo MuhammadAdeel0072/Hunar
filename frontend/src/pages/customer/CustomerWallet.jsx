@@ -235,13 +235,13 @@ export const CustomerWallet = () => {
                   key={tx._id}
                   className="flex items-center justify-between p-4 border border-gray-100 rounded-xl hover:bg-gray-50 transition"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className={`p-2 rounded-full ${style.bg}`}>
+                  <div className="flex items-center gap-3 flex-1 min-w-0 pr-2">
+                    <div className={`p-2 rounded-full ${style.bg} shrink-0`}>
                       <Icon className={`h-4 w-4 ${style.color}`} />
                     </div>
-                    <div>
+                    <div className="flex-1 min-w-0">
                       <p className="text-sm font-semibold text-gray-900">{style.label}</p>
-                      <p className="text-xs text-gray-400 mt-0.5 max-w-xs truncate">
+                      <p className="text-xs text-gray-400 mt-0.5 truncate">
                         {tx.description}
                       </p>
                     </div>
