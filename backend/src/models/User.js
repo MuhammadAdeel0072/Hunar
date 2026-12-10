@@ -79,19 +79,18 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Pre-save hook to hash password with bcryptjs (skip if googleId exists or password is not modified)
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password') || this.googleId) {
-    return next();
+// Pre-save hook to hash password with bcryptjs.
+// Any changed, non-empty password is hashed regardless of auth provider, so a
+// Google-linked account can never store a plain-text password. Skipped when the
+// password is unchanged (no double hashing) or empty (e.g. Google-only accounts).
+userSchema.pre('save', async function () {
+  if (!this.isModified('password') || !this.password) {
+    return;
   }
 
-  try {
-    const salt = await bcrypt.genSalt(10);
-    this.password = await bcrypt.hash(this.password, salt);
-    next();
-  } catch (err) {
-    next(err);
-  }
+  // Errors from bcrypt reject this promise, which aborts the save
+  const salt = await bcrypt.genSalt(10);
+  this.password = await bcrypt.hash(this.password, salt);
 });
 
 // Method: comparePassword(candidatePassword)

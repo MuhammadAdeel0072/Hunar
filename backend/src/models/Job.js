@@ -96,11 +96,10 @@ jobSchema.index({ customerId: 1 });
 jobSchema.index({ status: 1 });
 
 // Pre-save hook — only set expiresAt when the document is first created
-jobSchema.pre('save', function (next) {
+jobSchema.pre('save', function () {
   if (this.isNew) {
     this.expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
   }
-  next();
 });
 
 const Job = mongoose.model('Job', jobSchema);
