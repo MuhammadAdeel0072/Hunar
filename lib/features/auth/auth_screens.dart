@@ -893,7 +893,18 @@ class _LoginState extends ConsumerState<LoginScreen> {
       } else {
         await repository.login(_phone.text, _pass.text);
       }
-      if (mounted) context.go('/home');
+      final user = FirebaseAuth.instance.currentUser;
+      final token = await user?.getIdTokenResult(true);
+      final claims = token?.claims;
+      final role = claims?['adminRole'] as String?;
+      final rawModules = claims?['adminModules'];
+      final modules = rawModules is List
+          ? rawModules.whereType<String>().toList()
+          : <String>[];
+      final hasAdminDashboard = role == 'superAdmin' ||
+          (role != null && modules.contains('dashboard'));
+      if (hasAdminDashboard) ref.invalidate(adminClaimsProvider);
+      if (mounted) context.go(hasAdminDashboard ? '/admin' : '/home');
     } on FirebaseAuthException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

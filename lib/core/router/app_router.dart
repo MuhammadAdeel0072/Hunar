@@ -5,6 +5,8 @@ import '../data/screen_catalogue.dart';
 import 'gallery.dart';
 import '../models/models.dart';
 import '../../features/admin/admin_screens.dart';
+import '../../features/admin/admin_login_screen.dart';
+import '../../features/admin/admin_device_transfer_screen.dart';
 import '../../features/auth/auth_screens.dart';
 import '../../features/home/home_screens.dart';
 import '../../features/location/location_picker.dart';
@@ -55,13 +57,23 @@ final appRouter = GoRouter(
     GoRoute(
         path: '/request/waiting/:id',
         builder: (_, s) => WaitingScreen(requestId: s.pathParameters['id']!)),
+    GoRoute(path: '/admin/login', builder: (_, __) => const AdminLoginScreen()),
     GoRoute(path: '/admin', builder: (_, __) => const AdminDashboardScreen()),
+    GoRoute(
+        path: '/admin/device-transfer',
+        builder: (_, __) => const AdminDeviceTransferScreen()),
     GoRoute(
         path: '/admin/approvals',
         builder: (_, __) => const AdminApprovalsScreen()),
     GoRoute(
         path: '/admin/payments',
         builder: (_, __) => const AdminPaymentsScreen()),
+    GoRoute(
+        path: '/admin/customers',
+        builder: (_, __) => const AdminCustomersScreen()),
+    GoRoute(
+        path: '/admin/requests',
+        builder: (_, __) => const AdminRequestsScreen()),
     GoRoute(
         path: '/screen/:id',
         builder: (c, s) {

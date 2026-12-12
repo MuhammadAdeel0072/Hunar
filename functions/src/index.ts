@@ -1,31 +1,283 @@
 import { initializeApp } from "firebase-admin/app";
-import { getFirestore, FieldValue, GeoPoint } from "firebase-admin/firestore";
+import { getFirestore, FieldValue, GeoPoint, Timestamp } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { getMessaging } from "firebase-admin/messaging";
+import { createHash, randomBytes } from "node:crypto";
 import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
 initializeApp();
 const db = getFirestore();
 
-/** Server-side permission check on EVERY admin call (SRS FR-ADM-M3). Hiding buttons in the app is never enough. */
-function requireModule(req: CallableRequest, module: string) {
+function requireAdmin(req: CallableRequest) {
   const t = req.auth?.token as any;
   if (!t?.adminRole) throw new HttpsError("permission-denied", "Admin only");
-  if (t.adminRole !== "superAdmin" && !(t.adminModules ?? []).includes(module)) {
-    audit(req, "denied:" + module, {}); // refused calls are logged (TC-ADM-02)
-    throw new HttpsError("permission-denied", "You do not have this module");
+  return t;
+}
+
+function requestedDeviceId(req: CallableRequest): string {
+  const value = (req.data as any)?.deviceId;
+  if (typeof value !== "string" || !/^[a-f0-9]{16}$/i.test(value)) {
+    throw new HttpsError("invalid-argument", "A valid Android device ID is required");
+  }
+  return value.toLowerCase();
+}
+
+async function requireDevice(req: CallableRequest) {
+  const deviceId = requestedDeviceId(req);
+  const uid = req.auth!.uid;
+  const device = await db.collection("adminDevices").doc(uid).get();
+  if (!device.exists) {
+    throw new HttpsError("failed-precondition", "This admin account has no enrolled device");
+  }
+  if (device.get("deviceId") !== deviceId) {
+    throw new HttpsError("failed-precondition", "Admin access is linked to another device. Transfer it from that device first.");
   }
 }
-function requireSuper(req: CallableRequest) {
-  if ((req.auth?.token as any)?.adminRole !== "superAdmin") throw new HttpsError("permission-denied", "SuperAdmin only");
+
+/** Every admin operation is role-checked and bound to the enrolled Android device. */
+async function requireModule(req: CallableRequest, module: string) {
+  const t = requireAdmin(req);
+  if (t.adminRole !== "superAdmin" && !(t.adminModules ?? []).includes(module)) {
+    await audit(req, "denied:" + module, {});
+    throw new HttpsError("permission-denied", "You do not have this module");
+  }
+  await requireDevice(req);
+}
+async function requireSuper(req: CallableRequest) {
+  if (requireAdmin(req).adminRole !== "superAdmin") {
+    throw new HttpsError("permission-denied", "SuperAdmin only");
+  }
+  await requireDevice(req);
 }
 async function audit(req: CallableRequest, action: string, data: object) {
   await db.collection("auditLog").add({ actorId: req.auth?.uid ?? null, actorRole: (req.auth?.token as any)?.adminRole ?? null, action, ...data, at: FieldValue.serverTimestamp() });
 }
 
+export const registerAdminDevice = onCall(async (req) => {
+  requireAdmin(req);
+  const deviceId = requestedDeviceId(req);
+  const uid = req.auth!.uid;
+  const ref = db.collection("adminDevices").doc(uid);
+  const outcome = await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists) {
+      transaction.create(ref, {
+        deviceId,
+        enrolledAt: FieldValue.serverTimestamp(),
+        lastSeenAt: FieldValue.serverTimestamp(),
+      });
+      return "enrolled";
+    }
+    if (snapshot.get("deviceId") !== deviceId) {
+      throw new HttpsError("failed-precondition", "Admin access is linked to another device. Transfer it from that device first.");
+    }
+    transaction.update(ref, { lastSeenAt: FieldValue.serverTimestamp() });
+    return "existing";
+  });
+  if (outcome === "enrolled") await audit(req, "admin.device.enroll", {});
+  return { enrolled: outcome === "enrolled" };
+});
+
+export const createAdminDeviceTransfer = onCall(async (req) => {
+  await requireModule(req, "dashboard");
+  const deviceId = requestedDeviceId(req);
+  const code = randomBytes(4).toString("hex").toUpperCase();
+  const expiresAt = Timestamp.fromMillis(Date.now() + 10 * 60 * 1000);
+  await db.collection("adminDeviceTransfers").doc(req.auth!.uid).set({
+    deviceId,
+    codeHash: createHash("sha256").update(code).digest("hex"),
+    expiresAt,
+    createdAt: FieldValue.serverTimestamp(),
+    usedAt: null,
+    attempts: 0,
+  });
+  await audit(req, "admin.device.transfer.created", {});
+  return { code, expiresAt: expiresAt.toDate().toISOString() };
+});
+
+export const transferAdminDevice = onCall(async (req) => {
+  requireAdmin(req);
+  const newDeviceId = requestedDeviceId(req);
+  const code = (req.data as any)?.code;
+  if (typeof code !== "string" || !/^[a-f0-9]{8}$/i.test(code)) {
+    throw new HttpsError("invalid-argument", "Enter the 8-character transfer code");
+  }
+  const uid = req.auth!.uid;
+  const deviceRef = db.collection("adminDevices").doc(uid);
+  const transferRef = db.collection("adminDeviceTransfers").doc(uid);
+  const codeHash = createHash("sha256").update(code.toUpperCase()).digest("hex");
+  const outcome = await db.runTransaction(async (transaction) => {
+    const [device, transfer] = await Promise.all([
+      transaction.get(deviceRef),
+      transaction.get(transferRef),
+    ]);
+    const transferData = transfer.data();
+    if (!device.exists || !transferData || transferData.usedAt) {
+      return "missing";
+    }
+    if (!(transferData.expiresAt instanceof Timestamp) ||
+        transferData.expiresAt.toMillis() <= Date.now()) {
+      return "expired";
+    }
+    if ((transferData.attempts ?? 0) >= 5) return "locked";
+    if (transferData.codeHash !== codeHash) {
+      const attempts = (transferData.attempts ?? 0) + 1;
+      transaction.update(transferRef, {
+        attempts,
+        ...(attempts >= 5 ? { lockedAt: FieldValue.serverTimestamp() } : {}),
+      });
+      return attempts >= 5 ? "locked" : "incorrect";
+    }
+    if (device.get("deviceId") === newDeviceId) {
+      return "same-device";
+    }
+    transaction.update(deviceRef, {
+      deviceId: newDeviceId,
+      transferredAt: FieldValue.serverTimestamp(),
+    });
+    transaction.update(transferRef, {
+      usedAt: FieldValue.serverTimestamp(),
+      newDeviceId,
+    });
+    return "transferred";
+  });
+  if (outcome === "missing") {
+    throw new HttpsError("failed-precondition", "No active device transfer is available");
+  }
+  if (outcome === "expired") {
+    throw new HttpsError("deadline-exceeded", "The transfer code expired. Create a new code on the old device.");
+  }
+  if (outcome === "locked") {
+    throw new HttpsError("resource-exhausted", "Too many incorrect codes. Create a new code on the old device.");
+  }
+  if (outcome === "incorrect") {
+    throw new HttpsError("permission-denied", "The transfer code is incorrect");
+  }
+  if (outcome === "same-device") {
+    throw new HttpsError("failed-precondition", "This device is already enrolled");
+  }
+  await audit(req, "admin.device.transfer.completed", {});
+  return { ok: true };
+});
+
+function hasModule(req: CallableRequest, module: string): boolean {
+  const t = req.auth!.token as any;
+  return t.adminRole === "superAdmin" || (t.adminModules ?? []).includes(module);
+}
+
+export const getAdminDashboard = onCall(async (req) => {
+  await requireModule(req, "dashboard");
+  const users = hasModule(req, "customers")
+    ? db.collection("users").count().get().then((result) => result.data().count)
+    : Promise.resolve(null);
+  const approvals = hasModule(req, "approvals")
+    ? db.collection("workers").where("status", "==", "under_review").count().get().then((result) => result.data().count)
+    : Promise.resolve(null);
+  const payments = hasModule(req, "payments")
+    ? db.collection("feePayments").where("status", "==", "pending").count().get().then((result) => result.data().count)
+    : Promise.resolve(null);
+  const requests = hasModule(req, "bookings")
+    ? db.collection("requests").orderBy("createdAt", "desc").limit(5).get().then((snapshot) =>
+        snapshot.docs.map((doc) => {
+          const data = doc.data();
+          return {
+            id: doc.id,
+            category: data.category ?? "Service",
+            proposedPrice: data.proposedPrice ?? 0,
+            status: data.status ?? "unknown",
+            notifiedCount: data.notifiedCount ?? 0,
+          };
+        }),
+      )
+    : Promise.resolve(null);
+  const approvedWorkers = hasModule(req, "approvals")
+    ? db.collection("workers").where("status", "==", "approved").count().get().then((result) => result.data().count)
+    : Promise.resolve(null);
+  const [userCount, workerCount, pendingApprovals, pendingPayments, recentRequests] = await Promise.all([
+    users,
+    approvedWorkers,
+    approvals,
+    payments,
+    requests,
+  ]);
+  return { users: userCount, approvedWorkers: workerCount, pendingApprovals, pendingPayments, recentRequests };
+});
+
+export const listPendingWorkers = onCall(async (req) => {
+  await requireModule(req, "approvals");
+  const snapshot = await db.collection("workers")
+    .where("status", "==", "under_review")
+    .orderBy("createdAt", "desc")
+    .limit(100)
+    .get();
+  return snapshot.docs.map((doc) => {
+    const data = doc.data();
+    return {
+      id: doc.id,
+      displayName: data.displayName ?? "",
+      mainTrade: data.mainTrade ?? "",
+      areaLabel: data.areaLabel ?? "",
+    };
+  });
+});
+
+export const listPendingPayments = onCall(async (req) => {
+  await requireModule(req, "payments");
+  const snapshot = await db.collection("feePayments")
+    .where("status", "==", "pending")
+    .orderBy("createdAt", "desc")
+    .limit(100)
+    .get();
+  return snapshot.docs.map((doc) => {
+    const data = doc.data();
+    return {
+      id: doc.id,
+      workerName: data.workerName ?? "",
+      amount: data.amount ?? 0,
+      method: data.method ?? "",
+      reference: data.reference ?? "",
+    };
+  });
+});
+
+export const listAdminCustomers = onCall(async (req) => {
+  await requireModule(req, "customers");
+  const snapshot = await db.collection("users")
+    .where("roles", "array-contains", "customer")
+    .limit(100)
+    .get();
+  return snapshot.docs.map((doc) => {
+    const data = doc.data();
+    return {
+      id: doc.id,
+      name: data.name ?? "",
+      email: data.email ?? "",
+      mobile: data.mobile ?? "",
+    };
+  });
+});
+
+export const listAdminRequests = onCall(async (req) => {
+  await requireModule(req, "bookings");
+  const snapshot = await db.collection("requests")
+    .orderBy("createdAt", "desc")
+    .limit(100)
+    .get();
+  return snapshot.docs.map((doc) => {
+    const data = doc.data();
+    return {
+      id: doc.id,
+      category: data.category ?? "Service",
+      status: data.status ?? "unknown",
+      description: data.description ?? "",
+      proposedPrice: data.proposedPrice ?? 0,
+    };
+  });
+});
+
 export const approveWorker = onCall(async (req) => {
-  requireModule(req, "approvals");
+  await requireModule(req, "approvals");
   const id = req.data.workerId as string;
   const w = (await db.collection("workers").doc(id).get()).data();
   if (!w) throw new HttpsError("not-found", "Worker not found");
@@ -36,14 +288,14 @@ export const approveWorker = onCall(async (req) => {
 });
 
 export const rejectWorker = onCall(async (req) => {
-  requireModule(req, "approvals");
+  await requireModule(req, "approvals");
   await db.collection("workers").doc(req.data.workerId).update({ status: "rejected", rejectReason: String(req.data.reason ?? "") });
   await audit(req, "worker.reject", { workerId: req.data.workerId });
   return { ok: true };
 });
 
 export const verifyPayment = onCall(async (req) => {
-  requireModule(req, "payments");
+  await requireModule(req, "payments");
   const ref = db.collection("feePayments").doc(req.data.paymentId);
   const p = (await ref.get()).data();
   if (!p) throw new HttpsError("not-found", "Payment not found");
@@ -54,7 +306,7 @@ export const verifyPayment = onCall(async (req) => {
 });
 
 export const rejectPayment = onCall(async (req) => {
-  requireModule(req, "payments");
+  await requireModule(req, "payments");
   const ref = db.collection("feePayments").doc(req.data.paymentId);
   await ref.update({ status: "rejected", reason: String(req.data.reason ?? ""), reviewerId: req.auth!.uid });
   await audit(req, "payment.reject", { paymentId: ref.id });
@@ -63,7 +315,7 @@ export const rejectPayment = onCall(async (req) => {
 
 /** SuperAdmin creates admin accounts and assigns modules (FR-ADM-M4). Roles live in custom claims. */
 export const setAdminRole = onCall(async (req) => {
-  requireSuper(req);
+  await requireSuper(req);
   const { uid, role, modules } = req.data as { uid: string; role: string; modules: string[] };
   await getAuth().setCustomUserClaims(uid, { adminRole: role, adminModules: modules });
   await audit(req, "admin.setRole", { uid, role, modules });

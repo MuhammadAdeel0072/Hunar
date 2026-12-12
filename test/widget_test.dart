@@ -7,6 +7,7 @@ import 'package:hunar_near_me/main.dart';
 import 'package:hunar_near_me/screens/scr_001_welcome.dart';
 import 'package:hunar_near_me/features/location/location_picker.dart';
 import 'package:hunar_near_me/features/auth/auth_screens.dart';
+import 'package:hunar_near_me/features/admin/admin_login_screen.dart';
 import 'package:hunar_near_me/screens/scr_173_video_call.dart';
 
 void main() {
@@ -21,6 +22,25 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scr001Welcome()));
     await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Welcome screen does not expose admin entry to regular users',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(home: WelcomeScreen()));
+    expect(find.text('Admin / Staff login'), findsNothing);
+  });
+
+  testWidgets('Admin login screen explains role-based access',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: AdminLoginScreen()),
+      ),
+    );
+    expect(find.text('Admin email'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.textContaining('regular customer account'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

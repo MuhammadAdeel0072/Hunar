@@ -126,12 +126,12 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 119 | Earnings | yes | todo |
 | 120 | Worker Reviews | yes | todo |
 | 121 | Profile Views | yes | todo |
-| 122 | Admin Sign-in with TOTP | yes | todo |
+| 122 | Admin Sign-in | yes | yes |
 | 123 | Admin Dashboard | yes | yes |
 | 124 | Live Map (Admin) | yes | todo |
 | 125 | Worker Approvals (Admin) | yes | yes |
 | 126 | Worker Review (Admin) | yes | todo |
-| 127 | Customers (Admin) | yes | todo |
+| 127 | Customers (Admin) | yes | yes |
 | 128 | Customer Detail (Admin) | yes | todo |
 | 129 | Categories (Admin) | yes | todo |
 | 130 | Category Editor (Admin) | yes | todo |
@@ -143,7 +143,7 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 136 | Fee Settings (Admin) | yes | todo |
 | 137 | Payment Review (Admin) | yes | yes |
 | 138 | Content and Branding (Admin) | yes | todo |
-| 139 | Requests and Bookings (Admin) | yes | todo |
+| 139 | Requests and Bookings (Admin) | yes | yes |
 | 140 | Review Moderation (Admin) | yes | todo |
 | 141 | Chat Moderation (Admin) | yes | todo |
 | 142 | Analytics (Admin) | yes | todo |

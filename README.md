@@ -55,9 +55,17 @@ Admin roles are Firebase **custom claims**. Nobody can grant themselves a role f
 ```js
 require('firebase-admin').auth().setCustomUserClaims('<UID>', { adminRole: 'superAdmin', adminModules: [] });
 ```
-3. Sign out and in again. After that, SuperAdmin creates other admins with the `setAdminRole` function
-   (role `operations`, `paymentsReviewer`, `supportAgent`, with modules such as `approvals`, `payments`, `customers`).
-4. Copy `android_snippets/MainActivity.kt` so Admin screens use FLAG_SECURE (no screenshots).
+3. Sign out and back in through the app's regular **Login** using the verified, dedicated admin
+   email and password. Accounts with the admin dashboard claim open `/admin`; regular accounts go
+   to the customer app and never see an admin entry on the welcome screen.
+4. After that, SuperAdmin creates other admins with the `setAdminRole` function
+   (role `operations`, `paymentsReviewer`, `supportAgent`, with modules such as `dashboard`,
+   `approvals`, `payments`, `customers`, and `bookings`).
+5. Copy `android_snippets/MainActivity.kt` so Admin screens use FLAG_SECURE (no screenshots).
+
+The in-app admin dashboard currently provides live Firebase overview counts, worker approvals,
+payment review, customer listing, and service-request listing. Each section is separately
+permission-gated; assigning a module claim is not the same as implementing every SRS admin screen.
 
 ## 5. How SRS features map to Firebase
 | SRS | Firebase |
