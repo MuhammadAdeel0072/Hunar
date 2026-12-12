@@ -62,7 +62,10 @@ class Bx extends StatelessWidget {
       final a = (grad![0] as num).toDouble();
       final cols = [for (final c in grad!.sublist(1)) Color(c as int)];
       final al = <double, List<Alignment>>{180: [Alignment.topCenter, Alignment.bottomCenter], 135: [Alignment.topLeft, Alignment.bottomRight], 90: [Alignment.centerLeft, Alignment.centerRight], 0: [Alignment.bottomCenter, Alignment.topCenter]}[a] ?? [Alignment.topLeft, Alignment.bottomRight];
-      g = LinearGradient(begin: al[0], end: al[1], colors: cols);
+      if (cols.length == 1) cols.add(cols.single);
+      if (cols.length >= 2) {
+        g = LinearGradient(begin: al[0], end: al[1], colors: cols);
+      }
     }
     final deco = BoxDecoration(
       color: bg == null ? null : Color(bg!), gradient: g, borderRadius: r == null ? null : _br(r!), border: border,
@@ -177,9 +180,21 @@ Widget Ctr(Widget child) => Center(heightFactor: 1, child: child);
 Widget Al(String a, Widget child) => Align(alignment: a == 'end' ? Alignment.centerRight : (a == 'center' ? Alignment.center : Alignment.centerLeft), child: child);
 
 /// SVG icon / illustration. w/h null = fill the parent (used for map backgrounds).
-Widget Sv(String svg, {double? w, double? h}) => (w == null || h == null)
-    ? SizedBox.expand(child: SvgPicture.string(svg, fit: BoxFit.cover))
-    : SvgPicture.string(svg, width: w, height: h);
+Widget Sv(String svg, {double? w, double? h}) {
+  if (w != null && h != null) {
+    return SvgPicture.string(svg, width: w, height: h);
+  }
+  return Builder(
+    builder: (context) {
+      final size = MediaQuery.sizeOf(context);
+      return SizedBox(
+        width: size.width,
+        height: size.height,
+        child: SvgPicture.string(svg, fit: BoxFit.cover),
+      );
+    },
+  );
+}
 
 Widget Img(String asset, {double? w, double? h, String fit = 'cover', double ay = 0}) => Image.asset(
       asset, width: w, height: h, fit: fit == 'cover' ? BoxFit.cover : (fit == 'w' ? BoxFit.fitWidth : BoxFit.contain), alignment: Alignment(0, ay));

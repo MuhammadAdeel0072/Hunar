@@ -12,6 +12,13 @@ import '../../core/widgets/widgets.dart';
 const _googleMapsConfigured =
     bool.fromEnvironment('GOOGLE_MAPS_CONFIGURED', defaultValue: false);
 
+class _PlaceSuggestion {
+  const _PlaceSuggestion({required this.label, required this.point});
+
+  final String label;
+  final LatLng point;
+}
+
 /// SCR-023 Location picker (open map-based selection, SRS CR-01 / FR-LOC-01..09).
 /// Any point in Pakistan can be chosen. If no address exists (village), the pin is kept
 /// and flagged "address unverified" (FR-LOC-06).
@@ -28,8 +35,11 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   LatLng _center = _johar;
   String _address = '', _area = '';
   bool _verified = true, _loading = false;
+  bool _searching = false;
+  bool _showCurrentLocation = false;
   double? _accuracy;
   final _search = TextEditingController(), _note = TextEditingController();
+  List<_PlaceSuggestion> _searchResults = [];
 
   static const shortcuts = {
     'Johar Town': LatLng(31.4697, 74.2728),
@@ -37,6 +47,26 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
     'Gulberg': LatLng(31.5204, 74.3587),
     'F-7': LatLng(33.7215, 73.0540),
   };
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = ref.read(selectedLocationProvider);
+    if (saved != null) {
+      _center = LatLng(saved.lat, saved.lng);
+      _address = saved.address;
+      _area = saved.areaLabel;
+      _note.text = saved.landmark;
+      _verified = saved.verified;
+    }
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _note.dispose();
+    super.dispose();
+  }
 
   Future<void> _reverse() async {
     setState(() => _loading = true);
@@ -60,37 +90,100 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
-  Future<void> _searchPlace(String q) async {
-    if (q.trim().isEmpty) return;
+  Future<void> _searchPlace(String query) async {
+    final q = query.trim();
+    if (q.isEmpty || _searching) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _searching = true;
+      _searchResults = [];
+    });
     try {
-      final r = await locationFromAddress('$q, Pakistan');
-      if (r.isEmpty) return;
-      _move(LatLng(r.first.latitude, r.first.longitude));
-    } catch (_) {
-      if (mounted)
+      final address = q.toLowerCase().contains('pakistan') ? q : '$q, Pakistan';
+      final locations = await locationFromAddress(address);
+      final matches = locations
+          .where((location) =>
+              location.latitude >= 23.5 &&
+              location.latitude <= 37.2 &&
+              location.longitude >= 60.8 &&
+              location.longitude <= 77.9)
+          .take(5);
+      final suggestions = await Future.wait(matches.map((location) async {
+        final placemarks = await placemarkFromCoordinates(
+            location.latitude, location.longitude);
+        final placemark = placemarks.isEmpty ? null : placemarks.first;
+        final parts = [
+          placemark?.name,
+          placemark?.street,
+          placemark?.subLocality,
+          placemark?.locality,
+          placemark?.administrativeArea,
+        ].whereType<String>().where((part) => part.trim().isNotEmpty).toSet();
+        return _PlaceSuggestion(
+          label: parts.isEmpty
+              ? '${location.latitude.toStringAsFixed(5)}, ${location.longitude.toStringAsFixed(5)}'
+              : parts.join(', '),
+          point: LatLng(location.latitude, location.longitude),
+        );
+      }));
+      if (!mounted) return;
+      if (suggestions.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('Place not found. Move the pin on the map instead.')));
+            content: Text('No places found in Pakistan. Try another search.')));
+        return;
+      }
+      setState(() => _searchResults = suggestions);
+    } catch (error) {
+      debugPrint('Place search failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not search this place. Please try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _searching = false);
     }
   }
 
+  void _selectSuggestion(_PlaceSuggestion suggestion) {
+    setState(() {
+      _search.text = suggestion.label;
+      _searchResults = [];
+    });
+    _move(suggestion.point);
+  }
+
   Future<void> _useGps() async {
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied)
-      perm = await Geolocator.requestPermission();
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
-      if (mounted)
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text(
+                  'Location permission denied. Search a place or move the pin.')));
+        }
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+          locationSettings:
+              const LocationSettings(accuracy: LocationAccuracy.high));
+      if (!mounted) return;
+      setState(() {
+        _accuracy = pos.accuracy;
+        _showCurrentLocation = true;
+      });
+      _move(LatLng(pos.latitude, pos.longitude));
+    } catch (error) {
+      debugPrint('Current location lookup failed: $error');
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text(
-                'Location permission denied. Search a place or move the pin.')));
-      return;
+                'Could not get your location. Search for a place or move the map pin.')));
+      }
     }
-    final pos = await Geolocator.getCurrentPosition(
-        locationSettings:
-            const LocationSettings(accuracy: LocationAccuracy.high));
-    _accuracy = pos.accuracy;
-    _move(LatLng(pos.latitude, pos.longitude));
   }
 
   void _move(LatLng ll) {
@@ -126,12 +219,12 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
               if (_googleMapsConfigured)
                 GoogleMap(
                   initialCameraPosition:
-                      const CameraPosition(target: _johar, zoom: 15),
+                      CameraPosition(target: _center, zoom: 15),
                   minMaxZoomPreference: const MinMaxZoomPreference(4, 20),
                   cameraTargetBounds: CameraTargetBounds(LatLngBounds(
                       southwest: const LatLng(23.5, 60.8),
                       northeast: const LatLng(37.2, 77.9))),
-                  myLocationEnabled: false,
+                  myLocationEnabled: _showCurrentLocation,
                   myLocationButtonEnabled: false,
                   zoomControlsEnabled: false,
                   mapToolbarEnabled: false,
@@ -153,7 +246,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                         size: 52, color: AppColors.primary),
                     SizedBox(height: 12),
                     Text(
-                        'Map is not configured yet. Search for a place or choose a saved area below.',
+                        'Google map is unavailable until its Android Maps key is configured. You can still search for a place and choose a result.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             color: AppColors.textSecondary, fontSize: 14)),
@@ -179,14 +272,61 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                             controller: _search,
                             textInputAction: TextInputAction.search,
                             onSubmitted: _searchPlace,
+                            onChanged: (_) {
+                              if (_searchResults.isNotEmpty) {
+                                setState(() => _searchResults = []);
+                              }
+                            },
                             decoration: InputDecoration(
                                 hintText: 'Search any place in Pakistan',
                                 prefixIcon: const Icon(Icons.search),
+                                suffixIcon: IconButton(
+                                  tooltip: 'Search places',
+                                  onPressed: _searching
+                                      ? null
+                                      : () => _searchPlace(_search.text),
+                                  icon: _searching
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2))
+                                      : const Icon(Icons.arrow_forward),
+                                ),
                                 border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(26),
                                     borderSide: BorderSide.none)),
                           ),
                         ),
+                        if (_searchResults.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Material(
+                            elevation: 4,
+                            borderRadius: BorderRadius.circular(16),
+                            clipBehavior: Clip.antiAlias,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 240),
+                              child: ListView.separated(
+                                shrinkWrap: true,
+                                itemCount: _searchResults.length,
+                                separatorBuilder: (_, __) =>
+                                    const Divider(height: 1),
+                                itemBuilder: (context, index) {
+                                  final result = _searchResults[index];
+                                  return ListTile(
+                                    dense: true,
+                                    leading: const Icon(Icons.location_on,
+                                        color: AppColors.primary),
+                                    title: Text(result.label,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis),
+                                    onTap: () => _selectSuggestion(result),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         Wrap(spacing: 8, children: [
                           for (final e in shortcuts.entries)
