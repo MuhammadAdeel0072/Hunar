@@ -1,0 +1,12 @@
+<!-- Put inside <manifest> in android/app/src/main/AndroidManifest.xml -->
+<uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<!-- Background location only for live tracking during an active booking (add later, needs Play declaration):
+<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/> -->
+
+<!-- Put inside <application> -->
+<meta-data android:name="com.google.android.geo.API_KEY" android:value="${MAPS_API_KEY}"/>
+<!-- Set MAPS_API_KEY in android/local.properties; enable the map with
+     --dart-define=GOOGLE_MAPS_CONFIGURED=true after adding a valid key. -->

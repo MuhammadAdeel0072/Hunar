@@ -1,0 +1,85 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import '../../screens/screen_registry.dart';
+import '../data/screen_catalogue.dart';
+import 'gallery.dart';
+import '../models/models.dart';
+import '../../features/admin/admin_screens.dart';
+import '../../features/auth/auth_screens.dart';
+import '../../features/home/home_screens.dart';
+import '../../features/location/location_picker.dart';
+import '../../features/request/request_screens.dart';
+
+/// Built screens have real routes. Every other SCR id opens /screen/:id (placeholder)
+/// so navigation never breaks while you build the remaining screens (docs/SCREEN_MAP.md).
+/// true = app opens on a list of all 176 screens (for review). false = opens on Welcome.
+const kBrowseAllScreens = false;
+
+final appRouter = GoRouter(
+  initialLocation: kBrowseAllScreens ? '/gallery' : '/',
+  routes: [
+    GoRoute(path: '/', builder: (_, __) => const WelcomeScreen()),
+    GoRoute(path: '/gallery', builder: (_, __) => const ScreenGallery()),
+    GoRoute(
+        path: '/choose-service',
+        builder: (_, __) => const ChooseServiceScreen()),
+    GoRoute(
+        path: '/signup/:role',
+        builder: (_, s) => SignupScreen(role: s.pathParameters['role']!)),
+    GoRoute(
+        path: '/otp',
+        builder: (_, s) => OtpScreen(data: s.extra as SignupData)),
+    GoRoute(
+        path: '/login',
+        builder: (_, state) =>
+            LoginScreen(initialPhone: state.extra as String? ?? '')),
+    GoRoute(path: '/home', builder: (_, __) => const HomeScreen()),
+    GoRoute(path: '/search', builder: (_, __) => const SearchScreen()),
+    GoRoute(
+        path: '/location-picker',
+        builder: (_, s) =>
+            LocationPickerScreen(returnTo: s.uri.queryParameters['returnTo'])),
+    GoRoute(
+        path: '/request/new', builder: (_, __) => const CreateRequestScreen()),
+    GoRoute(path: '/request/price', builder: (_, __) => const PriceScreen()),
+    GoRoute(
+        path: '/request/waiting/:id',
+        builder: (_, s) => WaitingScreen(requestId: s.pathParameters['id']!)),
+    GoRoute(path: '/admin', builder: (_, __) => const AdminDashboardScreen()),
+    GoRoute(
+        path: '/admin/approvals',
+        builder: (_, __) => const AdminApprovalsScreen()),
+    GoRoute(
+        path: '/admin/payments',
+        builder: (_, __) => const AdminPaymentsScreen()),
+    GoRoute(
+        path: '/screen/:id',
+        builder: (c, s) {
+          final id = int.parse(s.pathParameters['id']!);
+          final b = screenBuilders[id];
+          return b != null ? b(c) : PlaceholderScreen(id: id);
+        }),
+  ],
+);
+
+class PlaceholderScreen extends StatelessWidget {
+  const PlaceholderScreen({super.key, required this.id});
+  final int id;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text('SCR-${id.toString().padLeft(3, '0')}')),
+        body: Center(
+            child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(screenCatalogue[id] ?? 'Unknown screen',
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w700),
+                      textAlign: TextAlign.center),
+                  const SizedBox(height: 8),
+                  const Text(
+                      'This screen is designed in the prototype but not built in code yet.',
+                      textAlign: TextAlign.center),
+                ]))),
+      );
+}

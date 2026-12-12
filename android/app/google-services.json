@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "392060917803",
+    "project_id": "hunar-near-me",
+    "storage_bucket": "hunar-near-me.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:392060917803:android:a6d974448347c2ba34326e",
+        "android_client_info": {
+          "package_name": "pk.hunarnearme.hunar_near_me"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDw-dogb9zqOLBPzyCYBgzrihIk-kqDah8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
