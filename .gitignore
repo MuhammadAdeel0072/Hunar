@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Dependencies
 node_modules/
 functions/node_modules/
@@ -58,3 +59,17 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+=======
+node_modules/
+.next/
+dist/
+.dart_tool/
+.flutter-plugins*
+build/
+.gradle/
+.env
+.env.local
+uploads/
+coverage/
+*.log
+>>>>>>> e2f7e6373ac07e15e3901f995144c879e6d2b01b

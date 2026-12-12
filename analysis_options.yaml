@@ -13,6 +13,14 @@ analyzer:
   exclude:
     - build/**
     - android/**
+<<<<<<< HEAD
+=======
+    - ios/**
+    - web/**
+    - windows/**
+    - macos/**
+    - linux/**
+>>>>>>> e2f7e6373ac07e15e3901f995144c879e6d2b01b
 
 linter:
   # The lint rules applied to this project can be customized in the
