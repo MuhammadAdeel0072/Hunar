@@ -2,19 +2,22 @@
  * Reusable Login Form
  *
  * Props: role ('customer'|'provider'|'admin'), onSuccess
- * Uses React Hook Form, calls appropriate auth service
+ * Uses React Hook Form, calls the appropriate auth service.
  */
 import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { Mail, Lock, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import useAuthStore from '@store/auth/authStore.js';
 import * as customerAuth from '@services/auth/customerAuth.service.js';
 import * as providerAuth from '@services/auth/providerAuth.service.js';
 import * as adminAuth from '@services/auth/adminAuth.service.js';
 
+const ROLE_LABEL = { customer: 'customer', provider: 'professional', admin: 'admin' };
+
 export const LoginForm = ({ role, onSuccess }) => {
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const { setAuth } = useAuthStore();
   const {
     register,
@@ -48,63 +51,54 @@ export const LoginForm = ({ role, onSuccess }) => {
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Email Address</label>
-        <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-            <Mail className="h-5 w-5" />
-          </span>
-          <input
-            type="email"
-            placeholder="you@example.com"
-            {...register('email', {
-              required: 'Email is required',
-              pattern: { value: /^\S+@\S+$/i, message: 'Invalid email address' },
-            })}
-            className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-              errors.email ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-            }`}
-          />
-        </div>
-        {errors.email && <p className="mt-1 text-xs text-red-600">{errors.email.message}</p>}
+        <label htmlFor="login-email" className="label">Email address</label>
+        <input
+          id="login-email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          {...register('email', {
+            required: 'Email is required',
+            pattern: { value: /^\S+@\S+\.\S+$/i, message: 'Enter a valid email address' },
+          })}
+          className={`input ${errors.email ? 'input-error' : ''}`}
+        />
+        {errors.email && <p className="field-error">{errors.email.message}</p>}
       </div>
 
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+        <label htmlFor="login-password" className="label">Password</label>
         <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-            <Lock className="h-5 w-5" />
-          </span>
           <input
-            type="password"
-            placeholder="••••••••"
+            id="login-password"
+            type={showPassword ? 'text' : 'password'}
+            autoComplete="current-password"
+            placeholder="Enter your password"
             {...register('password', {
               required: 'Password is required',
               minLength: { value: 6, message: 'Password must be at least 6 characters' },
             })}
-            className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-              errors.password ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-            }`}
+            className={`input pr-10 ${errors.password ? 'input-error' : ''}`}
           />
+          <button
+            type="button"
+            onClick={() => setShowPassword((s) => !s)}
+            className="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-gray-600"
+            aria-label={showPassword ? 'Hide password' : 'Show password'}
+          >
+            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
         </div>
-        {errors.password && <p className="mt-1 text-xs text-red-600">{errors.password.message}</p>}
+        {errors.password && <p className="field-error">{errors.password.message}</p>}
       </div>
 
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed transition duration-150"
-      >
-        {loading ? (
-          <Loader2 className="h-5 w-5 animate-spin" />
-        ) : (
-          `Sign In as ${role.charAt(0).toUpperCase() + role.slice(1)}`
-        )}
+      <button type="submit" disabled={loading} className="btn-primary w-full py-2.5">
+        {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : `Sign in as ${ROLE_LABEL[role] || role}`}
       </button>
     </form>
   );
 };
 
 export default LoginForm;
-

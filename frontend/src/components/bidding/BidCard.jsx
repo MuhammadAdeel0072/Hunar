@@ -7,6 +7,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Star, CheckCircle, Clock, Check, X } from 'lucide-react';
+import { formatCurrency } from '../../utils/formatters.js';
 
 export const BidCard = ({ bid, onAccept, onReject, isCustomer }) => {
   const { providerSnapshot, price, message, eta, status } = bid;
@@ -56,10 +57,10 @@ export const BidCard = ({ bid, onAccept, onReject, isCustomer }) => {
       <div className="flex flex-row md:flex-col items-end justify-between w-full md:w-auto border-t md:border-t-0 pt-3 md:pt-0 gap-4">
         <div className="text-left md:text-right">
           <p className="text-xs text-gray-400 font-semibold tracking-wider uppercase">Bid Amount</p>
-          <p className="text-2xl font-black text-green-600">₹{price}</p>
+          <p className="text-2xl font-black text-green-600">{formatCurrency(price)}</p>
           {isCustomer && status === 'pending' && (
             <div className="mt-1 text-[10px] text-gray-400 font-medium leading-tight">
-              <div>Total Hold: <span className="font-bold text-gray-700">₹{Math.round(price * 1.15)}</span></div>
+              <div>Total Hold: <span className="font-bold text-gray-700">{formatCurrency(Math.round(price * 1.15))}</span></div>
               <div>(Includes 10% deposit + 5% fee)</div>
             </div>
           )}

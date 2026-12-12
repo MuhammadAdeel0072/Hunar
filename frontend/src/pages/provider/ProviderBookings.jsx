@@ -5,6 +5,7 @@ import useBookingStore from '../../store/bookings/bookingStore.js';
 import useSocket from '../../hooks/useSocket.js';
 import Spinner from '../../components/common/Spinner.jsx';
 import { CheckCircle, Clock, XCircle, MapPin, ChevronRight } from 'lucide-react';
+import { formatCurrency } from '../../utils/formatters.js';
 
 const STATUS_STYLES = {
   active: { label: 'Active', color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200', icon: Clock },
@@ -121,7 +122,7 @@ export const ProviderBookings = () => {
                     </span>
                     <span>•</span>
                     <span>
-                      {new Date(booking.createdAt).toLocaleString('en-IN', {
+                      {new Date(booking.createdAt).toLocaleString('en-GB', {
                         day: '2-digit', month: 'short', year: 'numeric',
                         hour: '2-digit', minute: '2-digit'
                       })}
@@ -139,7 +140,7 @@ export const ProviderBookings = () => {
                 </div>
 
                 <div className="flex flex-col items-end shrink-0">
-                  <p className="text-xl font-black text-green-700">₹{booking.basePrice}</p>
+                  <p className="text-xl font-black text-green-700">{formatCurrency(booking.basePrice)}</p>
                   <p className="text-xs text-gray-400 font-semibold mt-0.5">Your Earnings</p>
                   <ChevronRight className="h-5 w-5 text-gray-300 mt-2" />
                 </div>

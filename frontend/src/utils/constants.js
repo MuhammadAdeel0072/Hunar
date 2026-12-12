@@ -22,10 +22,26 @@ export const SERVICE_CATEGORIES = [
   'Other',
 ];
 
+/** Specialities a professional can register with (stored lower-cased). */
+export const PROVIDER_SPECIALITIES = [
+  'Electrician',
+  'Plumber',
+  'AC Repair',
+  'Cleaning',
+  'Appliance Repair',
+  'Carpentry',
+  'Painter',
+  'Barber',
+  'RO Service',
+  'Pest Control',
+  'CCTV & Security',
+  'Shifting & Moving',
+];
+
 export const URGENCY_OPTIONS = [
-  { value: 'immediate', label: '🔴 Immediate' },
-  { value: 'today', label: '🟡 Today' },
-  { value: 'scheduled', label: '🟢 Scheduled' },
+  { value: 'immediate', label: 'Immediate' },
+  { value: 'today', label: 'Today' },
+  { value: 'scheduled', label: 'Scheduled' },
 ];
 
 export const ROLES = { CUSTOMER: 'customer', PROVIDER: 'provider', ADMIN: 'admin' };

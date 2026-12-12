@@ -15,6 +15,7 @@ import { JOB_STATUS, BID_STATUS } from '../../config/constants.js';
 import { successResponse, errorResponse } from '../../utils/response.js';
 import { getIO } from '../../config/socket.js';
 import { createBooking } from '../../services/bookings/booking.service.js';
+import { formatMoney } from '../../utils/money.js';
 
 export const submitBid = async (req, res, next) => {
   const { jobId, price, message, eta } = req.body;
@@ -142,7 +143,7 @@ export const acceptBid = async (req, res, next) => {
       if (bookingErr.code === 'INSUFFICIENT_BALANCE') {
         return errorResponse(
           res,
-          `Insufficient wallet balance. Required: ₹${bookingErr.required}, Available: ₹${bookingErr.available}`,
+          `Insufficient wallet balance. Required: ${formatMoney(bookingErr.required)}, Available: ${formatMoney(bookingErr.available)}`,
           400
         );
       }

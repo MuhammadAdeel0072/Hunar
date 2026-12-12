@@ -13,6 +13,7 @@ import * as disputeService from '../../services/disputes/dispute.service.js';
 import Spinner from '../../components/common/Spinner.jsx';
 import { ShieldAlert, Clock, CheckCircle, Info, ChevronRight, Gavel } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { formatCurrency } from '../../utils/formatters.js';
 
 const STATUS_CONFIG = {
   open: { label: 'Open', color: 'text-red-700 bg-red-50 border-red-200', icon: ShieldAlert },
@@ -107,7 +108,7 @@ const DisputesList = () => {
                   <div className="flex items-center justify-between sm:justify-end gap-4 sm:min-w-[120px]">
                     <div className="text-left sm:text-right">
                       <p className="text-xs text-gray-400 font-semibold uppercase tracking-wider">Amount</p>
-                      <p className="font-black text-gray-900">₹{booking?.totalAmount || 0}</p>
+                      <p className="font-black text-gray-900">{formatCurrency(booking?.totalAmount || 0)}</p>
                     </div>
                     <ChevronRight className="h-5 w-5 text-gray-300" />
                   </div>

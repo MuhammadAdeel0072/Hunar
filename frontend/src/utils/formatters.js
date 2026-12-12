@@ -1,48 +1,67 @@
 /**
  * Formatting Utility Functions
  *
- * Responsibilities:
- *  - formatCurrency(amount) — Format as Indian Rupees: ₹1,000
- *  - formatDate(date) — Human-readable date: "Jun 22, 2026"
- *  - formatTimeAgo(date) — Relative time: "2 hours ago"
- *  - formatDistance(km) — "1.2 km away"
- *  - formatRating(rating) — "4.5"
+ *  - formatCurrency(amount) — "Rs 1,000" (currency configured in config/app.js)
+ *  - formatDate(date)       — "22 Jun 2026"
+ *  - formatDateTime(date)   — "22 Jun 2026, 14:05"
+ *  - formatTimeAgo(date)    — "2 hours ago"
+ *  - formatDistance(km)     — "1.2 km away"
  */
 
-/**
- * formatCurrency — Indian Rupee format
- * @param {number} amount
- * @returns {string}
- */
-export const formatCurrency = (amount) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
+import { CURRENCY, LOCALE } from '../config/app.js';
+
+const numberFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
 /**
- * formatDate
- * @param {string|Date} date
- * @returns {string}
+ * formatCurrency
+ * @param {number|string} amount
+ * @param {{ sign?: boolean }} [options] — sign: prefix "+" for positive amounts
  */
-export const formatDate = (date) =>
-  new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(date));
-
-/**
- * formatTimeAgo — relative time
- * @param {string|Date} date
- * @returns {string}
- */
-export const formatTimeAgo = (date) => {
-  // TODO: Implement relative time calculation
-  return '';
+export const formatCurrency = (amount, { sign = false } = {}) => {
+  const value = Number(amount) || 0;
+  const prefix = sign && value > 0 ? '+' : value < 0 ? '-' : '';
+  return `${prefix}${CURRENCY.symbol} ${numberFormatter.format(Math.abs(value))}`;
 };
 
-/**
- * formatDistance
- * @param {number} km
- * @returns {string}
- */
+/** Compact currency for chart axes: Rs 1.2k */
+export const formatCurrencyCompact = (amount) => {
+  const value = Number(amount) || 0;
+  const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  return `${CURRENCY.symbol} ${compact}`;
+};
+
+export const formatDate = (date) => {
+  if (!date) return '—';
+  return new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(date));
+};
+
+export const formatDateTime = (date) => {
+  if (!date) return '—';
+  return new Intl.DateTimeFormat(LOCALE, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(new Date(date));
+};
+
+export const formatTimeAgo = (date) => {
+  if (!date) return '';
+  const seconds = Math.round((Date.now() - new Date(date).getTime()) / 1000);
+  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+  const units = [
+    ['year', 31536000], ['month', 2592000], ['week', 604800],
+    ['day', 86400], ['hour', 3600], ['minute', 60],
+  ];
+  for (const [unit, secs] of units) {
+    if (Math.abs(seconds) >= secs) return rtf.format(-Math.round(seconds / secs), unit);
+  }
+  return 'just now';
+};
+
 export const formatDistance = (km) => {
   if (km < 1) return `${Math.round(km * 1000)}m away`;
   return `${km.toFixed(1)} km away`;
 };
 
-export default { formatCurrency, formatDate, formatTimeAgo, formatDistance };
+export const getInitials = (name = '') =>
+  name.split(' ').filter(Boolean).map((n) => n[0]).join('').slice(0, 2).toUpperCase() || '?';
+
+export default { formatCurrency, formatCurrencyCompact, formatDate, formatDateTime, formatTimeAgo, formatDistance, getInitials };

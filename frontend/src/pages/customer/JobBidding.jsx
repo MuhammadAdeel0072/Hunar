@@ -9,6 +9,7 @@ import BidList from '../../components/bidding/BidList.jsx';
 import Spinner from '../../components/common/Spinner.jsx';
 import toast from 'react-hot-toast';
 import { MapPin, AlertCircle } from 'lucide-react';
+import { formatCurrency } from '../../utils/formatters.js';
 
 export const JobBidding = () => {
   const { id } = useParams();
@@ -135,7 +136,7 @@ export const JobBidding = () => {
             {job.address && (
               <div className="flex items-start gap-1.5 text-xs text-gray-500">
                 <MapPin className="h-4 w-4 text-gray-400 shrink-0 mt-0.5" />
-                <span>{job.address.full || `${job.address.city}, ${job.address.pincode}`}</span>
+                <span>{job.address.full || [job.address.city, job.address.pincode].filter(Boolean).join(', ')}</span>
               </div>
             )}
             {job.imageUrl && (() => {
@@ -161,7 +162,7 @@ export const JobBidding = () => {
           <div className="bg-gray-50 p-4 rounded-xl border border-gray-100 flex flex-col justify-between">
             <div>
               <span className="text-xs font-semibold text-gray-400 tracking-wider uppercase">Max Budget</span>
-              <p className="text-3xl font-black text-gray-900 mt-1">₹{job.budget}</p>
+              <p className="text-3xl font-black text-gray-900 mt-1">{formatCurrency(job.budget)}</p>
             </div>
             {job.status === 'open' && (
               <button

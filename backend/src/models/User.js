@@ -62,6 +62,12 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    bio: {
+      // Provider only — short public description
+      type: String,
+      trim: true,
+      maxlength: 1000,
+    },
     googleId: {
       type: String,
       sparse: true, // Allow null for non-OAuth users

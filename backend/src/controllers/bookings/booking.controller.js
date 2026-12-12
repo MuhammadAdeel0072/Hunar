@@ -17,6 +17,7 @@ import { releaseEscrow } from '../../services/wallet/escrow.service.js';
 import { processRefund } from '../../services/bookings/refund.service.js';
 import { successResponse, errorResponse, paginatedResponse } from '../../utils/response.js';
 import { BOOKING_STATUS, ESCROW_STATUS } from '../../config/constants.js';
+import { formatMoney } from '../../utils/money.js';
 
 export const getCustomerBookings = async (req, res, next) => {
   try {
@@ -215,7 +216,7 @@ export const cancelBooking = async (req, res, next) => {
     return successResponse(
       res,
       { booking: refundResult.booking || booking, ...refundResult },
-      `Booking cancelled. Refund of ₹${refundResult.refundAmount} (${refundResult.refundPercent}%) applied to your wallet.`
+      `Booking cancelled. Refund of ${formatMoney(refundResult.refundAmount)} (${refundResult.refundPercent}%) applied to your wallet.`
     );
   } catch (error) {
     await session.abortTransaction();

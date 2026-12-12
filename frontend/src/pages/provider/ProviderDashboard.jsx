@@ -1,241 +1,225 @@
 /**
- * Responsibilities:
- *  - Real-time job feed (displays open local jobs)
- *  - Display rating, earnings summary
- *  - List active bookings assigned to this provider
+ * Professional (provider) Dashboard
+ *
+ *  - Real-time job feed (Socket.IO `job:new`) with links to bid
+ *  - Rating, wallet balance, active & completed bookings, verification status
+ *  - Active bookings in progress
  */
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import {
+  Star, MapPin, ArrowRight, ShieldCheck, ChevronRight, Wallet, CalendarCheck, CheckCircle2, Radar, AlertTriangle,
+} from 'lucide-react';
 import useAuthStore from '../../store/auth/authStore.js';
 import useSocket from '../../hooks/useSocket.js';
 import * as jobService from '../../services/jobs/job.service.js';
 import * as bookingService from '../../services/bookings/booking.service.js';
+import StatCard from '../../components/common/StatCard.jsx';
+import Badge from '../../components/common/Badge.jsx';
+import EmptyState from '../../components/common/EmptyState.jsx';
 import Spinner from '../../components/common/Spinner.jsx';
-import toast from 'react-hot-toast';
-import { 
-  Briefcase, Star, IndianRupee, MapPin, 
-  ArrowRight, Clock, ShieldCheck, ChevronRight 
-} from 'lucide-react';
+import { formatCurrency, formatTimeAgo } from '../../utils/formatters.js';
 
-const STATUS_BADGE = {
-  active: 'bg-blue-50 text-blue-700 border-blue-200',
-  completed: 'bg-green-50 text-green-700 border-green-200',
-  cancelled: 'bg-gray-100 text-gray-600 border-gray-200',
-};
+const URGENCY_TONE = { immediate: 'red', today: 'amber', scheduled: 'gray' };
 
 export const ProviderDashboard = () => {
   const { user } = useAuthStore();
   const navigate = useNavigate();
-
   const socket = useSocket();
 
   const [openJobs, setOpenJobs] = useState([]);
   const [activeBookings, setActiveBookings] = useState([]);
+  const [completedCount, setCompletedCount] = useState(0);
+  const [activeCount, setActiveCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  // Suppress unmounted state errors with AbortController
   useEffect(() => {
-    const abortController = new AbortController();
-    fetchDashboardData(abortController.signal);
-    return () => abortController.abort();
-  }, []);
-
-  // Listen for new jobs in real-time
-  useEffect(() => {
-    if (!socket) return;
-    
-    const handleNewJob = (newJob) => {
-      setOpenJobs(prev => [newJob, ...prev]);
-    };
-
-    socket.on('job:new', handleNewJob);
-    
-    // Listen for booking updates
-    const handleBookingUpdate = (data) => {
-      if (data.status !== 'active') {
-        setActiveBookings(prev => prev.filter(b => b._id !== data.bookingId));
+    const controller = new AbortController();
+    const fetchDashboardData = async () => {
+      setLoading(true);
+      try {
+        const [jobsRes, bookingsRes, completedRes] = await Promise.all([
+          jobService.getOpenJobs(),
+          bookingService.getProviderBookings({ status: 'active' }),
+          bookingService.getProviderBookings({ status: 'completed', limit: 1 }),
+        ]);
+        if (controller.signal.aborted) return;
+        setOpenJobs(jobsRes.data.data || []);
+        setActiveBookings(bookingsRes.data.data || []);
+        setActiveCount(bookingsRes.data.pagination?.total ?? (bookingsRes.data.data || []).length);
+        setCompletedCount(completedRes.data.pagination?.total ?? (completedRes.data.data || []).length);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          console.error(err);
+          toast.error('Failed to load dashboard data.');
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
-    socket.on('booking:updated', handleBookingUpdate);
+    fetchDashboardData();
+    return () => controller.abort();
+  }, []);
 
-    // Listen for rating updates
+  // Real-time updates
+  useEffect(() => {
+    if (!socket) return undefined;
+
+    const handleNewJob = (newJob) => setOpenJobs((prev) => [newJob, ...prev.filter((j) => j._id !== newJob._id)]);
+    const removeJob = ({ jobId }) => setOpenJobs((prev) => prev.filter((j) => j._id !== jobId));
+    const handleBookingUpdate = (data) => {
+      if (data.status !== 'active') {
+        setActiveBookings((prev) => prev.filter((b) => b._id !== data.bookingId));
+        // Re-sync counters from the API rather than guessing locally
+        Promise.all([
+          bookingService.getProviderBookings({ status: 'active', limit: 1 }),
+          bookingService.getProviderBookings({ status: 'completed', limit: 1 }),
+        ])
+          .then(([a, c]) => {
+            setActiveCount(a.data.pagination?.total ?? 0);
+            setCompletedCount(c.data.pagination?.total ?? 0);
+          })
+          .catch(() => {});
+      }
+    };
     const handleRatingUpdate = (data) => {
       useAuthStore.getState().updateUser({ rating: data.rating, totalReviews: data.totalReviews });
     };
+
+    socket.on('job:new', handleNewJob);
+    socket.on('job:expired', removeJob);
+    socket.on('job:cancelled', removeJob);
+    socket.on('booking:updated', handleBookingUpdate);
     socket.on('user:rating_updated', handleRatingUpdate);
 
     return () => {
       socket.off('job:new', handleNewJob);
+      socket.off('job:expired', removeJob);
+      socket.off('job:cancelled', removeJob);
       socket.off('booking:updated', handleBookingUpdate);
       socket.off('user:rating_updated', handleRatingUpdate);
     };
   }, [socket]);
 
-  const fetchDashboardData = async (signal) => {
-    setLoading(true);
-    try {
-      const [jobsRes, bookingsRes] = await Promise.all([
-        jobService.getOpenJobs(),
-        bookingService.getProviderBookings({ status: 'active' }),
-      ]);
-      if (!signal.aborted) {
-        setOpenJobs(jobsRes.data.data || []);
-        setActiveBookings(bookingsRes.data.data || []);
-      }
-    } catch (err) {
-      if (!signal?.aborted) {
-        console.error(err);
-        toast.error('Failed to load provider dashboard data.');
-      }
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex h-96 items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
-  }
-
   return (
-    <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 font-sans">
-      {/* Welcome Banner */}
-      <div className="bg-gradient-to-br from-green-600 to-green-700 rounded-3xl p-8 text-white shadow-lg relative overflow-hidden">
-        <div className="relative z-10 max-w-xl space-y-3">
-          <h1 className="text-3xl sm:text-4xl font-black tracking-tight !text-white">
-            Welcome, {user?.name}!
-          </h1>
-          <p className="text-sm text-green-100 font-medium leading-relaxed">
-            Ready to bid on new jobs? Browse open local listings below, place your bids, and secure guaranteed payouts via our automated escrow.
-          </p>
-          <button
-            onClick={() => navigate('/provider/jobs')}
-            className="inline-flex items-center gap-2 px-5 py-3 bg-white text-green-700 font-extrabold rounded-xl hover:bg-green-50 transition shadow-sm text-sm"
-          >
-            <Briefcase className="h-4 w-4" /> Browse Open Jobs
-          </button>
+    <div className="page">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-gray-900 sm:text-2xl">Welcome, {user?.name?.split(' ')[0]}</h1>
+          <p className="mt-1 text-sm text-gray-500">New jobs near you appear here in real time.</p>
         </div>
+        <Link to="/provider/jobs" className="btn-primary"><Radar className="h-4 w-4" /> Browse job requests</Link>
       </div>
 
-      {/* Stats Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Rating */}
-        <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">Your Rating</span>
-            <p className="text-3xl font-black text-gray-900 flex items-center gap-1">
-              {user?.rating?.toFixed(1) || '5.0'}
-              <Star className="h-5 w-5 text-amber-500 fill-amber-500" />
-            </p>
-            <p className="text-xs text-gray-400 font-semibold mt-1">Based on {user?.totalReviews || 0} reviews</p>
+      {!user?.verified && (
+        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
+          <div className="flex-1">
+            <p className="text-sm font-medium text-amber-900">Get verified to win more jobs</p>
+            <p className="text-sm text-amber-800">Upload an identity document — verified professionals earn a badge customers trust.</p>
           </div>
-        </div>
-
-        {/* Active Jobs */}
-        <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">Active Bookings</span>
-            <p className="text-3xl font-black text-gray-900">{activeBookings.length}</p>
-            <Link to="/provider/bookings" className="inline-flex items-center gap-1 text-xs text-green-600 hover:text-green-700 font-bold transition mt-2">
-              View Active Bookings <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
-        </div>
-
-        {/* Verification status */}
-        <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">Verification Status</span>
-            <p className={`text-2xl font-black mt-2 capitalize ${user?.verified ? 'text-green-600' : 'text-amber-500'}`}>
-              {user?.verified ? 'Verified' : 'Pending'}
-            </p>
-            <p className="text-xs text-gray-400 font-semibold mt-1">
-              {user?.verified ? 'Account fully approved' : 'Upload document to verify'}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Active Bookings Section */}
-      {activeBookings.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm">
-          <h2 className="text-lg font-bold text-gray-900 mb-4">Active Jobs in Progress</h2>
-          <div className="space-y-3">
-            {activeBookings.slice(0, 3).map((booking) => (
-              <div
-                key={booking._id}
-                onClick={() => navigate(`/provider/bookings/${booking._id}`)}
-                className="flex items-center justify-between p-4 border border-gray-100 hover:border-green-300 rounded-xl cursor-pointer hover:bg-gray-50/50 transition"
-              >
-                <div>
-                  <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border ${STATUS_BADGE[booking.status] || STATUS_BADGE.active} capitalize`}>
-                    {booking.status}
-                  </span>
-                  <h3 className="font-bold text-gray-900 text-sm mt-1 capitalize">{booking.jobId?.service}</h3>
-                  <p className="text-xs text-gray-400 mt-0.5">Customer: {booking.customerId?.name}</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <p className="text-sm font-black text-green-700">₹{booking.basePrice}</p>
-                    <p className="text-[10px] text-gray-400 font-semibold">Earnings</p>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-gray-300" />
-                </div>
-              </div>
-            ))}
-          </div>
+          <Link to="/provider/verification" className="btn-secondary btn-sm shrink-0">Verify now</Link>
         </div>
       )}
 
-      {/* Open Bidding Feed */}
-      <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm">
-        <div className="flex justify-between items-center mb-6">
-          <h2 className="text-lg font-bold text-gray-900">Open Bidding Feed</h2>
-          <Link to="/provider/jobs" className="text-xs text-green-600 hover:text-green-700 font-bold flex items-center gap-1">
-            Browse All Jobs <ArrowRight className="h-3 w-3" />
-          </Link>
+      {loading ? (
+        <div className="flex h-28 items-center justify-center"><Spinner size="md" /></div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Rating"
+            value={user?.totalReviews > 0 ? `${Number(user.rating).toFixed(1)} / 5` : '—'}
+            icon={Star}
+            tone="amber"
+            hint={user?.totalReviews > 0 ? `From ${user.totalReviews} review${user.totalReviews === 1 ? '' : 's'}` : 'No reviews yet'}
+            to="/provider/profile"
+          />
+          <StatCard label="Wallet balance" value={formatCurrency(user?.walletBalance || 0)} icon={Wallet} tone="brand" hint="Earnings & payouts" to="/provider/wallet" />
+          <StatCard label="Active bookings" value={activeCount} icon={CalendarCheck} tone="blue" hint="Jobs in progress" to="/provider/bookings" />
+          <StatCard label="Completed jobs" value={completedCount} icon={CheckCircle2} tone="violet" hint={user?.verified ? 'Verified professional' : 'Verification pending'} />
         </div>
+      )}
 
-        {openJobs.length === 0 ? (
-          <div className="text-center py-10 text-gray-400">
-            <Clock className="h-10 w-10 mx-auto mb-3 opacity-30" />
-            <p className="text-sm font-semibold">No open jobs found in your area.</p>
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
+        {/* Live job feed */}
+        <section className="card overflow-hidden xl:col-span-3">
+          <div className="card-header">
+            <div className="flex items-center gap-2">
+              <h2 className="card-title">New job requests</h2>
+              <span className="relative flex h-2 w-2" title="Live">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-60" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-brand-500" />
+              </span>
+            </div>
+            <Link to="/provider/jobs" className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:text-brand-800">
+              View all <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
-        ) : (
-          <div className="divide-y divide-gray-150">
-            {openJobs.slice(0, 5).map((job) => (
-              <div
-                key={job._id}
-                onClick={() => navigate(`/provider/jobs/${job._id}`)}
-                className="py-4 flex items-center justify-between cursor-pointer hover:bg-gray-50/50 -mx-6 px-6 transition first:pt-0 last:pb-0"
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-bold text-gray-900 capitalize">{job.service}</span>
-                    <span className="inline-flex px-2 py-0.5 bg-red-50 text-red-600 border border-red-100 rounded-full text-[10px] font-bold capitalize">
-                      {job.urgency} urgency
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-1 truncate max-w-md">{job.description}</p>
-                </div>
-
-                <div className="flex items-center gap-4 shrink-0">
-                  {job.address?.city && (
-                    <div className="flex items-center gap-1 text-xs text-gray-400 font-semibold">
-                      <MapPin className="h-3.5 w-3.5 text-gray-300" />
-                      {job.address.city}
+          {loading ? (
+            <div className="flex h-40 items-center justify-center"><Spinner size="md" /></div>
+          ) : openJobs.length === 0 ? (
+            <EmptyState icon={Radar} title="No open jobs right now" description="We'll show new requests here the moment they're posted." />
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {openJobs.slice(0, 6).map((job) => (
+                <li key={job._id}>
+                  <button onClick={() => navigate(`/provider/jobs/${job._id}`)} className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-gray-50 sm:px-6">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium capitalize text-gray-900">{job.service}</span>
+                        <Badge tone={URGENCY_TONE[job.urgency] || 'gray'} label={job.urgency} />
+                      </div>
+                      <p className="mt-1 truncate text-sm text-gray-500">{job.description}</p>
+                      <p className="mt-1 flex items-center gap-3 text-xs text-gray-500">
+                        {job.address?.city && <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" /> {job.address.city}</span>}
+                        <span>{formatTimeAgo(job.createdAt)}</span>
+                      </p>
                     </div>
-                  )}
-                  <ChevronRight className="h-5 w-5 text-gray-300" />
-                </div>
-              </div>
-            ))}
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-semibold text-gray-900 tabular-nums">{formatCurrency(job.budget)}</p>
+                      <p className="text-xs text-gray-500">budget</p>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-gray-300" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Active bookings */}
+        <section className="card overflow-hidden xl:col-span-2">
+          <div className="card-header">
+            <h2 className="card-title">In progress</h2>
+            <Link to="/provider/bookings" className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:text-brand-800">
+              Bookings <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
-        )}
+          {loading ? (
+            <div className="flex h-40 items-center justify-center"><Spinner size="md" /></div>
+          ) : activeBookings.length === 0 ? (
+            <EmptyState icon={ShieldCheck} title="No active bookings" description="Win a bid and your booking will show up here." compact />
+          ) : (
+            <ul className="divide-y divide-gray-100">
+              {activeBookings.slice(0, 5).map((booking) => (
+                <li key={booking._id}>
+                  <button onClick={() => navigate(`/provider/bookings/${booking._id}`)} className="flex w-full items-center gap-3 px-5 py-3.5 text-left transition hover:bg-gray-50">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium capitalize text-gray-900">{booking.jobId?.service}</p>
+                      <p className="truncate text-xs text-gray-500">{booking.customerId?.name}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-semibold text-gray-900 tabular-nums">{formatCurrency(booking.basePrice)}</p>
+                      <p className="text-xs text-gray-500">your earnings</p>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
     </div>
   );

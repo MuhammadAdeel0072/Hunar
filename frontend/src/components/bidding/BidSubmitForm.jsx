@@ -7,6 +7,7 @@
  */
 import React, { useState } from 'react';
 import * as bidService from '../../services/bids/bid.service.js';
+import { CURRENCY } from '../../config/app.js';
 
 export const BidSubmitForm = ({ jobId, onSuccess }) => {
   const [price, setPrice] = useState('');
@@ -55,11 +56,11 @@ export const BidSubmitForm = ({ jobId, onSuccess }) => {
 
       <div>
         <label htmlFor="price" className="block text-sm font-semibold text-gray-700 mb-1">
-          Your Bid Amount (₹)
+          Your bid amount ({CURRENCY.symbol})
         </label>
         <div className="relative rounded-lg shadow-sm">
           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-            <span className="text-gray-500 sm:text-sm">₹</span>
+            <span className="text-gray-500 sm:text-sm">{CURRENCY.symbol}</span>
           </div>
           <input
             type="number"
@@ -67,7 +68,7 @@ export const BidSubmitForm = ({ jobId, onSuccess }) => {
             id="price"
             value={price}
             onChange={(e) => setPrice(e.target.value)}
-            className="block w-full pl-7 pr-3 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm font-semibold text-gray-900"
+            className="block w-full pl-10 pr-3 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm font-semibold text-gray-900"
             placeholder="500"
             min="1"
             required

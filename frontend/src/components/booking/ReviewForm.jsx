@@ -138,7 +138,7 @@ const ReviewForm = ({ bookingId, providerName = 'the provider', onSubmitted }) =
           </p>
         )}
         <p className="text-xs text-amber-600 font-semibold">
-          {new Date(existingReview.createdAt).toLocaleDateString('en-IN', {
+          {new Date(existingReview.createdAt).toLocaleDateString('en-GB', {
             day: 'numeric', month: 'short', year: 'numeric',
           })}
         </p>

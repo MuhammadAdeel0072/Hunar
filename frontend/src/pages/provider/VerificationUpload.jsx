@@ -5,12 +5,12 @@
  *  - Fetch current verification status from GET /providers/verification/status
  *  - Show status badge (not_submitted / pending / approved / rejected)
  *  - If rejected: show admin rejection note prominently
- *  - File inputs for Aadhaar, PAN, and optional other docs
+ *  - File inputs for a primary ID (CNIC / national ID / passport), a secondary ID, and an optional supporting doc
  *  - Submit via POST /providers/verification (multipart/form-data)
  *  - Upload progress bar
  *  - Disable re-submit when status is pending or approved
  */
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck, ShieldX, Clock, Upload, FileText,
   CheckCircle, AlertCircle, Loader2, X, RefreshCw
@@ -158,9 +158,9 @@ const VerificationUpload = () => {
     <div className="max-w-2xl mx-auto py-10 px-4 sm:px-6 space-y-6 font-sans">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-black text-gray-900 tracking-tight">Provider Verification</h1>
+        <h1 className="text-xl sm:text-2xl font-semibold text-gray-900 tracking-tight">Verification</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Upload your KYC documents to get a verified badge on your profile and boost trust with customers.
+          Upload an identity document to earn a verified badge and build trust with customers.
         </p>
       </div>
 
@@ -216,7 +216,7 @@ const VerificationUpload = () => {
             </h2>
             <p className="text-xs text-gray-400">
               {canSubmit
-                ? 'Upload at least one document. Aadhaar + PAN gives faster approval.'
+                ? 'Upload at least one document. A government-issued photo ID (e.g. CNIC or passport) gives the fastest approval.'
                 : 'Your documents have been submitted. Re-submission is available if rejected.'}
             </p>
           </div>
@@ -224,7 +224,7 @@ const VerificationUpload = () => {
           <div className="space-y-4">
             <FilePicker
               id="upload-aadhaar"
-              label="Aadhaar Card"
+              label="Primary ID — CNIC, national ID card or passport"
               required={false}
               accept=".jpg,.jpeg,.png,.pdf"
               file={aadhaar}
@@ -233,7 +233,7 @@ const VerificationUpload = () => {
             />
             <FilePicker
               id="upload-pan"
-              label="PAN Card"
+              label="Secondary ID — driving licence or tax document"
               required={false}
               accept=".jpg,.jpeg,.png,.pdf"
               file={pan}
@@ -242,7 +242,7 @@ const VerificationUpload = () => {
             />
             <FilePicker
               id="upload-other"
-              label="Other Document"
+              label="Supporting document (optional) — e.g. trade certificate"
               required={false}
               accept=".jpg,.jpeg,.png,.pdf"
               file={other}
@@ -299,7 +299,7 @@ const VerificationUpload = () => {
 
           {status === 'pending' && (
             <p className="text-center text-xs text-amber-600 font-semibold">
-              ⏳ Your submission is being reviewed. You'll be notified of the outcome.
+              Your submission is being reviewed. Check back here for the outcome.
             </p>
           )}
         </form>

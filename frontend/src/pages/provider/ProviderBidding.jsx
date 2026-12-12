@@ -8,7 +8,8 @@ import CountdownTimer from '../../components/bidding/CountdownTimer.jsx';
 import BidSubmitForm from '../../components/bidding/BidSubmitForm.jsx';
 import Spinner from '../../components/common/Spinner.jsx';
 import toast from 'react-hot-toast';
-import { MapPin, IndianRupee, AlertCircle, Clock, CheckCircle } from 'lucide-react';
+import { MapPin, Banknote, AlertCircle, Clock, CheckCircle } from 'lucide-react';
+import { formatCurrency } from '../../utils/formatters.js';
 
 export const ProviderBidding = () => {
   const { id } = useParams();
@@ -148,7 +149,7 @@ export const ProviderBidding = () => {
               {job.address && (
                 <div className="flex items-start gap-1.5 text-xs text-gray-500 pt-2">
                   <MapPin className="h-4 w-4 text-gray-400 shrink-0 mt-0.5" />
-                  <span>{job.address.full || `${job.address.city}, ${job.address.pincode}`}</span>
+                  <span>{job.address.full || [job.address.city, job.address.pincode].filter(Boolean).join(', ')}</span>
                 </div>
               )}
 
@@ -176,7 +177,7 @@ export const ProviderBidding = () => {
               <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
                 <span className="text-xs font-semibold text-gray-400 tracking-wider uppercase">Max Budget</span>
                 <div className="flex items-center text-green-600 mt-1">
-                  <IndianRupee className="h-5 w-5" />
+                  <Banknote className="h-5 w-5" />
                   <span className="text-2xl font-black">{job.budget}</span>
                 </div>
               </div>
@@ -202,7 +203,7 @@ export const ProviderBidding = () => {
                 <CheckCircle className="h-10 w-10 text-green-500 mx-auto mb-3" />
                 <h4 className="font-bold text-green-950">Proposal Submitted!</h4>
                 <p className="text-xs text-green-700 mt-1">
-                  You placed a bid of <strong className="text-sm font-black">₹{myBid.price}</strong> with an ETA of{' '}
+                  You placed a bid of <strong className="text-sm font-black">{formatCurrency(myBid.price)}</strong> with an ETA of{' '}
                   <strong>{myBid.eta} mins</strong>.
                 </p>
                 <div className="mt-4 pt-4 border-t border-green-150 flex justify-between items-center text-xs text-gray-500 font-semibold uppercase tracking-wider">

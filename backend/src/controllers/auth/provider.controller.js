@@ -12,6 +12,7 @@ import User from '../../models/User.js';
 import { generateToken } from '../../utils/jwt.js';
 import { successResponse, errorResponse } from '../../utils/response.js';
 import { ROLES } from '../../config/constants.js';
+import { normalizePhone } from '../../utils/phone.js';
 
 export const register = async (req, res, next) => {
   const { name, email, phone, city, speciality, password } = req.body;
@@ -19,6 +20,11 @@ export const register = async (req, res, next) => {
   try {
     if (!name || !email || !password || !city || !speciality) {
       return errorResponse(res, 'Name, email, password, city, and speciality are required', 400);
+    }
+
+    const phoneCheck = normalizePhone(phone);
+    if (!phoneCheck.ok) {
+      return errorResponse(res, phoneCheck.message, 400);
     }
 
     const userExists = await User.findOne({ email });
@@ -29,7 +35,7 @@ export const register = async (req, res, next) => {
     const user = await User.create({
       name,
       email,
-      phone,
+      phone: phoneCheck.value || undefined,
       city,
       speciality,
       password,
@@ -129,7 +135,14 @@ export const updateProfile = async (req, res, next) => {
     }
 
     if (name) user.name = name;
-    if (phone !== undefined) user.phone = phone;
+    if (phone !== undefined && phone !== user.phone) {
+      // Only validate when the number changes, so legacy stored numbers don't block other edits
+      const phoneCheck = normalizePhone(phone);
+      if (!phoneCheck.ok) {
+        return errorResponse(res, phoneCheck.message, 400);
+      }
+      user.phone = phoneCheck.value;
+    }
     if (city !== undefined) user.city = city;
     if (speciality !== undefined) user.speciality = speciality;
     if (bio !== undefined) user.bio = bio;

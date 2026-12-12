@@ -14,6 +14,55 @@ import Review from '../../models/Review.js';
 import { VERIFICATION_STATUS } from '../../config/constants.js';
 import { successResponse, errorResponse, paginatedResponse } from '../../utils/response.js';
 import path from 'path';
+import { normalizePhone } from '../../utils/phone.js';
+
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * GET /api/providers
+ * Authenticated — browse active professionals.
+ * Query: search (name/speciality), speciality, city, verified=true, sort=rating|reviews|newest, page, limit
+ */
+export const listProviders = async (req, res, next) => {
+  try {
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), 50);
+    const skip = (page - 1) * limit;
+
+    const query = { role: 'provider', isSuspended: { $ne: true } };
+    if (req.query.speciality) {
+      query.speciality = { $regex: `^${escapeRegex(String(req.query.speciality))}$`, $options: 'i' };
+    }
+    if (req.query.city) {
+      query.city = { $regex: escapeRegex(String(req.query.city)), $options: 'i' };
+    }
+    if (req.query.verified === 'true') query.verified = true;
+    if (req.query.search) {
+      const rx = { $regex: escapeRegex(String(req.query.search)), $options: 'i' };
+      query.$or = [{ name: rx }, { speciality: rx }];
+    }
+
+    const SORTS = {
+      rating: { rating: -1, totalReviews: -1 },
+      reviews: { totalReviews: -1, rating: -1 },
+      newest: { createdAt: -1 },
+    };
+    const sort = SORTS[req.query.sort] || SORTS.rating;
+
+    const [providers, total] = await Promise.all([
+      User.find(query)
+        .select('name city speciality rating totalReviews verified avatar createdAt')
+        .sort(sort)
+        .skip(skip)
+        .limit(limit),
+      User.countDocuments(query),
+    ]);
+
+    return paginatedResponse(res, providers, page, limit, total);
+  } catch (error) {
+    next(error);
+  }
+};
 
 /**
  * GET /api/providers/:id
@@ -22,9 +71,9 @@ import path from 'path';
 export const getProviderProfile = async (req, res, next) => {
   try {
     const provider = await User.findById(req.params.id)
-      .select('name city speciality rating totalReviews verified createdAt');
+      .select('name role city speciality bio avatar rating totalReviews verified createdAt');
 
-    if (!provider || provider.role === 'admin') {
+    if (!provider || provider.role !== 'provider') {
       return errorResponse(res, 'Provider not found', 404);
     }
 
@@ -50,7 +99,11 @@ export const updateProfile = async (req, res, next) => {
 
     const allowedUpdates = {};
     if (name?.trim()) allowedUpdates.name = name.trim();
-    if (phone?.trim()) allowedUpdates.phone = phone.trim();
+    if (phone?.trim() && phone.trim() !== req.user.phone) {
+      const phoneCheck = normalizePhone(phone);
+      if (!phoneCheck.ok) return errorResponse(res, phoneCheck.message, 400);
+      allowedUpdates.phone = phoneCheck.value;
+    }
     if (city?.trim()) allowedUpdates.city = city.trim();
     if (speciality?.trim()) allowedUpdates.speciality = speciality.trim();
 
@@ -117,7 +170,7 @@ export const submitVerification = async (req, res, next) => {
     }
 
     if (!updatePayload.aadhaarUrl && !updatePayload.panUrl && !updatePayload.otherDocs) {
-      return errorResponse(res, 'Please upload at least one document (Aadhaar, PAN, or other)', 400);
+      return errorResponse(res, 'Please upload at least one identity document', 400);
     }
 
     // Upsert: create new or reset existing submission

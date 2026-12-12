@@ -16,7 +16,7 @@ import { StarDisplay } from './ReviewForm.jsx';
 const ReviewCard = ({ review, showProviderName = false }) => {
   const customer = review.customerId;
   const date = review.createdAt
-    ? new Date(review.createdAt).toLocaleDateString('en-IN', {
+    ? new Date(review.createdAt).toLocaleDateString('en-GB', {
         day: 'numeric', month: 'short', year: 'numeric',
       })
     : '';
@@ -32,8 +32,8 @@ const ReviewCard = ({ review, showProviderName = false }) => {
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           {/* Avatar with initials */}
-          <div className="h-9 w-9 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 flex items-center justify-center flex-shrink-0">
-            <span className="text-xs font-black text-white">{initials}</span>
+          <div className="h-9 w-9 rounded-full bg-brand-50 text-brand-700 ring-1 ring-brand-100 flex items-center justify-center flex-shrink-0">
+            <span className="text-xs font-semibold text-brand-700">{initials}</span>
           </div>
           <div>
             <p className="text-sm font-bold text-gray-900">

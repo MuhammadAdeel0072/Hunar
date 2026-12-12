@@ -23,6 +23,22 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+const STORAGE_KEY = 'hunar-auth';
+const LEGACY_STORAGE_KEY = 'bidzy-auth';
+
+// One-time migration so users signed in before the Hunar rebrand stay signed in
+try {
+  if (typeof localStorage !== 'undefined' && !localStorage.getItem(STORAGE_KEY)) {
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy) {
+      localStorage.setItem(STORAGE_KEY, legacy);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+  }
+} catch {
+  /* storage unavailable */
+}
+
 const useAuthStore = create(
   persist(
     (set) => ({
@@ -36,7 +52,7 @@ const useAuthStore = create(
           user: state.user ? { ...state.user, ...updates } : null,
         })),
     }),
-    { name: 'bidzy-auth' }
+    { name: STORAGE_KEY }
   )
 );
 

@@ -8,8 +8,8 @@
  *  - Edit profile link (if viewing own profile)
  */
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { ShieldCheck, MapPin, Star, AlertCircle, Edit2, Briefcase, Phone, Save, X, Camera, Trash2 } from 'lucide-react';
+import { useParams } from 'react-router-dom';
+import { BadgeCheck, MapPin, Star, AlertCircle, Edit2, Briefcase, Phone, Save, Camera, Trash2, Loader2, Calendar } from 'lucide-react';
 import * as providerService from '../../services/providers/provider.service.js';
 import * as providerAuthService from '../../services/auth/providerAuth.service.js';
 import useAuthStore from '../../store/auth/authStore.js';
@@ -17,6 +17,13 @@ import toast from 'react-hot-toast';
 import Spinner from '../../components/common/Spinner.jsx';
 import ReviewCard from '../../components/booking/ReviewCard.jsx';
 import * as avatarService from '../../services/auth/avatar.service.js';
+import PageWrapper from '../../components/layout/PageWrapper.jsx';
+import Avatar from '../../components/common/Avatar.jsx';
+import EmptyState from '../../components/common/EmptyState.jsx';
+import PhoneInput from '../../components/common/PhoneInput.jsx';
+import { formatPhone, isValidPhone } from '../../utils/phone.js';
+import { formatDate } from '../../utils/formatters.js';
+import { PROVIDER_SPECIALITIES } from '../../utils/constants.js';
 
 const ProviderProfile = () => {
   const { id } = useParams();
@@ -41,6 +48,7 @@ const ProviderProfile = () => {
     bio: '',
   });
   const [saveLoading, setSaveLoading] = useState(false);
+  const [phoneError, setPhoneError] = useState('');
   const [avatarLoading, setAvatarLoading] = useState(false);
   const fileInputRef = React.useRef(null);
 
@@ -60,11 +68,12 @@ const ProviderProfile = () => {
         setProvider(p);
         setReviews(res.data.data.reviews || []);
         if (isOwnProfile) {
+          // Phone is private and not returned by the public profile endpoint — use the signed-in user's record
           setFormData({
             name: p.name || '',
-            phone: p.phone || '',
+            phone: user?.phone || '',
             city: p.city || '',
-            speciality: p.speciality || '',
+            speciality: (p.speciality || '').toLowerCase(),
             bio: p.bio || '',
           });
         }
@@ -89,25 +98,25 @@ const ProviderProfile = () => {
 
   if (error || !provider) {
     return (
-      <div className="max-w-md mx-auto mt-12 p-6 bg-white border border-gray-200 rounded-xl text-center">
-        <AlertCircle className="h-12 w-12 text-red-400 mx-auto mb-4" />
-        <h3 className="text-lg font-bold text-gray-900">Profile Error</h3>
-        <p className="text-sm text-gray-500 mt-1">{error || 'Provider not found'}</p>
-      </div>
+      <PageWrapper width="narrow">
+        <div className="card">
+          <EmptyState icon={AlertCircle} title="Profile unavailable" description={error || 'Professional not found'} />
+        </div>
+      </PageWrapper>
     );
   }
 
-  // Initials for Avatar
-  const initials = provider.name
-    ? provider.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
-    : '?';
 
   const handleSave = async () => {
+    if (formData.phone && formData.phone !== user?.phone && !isValidPhone(formData.phone)) {
+      setPhoneError('Enter a valid phone number for the selected country');
+      return;
+    }
     setSaveLoading(true);
     try {
       const res = await providerAuthService.updateProfile(formData);
       updateUser(res.data.data.user);
-      setProvider(prev => ({ ...prev, ...formData }));
+      setProvider(prev => ({ ...prev, ...formData, phone: res.data.data.user.phone }));
       setIsEditing(false);
       toast.success('Profile updated successfully!');
     } catch (err) {
@@ -150,182 +159,144 @@ const ProviderProfile = () => {
     }
   };
 
+  const ownPhone = isOwnProfile ? user?.phone : provider.phone;
+
   return (
-    <div className="max-w-4xl mx-auto py-10 px-4 sm:px-6 space-y-8 font-sans">
-      
-      {/* ── Header / Identity Card ── */}
-      <div className="bg-white border border-gray-200 rounded-3xl p-8 shadow-sm relative overflow-hidden">
-        {/* Decorative background element */}
-        <div className="absolute top-0 right-0 -mt-16 -mr-16 w-64 h-64 bg-green-50 rounded-full opacity-50 blur-3xl pointer-events-none" />
-        
-        <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center gap-6">
-          
-          {/* Avatar */}
-          <div className="relative group flex-shrink-0">
-            <div className={`h-24 w-24 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-700 flex items-center justify-center shadow-md overflow-hidden ${avatarLoading ? 'opacity-50' : ''}`}>
-              {provider.avatar ? (
-                <img src={provider.avatar} alt="Profile" className="w-full h-full object-cover" />
+    <PageWrapper
+      title={isOwnProfile ? 'Profile & reviews' : 'Professional profile'}
+      subtitle={isOwnProfile ? 'This is how customers see you on Hunar.' : undefined}
+      width="narrow"
+    >
+      {/* Identity card */}
+      <section className="card">
+        <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-start sm:p-6">
+          <div className={`shrink-0 ${avatarLoading ? 'opacity-50' : ''}`}>
+            <Avatar name={provider.name} src={provider.avatar} size="xl" />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-xl font-semibold text-gray-900">{provider.name}</h2>
+              {provider.verified && (
+                <span className="badge-green"><BadgeCheck className="h-3.5 w-3.5" /> Verified</span>
+              )}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-gray-600">
+              {provider.speciality && (
+                <span className="flex items-center gap-1.5 capitalize"><Briefcase className="h-4 w-4 text-gray-400" /> {provider.speciality}</span>
+              )}
+              {provider.city && (
+                <span className="flex items-center gap-1.5"><MapPin className="h-4 w-4 text-gray-400" /> {provider.city}</span>
+              )}
+              {provider.createdAt && (
+                <span className="flex items-center gap-1.5"><Calendar className="h-4 w-4 text-gray-400" /> Joined {formatDate(provider.createdAt)}</span>
+              )}
+            </div>
+            <div className="mt-3 flex items-center gap-1.5 text-sm">
+              {provider.totalReviews > 0 ? (
+                <>
+                  <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                  <span className="font-semibold text-gray-900 tabular-nums">{Number(provider.rating).toFixed(1)}</span>
+                  <span className="text-gray-500">· {provider.totalReviews} review{provider.totalReviews === 1 ? '' : 's'}</span>
+                </>
               ) : (
-                <span className="text-3xl font-black text-white">{initials}</span>
+                <span className="text-gray-500">No reviews yet</span>
               )}
             </div>
 
             {isOwnProfile && (
-              <>
-                <div 
-                  className="absolute inset-0 bg-black/40 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center cursor-pointer"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Camera className="h-6 w-6 text-white mb-1" />
-                  <span className="text-[10px] text-white font-bold">Change</span>
-                </div>
-
-                <input 
-                  type="file" 
-                  ref={fileInputRef} 
-                  onChange={handleAvatarUpload} 
-                  accept="image/*" 
-                  className="hidden" 
-                />
-
-                {provider.avatar && (
-                  <button 
-                    onClick={handleAvatarDelete}
-                    disabled={avatarLoading}
-                    className="absolute -bottom-2 -right-2 p-1.5 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg shadow-sm transition"
-                    title="Remove Picture"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
+              <div className="mt-4 flex flex-wrap gap-2">
+                {!isEditing && (
+                  <button onClick={() => { setPhoneError(''); setIsEditing(true); }} className="btn-secondary btn-sm">
+                    <Edit2 className="h-3.5 w-3.5" /> Edit profile
                   </button>
                 )}
-              </>
-            )}
-          </div>
-
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-3xl font-black text-gray-900 tracking-tight truncate">
-                {provider.name}
-              </h1>
-              {provider.verified && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 rounded-full text-xs font-bold">
-                  <ShieldCheck className="h-4 w-4" />
-                  Verified Provider
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 mt-3">
-              {provider.speciality && (
-                <div className="flex items-center gap-1.5 text-sm font-semibold text-gray-600 bg-gray-50 px-3 py-1 rounded-lg">
-                  <Briefcase className="h-4 w-4 text-gray-400" />
-                  <span className="capitalize">{provider.speciality}</span>
-                </div>
-              )}
-              {provider.city && (
-                <div className="flex items-center gap-1.5 text-sm font-semibold text-gray-600">
-                  <MapPin className="h-4 w-4 text-gray-400" />
-                  {provider.city}
-                </div>
-              )}
-            </div>
-            
-            <div className="flex items-center gap-2 mt-4">
-              <div className="flex items-center gap-1">
-                <Star className="h-5 w-5 text-amber-500 fill-amber-500" />
-                <span className="text-lg font-black text-gray-900">
-                  {provider.rating?.toFixed(1) || '5.0'}
-                </span>
+                <button onClick={() => fileInputRef.current?.click()} disabled={avatarLoading} className="btn-secondary btn-sm">
+                  <Camera className="h-3.5 w-3.5" /> {provider.avatar ? 'Change photo' : 'Upload photo'}
+                </button>
+                {provider.avatar && (
+                  <button onClick={handleAvatarDelete} disabled={avatarLoading} className="btn-ghost btn-sm text-red-600 hover:bg-red-50 hover:text-red-700">
+                    <Trash2 className="h-3.5 w-3.5" /> Remove photo
+                  </button>
+                )}
+                <input type="file" ref={fileInputRef} onChange={handleAvatarUpload} accept="image/*" className="hidden" />
               </div>
-              <span className="text-sm font-medium text-gray-400">
-                ({provider.totalReviews || 0} reviews)
-              </span>
-            </div>
-            {isOwnProfile && !isEditing && (
-              <button 
-                onClick={() => setIsEditing(true)}
-                className="absolute top-4 right-4 flex items-center gap-1.5 px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-bold hover:bg-gray-50 transition text-gray-600"
-              >
-                <Edit2 className="h-3.5 w-3.5" /> Edit
-              </button>
             )}
           </div>
         </div>
-        
+
         {isEditing ? (
-          <div className="mt-8 pt-8 border-t border-gray-100 grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Name</label>
-              <input type="text" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm" />
+          <div className="space-y-5 border-t border-gray-200 p-5 sm:p-6">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="pp-name" className="label">Full name</label>
+                <input id="pp-name" type="text" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="input" />
+              </div>
+              <div>
+                <label htmlFor="pp-speciality" className="label">Speciality</label>
+                <select id="pp-speciality" value={formData.speciality} onChange={(e) => setFormData({ ...formData, speciality: e.target.value })} className="input">
+                  {formData.speciality && !PROVIDER_SPECIALITIES.some((sp) => sp.toLowerCase() === formData.speciality) && (
+                    <option value={formData.speciality}>{formData.speciality}</option>
+                  )}
+                  {PROVIDER_SPECIALITIES.map((sp) => <option key={sp} value={sp.toLowerCase()}>{sp}</option>)}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="pp-city" className="label">City</label>
+                <input id="pp-city" type="text" value={formData.city} onChange={(e) => setFormData({ ...formData, city: e.target.value })} className="input" />
+              </div>
+              <div>
+                <label htmlFor="phone" className="label">Phone number</label>
+                <PhoneInput value={formData.phone} onChange={(v) => { setFormData((f) => ({ ...f, phone: v })); setPhoneError(''); }} error={phoneError} />
+                {phoneError && <p className="field-error">{phoneError}</p>}
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="pp-bio" className="label">About you</label>
+                <textarea id="pp-bio" value={formData.bio} onChange={(e) => setFormData({ ...formData, bio: e.target.value })} rows={4} maxLength={1000} className="input" placeholder="Your experience, the work you specialise in, areas you cover…" />
+                <p className="field-hint">{(formData.bio || '').length}/1000</p>
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Phone</label>
-              <input type="tel" value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">City</label>
-              <input type="text" value={formData.city} onChange={(e) => setFormData({...formData, city: e.target.value})} className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Speciality</label>
-              <select value={formData.speciality} onChange={(e) => setFormData({...formData, speciality: e.target.value})} className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white">
-                <option value="Electrician">Electrician</option>
-                <option value="Plumber">Plumber</option>
-                <option value="Carpenter">Carpenter</option>
-                <option value="Cleaning">Cleaning</option>
-                <option value="Appliance Repair">Appliance Repair</option>
-              </select>
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Bio</label>
-              <textarea value={formData.bio} onChange={(e) => setFormData({...formData, bio: e.target.value})} rows="3" className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm" placeholder="Tell customers about your experience..." />
-            </div>
-            <div className="md:col-span-2 flex justify-end gap-3 mt-2">
-              <button onClick={() => setIsEditing(false)} className="px-5 py-2 text-gray-600 font-bold hover:bg-gray-100 rounded-lg text-sm">Cancel</button>
-              <button onClick={handleSave} disabled={saveLoading} className="px-5 py-2 bg-green-600 hover:bg-green-700 text-white font-bold rounded-lg text-sm disabled:opacity-50">
-                {saveLoading ? 'Saving...' : 'Save Changes'}
+            <div className="flex justify-end gap-2 border-t border-gray-100 pt-5">
+              <button onClick={() => setIsEditing(false)} className="btn-ghost">Cancel</button>
+              <button onClick={handleSave} disabled={saveLoading} className="btn-primary">
+                {saveLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save changes
               </button>
             </div>
           </div>
         ) : (
-          <div className="mt-8 pt-6 border-t border-gray-100 text-sm text-gray-600">
+          <div className="border-t border-gray-200 p-5 text-sm sm:p-6">
+            <h3 className="mb-2 font-semibold text-gray-900">About</h3>
             {provider.bio ? (
-              <p className="leading-relaxed whitespace-pre-wrap">{provider.bio}</p>
+              <p className="whitespace-pre-wrap leading-relaxed text-gray-700">{provider.bio}</p>
             ) : (
-              <p className="italic text-gray-400">No bio provided.</p>
+              <p className="text-gray-500">{isOwnProfile ? 'Add a short bio so customers know more about your experience.' : 'This professional has not added a bio yet.'}</p>
             )}
-            {provider.phone && (
-              <div className="flex items-center gap-2 mt-4 text-gray-500 font-semibold">
-                <Phone className="h-4 w-4" /> {provider.phone}
-              </div>
+            {ownPhone && (
+              <p className="mt-4 flex items-center gap-2 text-gray-600"><Phone className="h-4 w-4 text-gray-400" /> {formatPhone(ownPhone)}</p>
             )}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* ── Reviews Section ── */}
-      <div className="bg-white border border-gray-200 rounded-3xl p-8 shadow-sm">
-        <h2 className="text-xl font-black text-gray-900 mb-6 flex items-center gap-2">
-          <Star className="h-6 w-6 text-amber-500 fill-amber-500" />
-          Recent Reviews
-        </h2>
-
+      {/* Reviews */}
+      <section className="card">
+        <div className="card-header">
+          <h2 className="card-title">Recent reviews</h2>
+          {provider.totalReviews > 0 && <span className="text-sm text-gray-500">{provider.totalReviews} total</span>}
+        </div>
         {reviews.length === 0 ? (
-          <div className="text-center py-10 bg-gray-50 border border-gray-100 rounded-2xl">
-            <Star className="h-10 w-10 text-gray-300 fill-gray-200 mx-auto mb-3" />
-            <p className="text-sm font-semibold text-gray-500">No reviews yet.</p>
-            <p className="text-xs text-gray-400 mt-1">Complete bookings to start receiving customer feedback.</p>
-          </div>
+          <EmptyState
+            icon={Star}
+            title="No reviews yet"
+            description={isOwnProfile ? 'Complete bookings to start receiving customer feedback.' : 'Reviews appear after completed bookings.'}
+          />
         ) : (
-          <div className="space-y-4">
-            {reviews.map((review) => (
-              <ReviewCard key={review._id} review={review} />
-            ))}
+          <div className="space-y-4 p-5 sm:p-6">
+            {reviews.map((review) => <ReviewCard key={review._id} review={review} />)}
           </div>
         )}
-      </div>
-
-    </div>
+      </section>
+    </PageWrapper>
   );
 };
 

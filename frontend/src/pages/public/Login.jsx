@@ -13,7 +13,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import LoginForm from '../../components/auth/LoginForm.jsx';
-import GoogleOAuthButton from '../../components/auth/GoogleOAuthButton.jsx';
+import GoogleOAuthButton, { AuthDivider } from '../../components/auth/GoogleOAuthButton.jsx';
+import AuthLayout from '../../components/auth/AuthLayout.jsx';
+import { APP_NAME } from '../../config/app.js';
 import RoleSelector from '../../components/auth/RoleSelector.jsx';
 import Spinner from '../../components/common/Spinner.jsx';
 import useAuthStore from '@store/auth/authStore.js';
@@ -65,67 +67,38 @@ const Login = () => {
   // If we've a token in the URL, we are processing an OAuth login. Don't flash the login form.
   if (searchParams.get('token')) {
     return (
-      <div className="min-h-screen flex flex-col justify-center items-center bg-gray-50">
+      <div className="min-h-screen flex flex-col justify-center items-center bg-bg">
         <Spinner size="lg" />
-        <p className="mt-4 text-gray-500 font-medium">Authenticating with Google...</p>
+        <p className="mt-4 text-sm text-gray-500">Signing you in with Google…</p>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 bg-gray-50">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md flex flex-col items-center">
-        <div className="flex justify-center mb-6 items-center gap-2">
-          <div className="h-12 w-12 bg-black rounded-xl flex items-center justify-center text-white font-extrabold text-3xl shadow-lg shadow-black/20">
-            B
-          </div>
-          <span className="text-4xl font-black tracking-tight text-gray-900">
-            Bidzy.
-          </span>
-        </div>
-      </div>
-
-      <div className="mt-2 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white py-8 px-6 shadow-2xl shadow-black/5 rounded-3xl sm:px-10 border border-gray-200">
-          <h2 className="text-center text-2xl font-extrabold text-gray-900 tracking-tight mb-6">
-            Sign in to your account
-          </h2>
-          <RoleSelector
-            selectedRole={role}
-            onChange={(selected) => setRole(selected)}
-            roles={['customer', 'provider', 'admin']}
-          />
-
-          <LoginForm role={role} onSuccess={handleSuccess} />
-
-          {role === 'customer' && (
-            <div className="mt-6">
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-gray-300" />
-                </div>
-                <div className="relative flex justify-center text-sm">
-                  <span className="px-2 bg-white text-gray-500">Or continue with</span>
-                </div>
-              </div>
-
-              <div className="mt-6">
-                <GoogleOAuthButton />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <p className="mt-6 text-center text-sm text-gray-600 font-medium">
-          New to Bidzy?{' '}
-          <Link to="/register" className="font-bold text-green-600 hover:text-green-700 transition duration-150">
-            Create a new account
+    <AuthLayout
+      title="Welcome back"
+      subtitle={`Sign in to your ${APP_NAME} account to continue.`}
+      footer={
+        <>
+          New to {APP_NAME}?{' '}
+          <Link to="/register" className="font-semibold text-brand-700 hover:text-brand-800">
+            Create an account
           </Link>
-        </p>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <RoleSelector selectedRole={role} onChange={(selected) => setRole(selected)} roles={['customer', 'provider', 'admin']} />
+
+      <LoginForm role={role} onSuccess={handleSuccess} />
+
+      {role === 'customer' && (
+        <>
+          <AuthDivider />
+          <GoogleOAuthButton />
+        </>
+      )}
+    </AuthLayout>
   );
 };
 
 export default Login;
-

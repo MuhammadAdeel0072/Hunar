@@ -1,34 +1,32 @@
 /**
- * Role Tab Selector
+ * Role selector (segmented control)
  *
  * Props: selectedRole, onChange, roles (array of available roles)
- * Tab UI for switching between Customer / Provider / Admin on login/register pages
  */
 import React from 'react';
 
-export const RoleSelector = ({ selectedRole, onChange, roles }) => {
-  return (
-    <div className="flex border-b border-gray-200 mb-6">
-      {roles.map((role) => {
-        const isSelected = selectedRole === role;
-        return (
-          <button
-            key={role}
-            type="button"
-            onClick={() => onChange(role)}
-            className={`flex-1 text-center py-2.5 text-sm font-medium border-b-2 transition duration-150 capitalize ${
-              isSelected
-                ? 'border-green-600 text-green-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-            }`}
-          >
-            {role}
-          </button>
-        );
-      })}
-    </div>
-  );
-};
+const LABELS = { customer: 'Customer', provider: 'Professional', admin: 'Admin' };
+
+export const RoleSelector = ({ selectedRole, onChange, roles }) => (
+  <div className="mb-6 grid gap-1 rounded-lg bg-gray-100 p-1" style={{ gridTemplateColumns: `repeat(${roles.length}, minmax(0, 1fr))` }} role="tablist">
+    {roles.map((role) => {
+      const isSelected = selectedRole === role;
+      return (
+        <button
+          key={role}
+          type="button"
+          role="tab"
+          aria-selected={isSelected}
+          onClick={() => onChange(role)}
+          className={`rounded-md py-2 text-sm font-medium transition ${
+            isSelected ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+          }`}
+        >
+          {LABELS[role] || role}
+        </button>
+      );
+    })}
+  </div>
+);
 
 export default RoleSelector;
-

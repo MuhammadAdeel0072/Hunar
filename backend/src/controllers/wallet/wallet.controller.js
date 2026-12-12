@@ -17,6 +17,7 @@ import razorpay, { isMockMode } from '../../config/razorpay.js';
 import { creditWallet } from '../../services/wallet/wallet.service.js';
 import { successResponse, errorResponse, paginatedResponse } from '../../utils/response.js';
 import { PAYMENT_STATUS, TRANSACTION_TYPES } from '../../config/constants.js';
+import { formatMoney } from '../../utils/money.js';
 
 export const getWallet = async (req, res, next) => {
   try {
@@ -69,7 +70,7 @@ export const createOrder = async (req, res, next) => {
     console.log('💳 createOrder req.body:', req.body);
     const { amount } = req.body; // amount in INR
     if (!amount || amount < 100) {
-      return errorResponse(res, `Minimum top-up amount is ₹100. Received: ${amount}`, 400);
+      return errorResponse(res, `Minimum top-up amount is ${formatMoney(100)}. Received: ${amount}`, 400);
     }
 
 
@@ -160,7 +161,7 @@ export const verifyPayment = async (req, res, next) => {
     await creditWallet(
       req.user._id,
       amountInINR,
-      `Wallet top-up of ₹${amountInINR}`,
+      `Wallet top-up of ${formatMoney(amountInINR)}`,
       { paymentId: payment._id, type: TRANSACTION_TYPES.CREDIT }
     );
 
@@ -169,7 +170,7 @@ export const verifyPayment = async (req, res, next) => {
     return successResponse(res, {
       walletBalance: updatedUser.walletBalance,
       amountAdded: amountInINR,
-    }, `₹${amountInINR} added to your wallet successfully`);
+    }, `${formatMoney(amountInINR)} added to your wallet successfully`);
   } catch (error) {
     next(error);
   }

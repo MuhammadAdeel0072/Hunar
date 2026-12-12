@@ -1,78 +1,140 @@
 /**
- * Admin Provider KYC Management
+ * Admin — Professional Management
+ *
+ * Review identity documents, approve/reject verification, suspend/activate accounts.
+ * Supports deep links: ?status=pending and ?open=<providerId>.
+ * API: GET /admin/providers, GET /admin/providers/:id,
+ *      PATCH /admin/providers/:id/verify | reject | suspend
  */
 
-import React, { useState, useEffect } from 'react';
-import * as adminService from '../../services/admin/admin.service.js';
-import Spinner from '../../components/common/Spinner.jsx';
-import { ShieldCheck, Search, ShieldAlert, CheckCircle, XCircle, FileText, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { BadgeCheck, CheckCircle, XCircle, FileText, ExternalLink, ShieldAlert, Star, Ban } from 'lucide-react';
 import toast from 'react-hot-toast';
+import * as adminService from '../../services/admin/admin.service.js';
+import PageWrapper from '../../components/layout/PageWrapper.jsx';
+import SearchInput from '../../components/common/SearchInput.jsx';
+import Segmented from '../../components/common/Segmented.jsx';
+import Pagination from '../../components/common/Pagination.jsx';
+import EmptyState from '../../components/common/EmptyState.jsx';
+import Badge from '../../components/common/Badge.jsx';
+import Avatar from '../../components/common/Avatar.jsx';
+import Modal from '../../components/common/Modal.jsx';
+import Spinner from '../../components/common/Spinner.jsx';
+import useDebounce from '../../hooks/useDebounce.js';
+import { formatDate } from '../../utils/formatters.js';
+import { formatPhone } from '../../utils/phone.js';
 
-const STATUS_COLORS = {
-  approved: 'bg-green-50 text-green-700',
-  pending: 'bg-amber-50 text-amber-700',
-  rejected: 'bg-red-50 text-red-700',
-  unsubmitted: 'bg-gray-50 text-gray-700',
+const LIMIT = 15;
+const STATUS_OPTIONS = [
+  { value: '', label: 'All' },
+  { value: 'pending', label: 'Pending review' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'unsubmitted', label: 'Not submitted' },
+];
+
+const docUrl = (url) => {
+  if (!url) return null;
+  if (url.startsWith('http')) return url;
+  const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace('/api', '') || 'http://localhost:5000';
+  return `${baseUrl}/${url.replace(/\\/g, '/').replace(/^\/+/, '')}`;
 };
 
+const DocLink = ({ label, url }) => (
+  <a
+    href={docUrl(url)}
+    target="_blank"
+    rel="noreferrer"
+    className="group flex items-center gap-3 rounded-lg border border-gray-200 p-3 transition hover:border-brand-300 hover:bg-brand-50/40"
+  >
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-500 group-hover:bg-white">
+      <FileText className="h-4 w-4" />
+    </span>
+    <div className="min-w-0 flex-1">
+      <p className="truncate text-sm font-medium text-gray-900">{label}</p>
+      <p className="text-xs text-gray-500">Open document</p>
+    </div>
+    <ExternalLink className="h-4 w-4 text-gray-400 group-hover:text-brand-600" />
+  </a>
+);
+
+const Detail = ({ label, children }) => (
+  <div className="min-w-0">
+    <dt className="text-xs text-gray-500">{label}</dt>
+    <dd className="mt-0.5 truncate text-sm font-medium text-gray-900">{children || '—'}</dd>
+  </div>
+);
+
 const AdminProviders = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [providers, setProviders] = useState([]);
+  const [pagination, setPagination] = useState({ page: 1, pages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  
-  const [selectedProvider, setSelectedProvider] = useState(null);
+  const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
+  const [page, setPage] = useState(1);
+  const debouncedSearch = useDebounce(search, 400);
+  const requestId = useRef(0);
+
+  const [selected, setSelected] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [adminNote, setAdminNote] = useState('');
 
-  useEffect(() => {
-    fetchProviders();
-  }, [statusFilter]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    const delayDebounceFn = setTimeout(() => {
-      fetchProviders();
-    }, 500);
-    return () => clearTimeout(delayDebounceFn);
-  }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const fetchProviders = async () => {
+  const fetchProviders = useCallback(async () => {
+    const id = ++requestId.current;
     setLoading(true);
     try {
-      const params = { limit: 50 };
-      if (search) params.search = search;
+      const params = { page, limit: LIMIT };
+      if (debouncedSearch) params.search = debouncedSearch;
       if (statusFilter) params.status = statusFilter;
-
       const res = await adminService.getAllProviders(params);
+      if (id !== requestId.current) return;
       setProviders(res.data.data);
-    } catch (err) {
-      toast.error('Failed to load providers');
+      setPagination(res.data.pagination || { page: 1, pages: 1, total: res.data.data.length });
+    } catch {
+      toast.error('Failed to load professionals');
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  };
+  }, [page, debouncedSearch, statusFilter]);
 
-  const handleReviewClick = async (provider) => {
-    // Fetch full details including verification docs
+  useEffect(() => { fetchProviders(); }, [fetchProviders]);
+  useEffect(() => { setPage(1); }, [debouncedSearch, statusFilter]);
+
+  const openReview = useCallback(async (providerId) => {
     try {
-      const res = await adminService.getProviderById(provider._id);
-      setSelectedProvider(res.data.data);
+      const res = await adminService.getProviderById(providerId);
+      setSelected(res.data.data);
       setAdminNote('');
-    } catch (err) {
-      toast.error('Failed to fetch provider details');
+    } catch {
+      toast.error('Failed to fetch professional details');
     }
-  };
+  }, []);
+
+  // Deep link from the dashboard: ?open=<id>
+  useEffect(() => {
+    const openId = searchParams.get('open');
+    if (openId) {
+      openReview(openId);
+      const next = new URLSearchParams(searchParams);
+      next.delete('open');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, openReview]);
+
+  const closeModal = () => setSelected(null);
 
   const handleVerify = async () => {
-    if (!window.confirm('Approve this provider? They will receive a verified badge.')) return;
+    if (!window.confirm('Approve this professional? They will receive a verified badge.')) return;
     setActionLoading(true);
     try {
-      await adminService.verifyProvider(selectedProvider.provider._id);
-      toast.success('Provider verified successfully');
-      setSelectedProvider(null);
+      await adminService.verifyProvider(selected.provider._id);
+      toast.success('Professional verified successfully');
+      closeModal();
       fetchProviders();
     } catch (err) {
-      toast.error('Failed to verify provider');
+      toast.error(err.response?.data?.message || 'Failed to verify professional');
     } finally {
       setActionLoading(false);
     }
@@ -80,104 +142,96 @@ const AdminProviders = () => {
 
   const handleReject = async () => {
     if (!adminNote.trim()) {
-      toast.error('Please provide a reason for rejection in the note field.');
+      toast.error('Please add a reason for rejection.');
       return;
     }
     setActionLoading(true);
     try {
-      await adminService.rejectProvider(selectedProvider.provider._id, { adminNote });
-      toast.success('Provider verification rejected');
-      setSelectedProvider(null);
+      await adminService.rejectProvider(selected.provider._id, { adminNote });
+      toast.success('Verification rejected');
+      closeModal();
       fetchProviders();
     } catch (err) {
-      toast.error('Failed to reject provider');
+      toast.error(err.response?.data?.message || 'Failed to reject verification');
     } finally {
       setActionLoading(false);
     }
   };
 
+  const handleToggleSuspend = async () => {
+    const p = selected.provider;
+    if (!window.confirm(`${p.isSuspended ? 'Activate' : 'Suspend'} ${p.name}?`)) return;
+    setActionLoading(true);
+    try {
+      const res = await adminService.toggleSuspendProvider(p._id);
+      toast.success(res.data.message || 'Account updated');
+      setSelected((s) => ({ ...s, provider: { ...s.provider, isSuspended: res.data.data.isSuspended } }));
+      fetchProviders();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Action failed');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const v = selected?.verification;
+  const canDecide = v && v.status !== 'approved';
+
   return (
-    <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-6 font-sans">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
-            <ShieldCheck className="h-6 w-6 text-green-500" /> Provider KYC Approvals
-          </h1>
-          <p className="text-sm text-gray-500 mt-1">Review identity documents and approve service providers.</p>
+    <PageWrapper title="Professional Management" subtitle="Review identity documents, verify professionals and manage their accounts.">
+      <div className="card overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-gray-200 p-4 lg:flex-row lg:items-center lg:justify-between">
+          <Segmented value={statusFilter} onChange={setStatusFilter} options={STATUS_OPTIONS} />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search name or email…" className="w-full lg:w-72" />
         </div>
 
-        <div className="flex gap-3">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search providers..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-green-500 outline-none w-full sm:w-64"
-            />
-          </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-green-500 outline-none bg-white cursor-pointer"
-          >
-            <option value="">All Status</option>
-            <option value="pending">Pending Review</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-            <option value="unsubmitted">Unsubmitted</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
-        {loading ? (
+        {loading && providers.length === 0 ? (
           <div className="flex h-64 items-center justify-center"><Spinner size="md" /></div>
         ) : providers.length === 0 ? (
-          <div className="text-center py-12">
-            <ShieldAlert className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500 font-medium">No providers found matching filters.</p>
-          </div>
+          <EmptyState icon={BadgeCheck} title="No professionals found" description="Try a different search term or filter." />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <div className={`table-container transition-opacity ${loading ? 'opacity-60' : ''}`}>
+            <table className="data-table">
               <thead>
-                <tr className="bg-gray-50 border-b border-gray-200 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                  <th className="px-6 py-4">Provider</th>
-                  <th className="px-6 py-4">Speciality</th>
-                  <th className="px-6 py-4">Verification Status</th>
-                  <th className="px-6 py-4 text-right">Actions</th>
+                <tr>
+                  <th>Professional</th>
+                  <th className="hidden md:table-cell">Speciality</th>
+                  <th className="hidden lg:table-cell">City</th>
+                  <th className="hidden lg:table-cell">Rating</th>
+                  <th>Verification</th>
+                  <th className="hidden sm:table-cell">Account</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody>
                 {providers.map((p) => (
-                  <tr key={p._id} className="hover:bg-gray-50 transition">
-                    <td className="px-6 py-4">
+                  <tr key={p._id}>
+                    <td>
                       <div className="flex items-center gap-3">
-                        <div className="h-10 w-10 bg-green-100 rounded-xl flex items-center justify-center text-green-700 font-bold">
-                          {p.name.charAt(0).toUpperCase()}
-                        </div>
-                        <div>
-                          <p className="font-bold text-gray-900">{p.name}</p>
-                          <p className="text-xs text-gray-500">{p.email}</p>
+                        <Avatar name={p.name} src={p.avatar} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-gray-900">{p.name}</p>
+                          <p className="truncate text-xs text-gray-500">{p.email}</p>
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 capitalize text-sm font-semibold text-gray-700">
-                      {p.speciality || '—'}
+                    <td className="hidden capitalize md:table-cell">{p.speciality || '—'}</td>
+                    <td className="hidden lg:table-cell">{p.city || '—'}</td>
+                    <td className="hidden lg:table-cell">
+                      {p.totalReviews > 0 ? (
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" /> {Number(p.rating).toFixed(1)}
+                          <span className="text-xs text-gray-400">({p.totalReviews})</span>
+                        </span>
+                      ) : <span className="text-gray-400">No reviews</span>}
                     </td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold capitalize ${STATUS_COLORS[p.verificationStatus] || STATUS_COLORS.unsubmitted}`}>
-                        {p.verificationStatus}
-                      </span>
+                    <td><Badge status={p.verificationStatus} label={p.verificationStatus === 'unsubmitted' ? 'Not submitted' : undefined} /></td>
+                    <td className="hidden sm:table-cell">
+                      {p.isSuspended ? <Badge status="suspended" dot /> : <Badge status="active" label="Active" tone="green" dot />}
                     </td>
-                    <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => handleReviewClick(p)}
-                        className="text-green-600 hover:text-green-800 font-bold text-sm bg-green-50 hover:bg-green-100 px-3 py-1.5 rounded-lg transition"
-                      >
-                        Review
+                    <td className="text-right">
+                      <button onClick={() => openReview(p._id)} className={p.verificationStatus === 'pending' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}>
+                        {p.verificationStatus === 'pending' ? 'Review' : 'View'}
                       </button>
                     </td>
                   </tr>
@@ -186,137 +240,107 @@ const AdminProviders = () => {
             </table>
           </div>
         )}
+        <Pagination page={pagination.page} pages={pagination.pages} total={pagination.total} limit={LIMIT} onChange={setPage} />
       </div>
 
-      {/* Review Modal */}
-      {selectedProvider && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl w-full max-w-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
-              <h2 className="text-lg font-black text-gray-900">Review Provider Verification</h2>
-              <button onClick={() => setSelectedProvider(null)} className="p-2 hover:bg-gray-200 rounded-full transition">
-                <X className="h-5 w-5 text-gray-500" />
+      <Modal
+        isOpen={Boolean(selected)}
+        onClose={closeModal}
+        size="lg"
+        title="Professional details"
+        subtitle={selected?.provider?.email}
+        footer={
+          selected && (
+            <>
+              <button onClick={handleToggleSuspend} disabled={actionLoading} className={`${selected.provider.isSuspended ? 'btn-secondary' : 'btn-danger-soft'} sm:mr-auto`}>
+                {selected.provider.isSuspended ? <><CheckCircle className="h-4 w-4" /> Activate account</> : <><Ban className="h-4 w-4" /> Suspend account</>}
               </button>
-            </div>
-            
-            <div className="p-6 overflow-y-auto flex-1 space-y-6">
-              <div>
-                <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Provider Details</h3>
-                <div className="bg-gray-50 rounded-xl p-4 grid grid-cols-2 gap-4">
-                  <div>
-                    <span className="text-xs text-gray-500">Name</span>
-                    <p className="font-bold text-gray-900">{selectedProvider.provider.name}</p>
-                  </div>
-                  <div>
-                    <span className="text-xs text-gray-500">Email</span>
-                    <p className="font-bold text-gray-900">{selectedProvider.provider.email}</p>
-                  </div>
-                  <div>
-                    <span className="text-xs text-gray-500">Speciality</span>
-                    <p className="font-bold text-gray-900 capitalize">{selectedProvider.provider.speciality || 'N/A'}</p>
-                  </div>
-                  <div>
-                    <span className="text-xs text-gray-500">Phone</span>
-                    <p className="font-bold text-gray-900">{selectedProvider.provider.phone || 'N/A'}</p>
-                  </div>
-                </div>
-              </div>
-
-              {!selectedProvider.verification ? (
-                <div className="text-center py-6 bg-amber-50 rounded-xl border border-amber-200">
-                  <ShieldAlert className="h-8 w-8 text-amber-500 mx-auto mb-2" />
-                  <p className="text-amber-700 font-bold">No Documents Submitted</p>
-                  <p className="text-xs text-amber-600 mt-1">This provider has not submitted their KYC documents yet.</p>
-                </div>
-              ) : (
+              <button onClick={closeModal} className="btn-ghost">Close</button>
+              {canDecide && (
                 <>
-                  <div>
-                    <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Submitted Documents</h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {selectedProvider.verification.aadhaarUrl && (
-                        <div className="border border-gray-200 rounded-xl p-4 flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <FileText className="h-6 w-6 text-gray-400" />
-                            <div>
-                              <p className="font-bold text-gray-900 text-sm">Aadhaar Card</p>
-                              {(() => {
-                                const url = selectedProvider.verification.aadhaarUrl;
-                                const isCloudinary = url.startsWith('http');
-                                const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace('/api', '') || 'http://localhost:5000';
-                                const fullUrl = isCloudinary ? url : `${baseUrl}/${url.replace(/\\/g, '/').replace(/^\/+/, '')}`;
-                                return <a href={fullUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">View Document</a>;
-                              })()}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                      {selectedProvider.verification.panUrl && (
-                        <div className="border border-gray-200 rounded-xl p-4 flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <FileText className="h-6 w-6 text-gray-400" />
-                            <div>
-                              <p className="font-bold text-gray-900 text-sm">PAN Card</p>
-                              {(() => {
-                                const url = selectedProvider.verification.panUrl;
-                                const isCloudinary = url.startsWith('http');
-                                const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace('/api', '') || 'http://localhost:5000';
-                                const fullUrl = isCloudinary ? url : `${baseUrl}/${url.replace(/\\/g, '/').replace(/^\/+/, '')}`;
-                                return <a href={fullUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">View Document</a>;
-                              })()}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {selectedProvider.verification.status !== 'approved' && (
-                    <div>
-                      <label className="block text-sm font-bold text-gray-700 mb-1">Rejection Note (if rejecting)</label>
-                      <textarea
-                        rows="2"
-                        value={adminNote}
-                        onChange={(e) => setAdminNote(e.target.value)}
-                        placeholder="Why is this being rejected?"
-                        className="w-full px-4 py-2 bg-white border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-red-500 outline-none"
-                      />
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
-              <button 
-                onClick={() => setSelectedProvider(null)}
-                className="px-5 py-2.5 text-gray-600 font-bold hover:bg-gray-200 rounded-xl transition"
-              >
-                Close
-              </button>
-              
-              {selectedProvider.verification && selectedProvider.verification.status !== 'approved' && (
-                <>
-                  <button 
-                    onClick={handleReject}
-                    disabled={actionLoading}
-                    className="px-5 py-2.5 bg-red-100 hover:bg-red-200 text-red-700 font-bold rounded-xl transition flex items-center gap-2"
-                  >
+                  <button onClick={handleReject} disabled={actionLoading} className="btn-danger-soft">
                     <XCircle className="h-4 w-4" /> Reject
                   </button>
-                  <button 
-                    onClick={handleVerify}
-                    disabled={actionLoading}
-                    className="px-5 py-2.5 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl transition flex items-center gap-2"
-                  >
-                    <CheckCircle className="h-4 w-4" /> Approve & Verify
+                  <button onClick={handleVerify} disabled={actionLoading} className="btn-primary">
+                    <CheckCircle className="h-4 w-4" /> Approve & verify
                   </button>
                 </>
               )}
+            </>
+          )
+        }
+      >
+        {selected && (
+          <div className="space-y-6">
+            <div className="flex items-center gap-4">
+              <Avatar name={selected.provider.name} src={selected.provider.avatar} size="lg" />
+              <div className="min-w-0">
+                <p className="truncate text-lg font-semibold text-gray-900">{selected.provider.name}</p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  <Badge status={v?.status || 'unsubmitted'} label={v ? undefined : 'Not submitted'} />
+                  {selected.provider.verified && <Badge status="verified" label="Verified badge" />}
+                  {selected.provider.isSuspended && <Badge status="suspended" />}
+                </div>
+              </div>
             </div>
+
+            <dl className="grid grid-cols-2 gap-4 rounded-lg bg-gray-50 p-4 sm:grid-cols-3">
+              <Detail label="Speciality"><span className="capitalize">{selected.provider.speciality}</span></Detail>
+              <Detail label="City">{selected.provider.city}</Detail>
+              <Detail label="Phone">{formatPhone(selected.provider.phone)}</Detail>
+              <Detail label="Rating">
+                {selected.provider.totalReviews > 0 ? `${Number(selected.provider.rating).toFixed(1)} (${selected.provider.totalReviews})` : 'No reviews'}
+              </Detail>
+              <Detail label="Joined">{formatDate(selected.provider.createdAt)}</Detail>
+              {v?.createdAt && <Detail label="Submitted">{formatDate(v.updatedAt || v.createdAt)}</Detail>}
+            </dl>
+
+            {!v ? (
+              <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                <div>
+                  <p className="text-sm font-medium text-amber-900">No documents submitted</p>
+                  <p className="mt-0.5 text-sm text-amber-800">This professional has not uploaded identity documents yet.</p>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-gray-900">Submitted documents</h3>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {v.aadhaarUrl && <DocLink label="Primary ID (CNIC / national ID / passport)" url={v.aadhaarUrl} />}
+                    {v.panUrl && <DocLink label="Secondary ID / tax document" url={v.panUrl} />}
+                    {(v.otherDocs || []).map((d, i) => (
+                      <DocLink key={d.url || i} label={d.label || `Supporting document ${i + 1}`} url={d.url} />
+                    ))}
+                  </div>
+                </div>
+
+                {v.adminNote && v.status === 'rejected' && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                    <span className="font-medium">Previous rejection note:</span> {v.adminNote}
+                  </div>
+                )}
+
+                {canDecide && (
+                  <div>
+                    <label htmlFor="reject-note" className="label">Rejection reason <span className="font-normal text-gray-400">(required to reject)</span></label>
+                    <textarea
+                      id="reject-note"
+                      rows={2}
+                      value={adminNote}
+                      onChange={(e) => setAdminNote(e.target.value)}
+                      placeholder="e.g. Document image is unreadable — please upload a clearer photo."
+                      className="input"
+                    />
+                  </div>
+                )}
+              </>
+            )}
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </Modal>
+    </PageWrapper>
   );
 };
 

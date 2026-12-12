@@ -33,6 +33,7 @@ const STATUS_CONFIG = {
 };
 
 import useAuthStore from '../../store/auth/authStore.js';
+import { formatCurrency } from '../../utils/formatters.js';
 
 const DisputeStatusCard = ({ dispute }) => {
   const { user } = useAuthStore();
@@ -88,7 +89,7 @@ const DisputeStatusCard = ({ dispute }) => {
               {dispute.refundIssued && (
                 <p className="text-xs font-bold text-green-600 mt-2 flex items-center gap-1">
                   <CheckCircle className="h-3.5 w-3.5" />
-                  Refund Issued: ₹{dispute.refundAmount}
+                  Refund Issued: {formatCurrency(dispute.refundAmount)}
                 </p>
               )}
             </div>

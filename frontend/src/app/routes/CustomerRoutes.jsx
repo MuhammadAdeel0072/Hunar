@@ -12,10 +12,11 @@
  *  /customer/bookings/:id → BookingDetail.jsx (with chat)
  *  /customer/wallet       → CustomerWallet.jsx
  *  /customer/profile      → CustomerProfile.jsx
+ *  /customer/professionals → FindProfessionals.jsx (browse & filter professionals)
  */
 
 import React from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import CustomerLayout from '../../components/layout/CustomerLayout.jsx';
 import CustomerDashboard from '../../pages/customer/CustomerDashboard.jsx';
 import PostJob from '../../pages/customer/PostJob.jsx';
@@ -26,6 +27,7 @@ import CustomerProfile from '../../pages/customer/CustomerProfile.jsx';
 import BookingDetail from '../../pages/shared/BookingDetail.jsx';
 import ProviderProfile from '../../pages/provider/ProviderProfile.jsx';
 import DisputesList from '../../pages/shared/DisputesList.jsx';
+import FindProfessionals from '../../pages/customer/FindProfessionals.jsx';
 
 const CustomerRoutes = () => {
   return (
@@ -40,6 +42,9 @@ const CustomerRoutes = () => {
         <Route path="profile" element={<CustomerProfile />} />
         <Route path="providers/:id" element={<ProviderProfile />} />
         <Route path="disputes" element={<DisputesList />} />
+        <Route path="professionals" element={<FindProfessionals />} />
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Route>
     </Routes>
   );

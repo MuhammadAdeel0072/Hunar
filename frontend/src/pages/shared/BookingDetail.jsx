@@ -14,6 +14,7 @@ import {
   MapPin, CheckCircle, XCircle, Clock,
   Star, AlertCircle, Gavel, Shield, Receipt
 } from 'lucide-react';
+import { formatCurrency } from '../../utils/formatters.js';
 
 const STATUS_BADGE = {
   active: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -103,7 +104,7 @@ export const BookingDetail = () => {
       const res = await bookingService.cancelBooking(bookingId);
       setBooking(res.data.data.booking);
       const { refundPercent, refundAmount } = res.data.data;
-      toast.success(`Booking cancelled. ₹${refundAmount} (${refundPercent}%) refunded to your wallet.`);
+      toast.success(`Booking cancelled. ${formatCurrency(refundAmount)} (${refundPercent}%) refunded to your wallet.`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to cancel booking.');
     } finally {
@@ -200,7 +201,7 @@ export const BookingDetail = () => {
             {addr && (
               <div className="flex items-center gap-1.5 mt-4 text-xs text-gray-500 font-semibold">
                 <MapPin className="h-4 w-4 text-gray-400" />
-                <span>{addr.full || `${addr.city}, ${addr.pincode}`}</span>
+                <span>{addr.full || [addr.city, addr.pincode].filter(Boolean).join(', ')}</span>
               </div>
             )}
             <div className="flex flex-wrap gap-2 mt-4">
@@ -277,21 +278,21 @@ export const BookingDetail = () => {
                     <span className="text-gray-600 flex items-center gap-1.5">
                       <Gavel className="h-4 w-4 text-gray-400" /> Bid Amount
                     </span>
-                    <span className="font-bold text-gray-900">₹{booking.basePrice}</span>
+                    <span className="font-bold text-gray-900">{formatCurrency(booking.basePrice)}</span>
                   </div>
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-gray-600 flex items-center gap-1.5">
                       <Shield className="h-4 w-4 text-gray-400" /> Security Deposit
                     </span>
-                    <span className="font-bold text-gray-900">₹{booking.securityDeposit}</span>
+                    <span className="font-bold text-gray-900">{formatCurrency(booking.securityDeposit)}</span>
                   </div>
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-gray-550 text-xs">Platform Fee (5%)</span>
-                    <span className="font-semibold text-gray-600">₹{booking.platformFee}</span>
+                    <span className="font-semibold text-gray-600">{formatCurrency(booking.platformFee)}</span>
                   </div>
                   <div className="border-t border-gray-100 pt-3 mt-1 flex justify-between items-center">
                     <span className="text-sm font-black text-gray-900">Total Charged</span>
-                    <span className="text-xl font-black text-gray-900">₹{booking.totalAmount}</span>
+                    <span className="text-xl font-black text-gray-900">{formatCurrency(booking.totalAmount)}</span>
                   </div>
                 </div>
               </div>

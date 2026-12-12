@@ -6,8 +6,9 @@ import useSocket from '../../hooks/useSocket.js';
 import useJobStore from '../../store/jobs/jobStore.js';
 import Spinner from '../../components/common/Spinner.jsx';
 import CountdownTimer from '../../components/bidding/CountdownTimer.jsx';
-import { MapPin, IndianRupee, Clock, RefreshCw } from 'lucide-react';
+import { MapPin, Banknote, Clock, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { formatCurrency } from '../../utils/formatters.js';
 
 export const JobFeed = () => {
   const navigate = useNavigate();
@@ -156,8 +157,8 @@ export const JobFeed = () => {
 
               <div className="mt-5 pt-4 border-t border-gray-100 flex justify-between items-center text-sm font-semibold">
                 <div className="flex items-center gap-1 text-green-600">
-                  <IndianRupee className="h-4 w-4" />
-                  <span className="text-lg font-black">₹{job.budget}</span>
+                  <Banknote className="h-4 w-4" />
+                  <span className="text-lg font-black">{formatCurrency(job.budget)}</span>
                   <span className="text-xs text-gray-400 font-semibold ml-0.5">Budget</span>
                 </div>
 

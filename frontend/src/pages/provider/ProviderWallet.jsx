@@ -1,140 +1,78 @@
+/**
+ * Professional — Earnings & Wallet
+ *
+ * Wallet balance, earnings summary and transaction history.
+ * API: GET /wallet, GET /wallet/transactions
+ */
 import React, { useState, useEffect } from 'react';
+import { TrendingUp, Info } from 'lucide-react';
+import toast from 'react-hot-toast';
 import * as walletService from '../../services/wallet/wallet.service.js';
 import useAuthStore from '../../store/auth/authStore.js';
 import Spinner from '../../components/common/Spinner.jsx';
-import toast from 'react-hot-toast';
-import { Wallet, ArrowUpCircle, ArrowDownCircle, Banknote } from 'lucide-react';
-
-const TRANSACTION_TYPE_STYLES = {
-  credit: { label: 'Credit (Earnings)', color: 'text-green-600', bg: 'bg-green-50', icon: ArrowUpCircle },
-  debit: { label: 'Debit', color: 'text-red-600', bg: 'bg-red-50', icon: ArrowDownCircle },
-  refund: { label: 'Refund', color: 'text-blue-600', bg: 'bg-blue-50', icon: ArrowUpCircle },
-  commission: { label: 'Commission', color: 'text-purple-600', bg: 'bg-purple-50', icon: ArrowDownCircle },
-  deposit_return: { label: 'Deposit Returned', color: 'text-teal-600', bg: 'bg-teal-50', icon: ArrowUpCircle },
-};
+import PageWrapper from '../../components/layout/PageWrapper.jsx';
+import WalletCard from '../../components/wallet/WalletCard.jsx';
+import TransactionList from '../../components/wallet/TransactionList.jsx';
+import { formatCurrency } from '../../utils/formatters.js';
 
 export const ProviderWallet = () => {
-  const { user, updateUser } = useAuthStore();
+  const updateUser = useAuthStore((s) => s.updateUser);
   const [walletBalance, setWalletBalance] = useState(0);
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const fetchWalletData = async () => {
+      setLoading(true);
+      try {
+        const [walletRes, txRes] = await Promise.all([
+          walletService.getWallet(),
+          walletService.getTransactions({ page: 1, limit: 50 }),
+        ]);
+        setWalletBalance(walletRes.data.data.walletBalance);
+        updateUser({ walletBalance: walletRes.data.data.walletBalance });
+        setTransactions(txRes.data.data);
+      } catch (err) {
+        console.error(err);
+        toast.error('Failed to load wallet data.');
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchWalletData();
-  }, []);
-
-  const fetchWalletData = async () => {
-    setLoading(true);
-    try {
-      const [walletRes, txRes] = await Promise.all([
-        walletService.getWallet(),
-        walletService.getTransactions({ page: 1, limit: 50 }),
-      ]);
-      setWalletBalance(walletRes.data.data.walletBalance);
-      updateUser({ walletBalance: walletRes.data.data.walletBalance });
-      setTransactions(txRes.data.data);
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to load wallet data.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleWithdraw = () => {
-    toast('Withdrawal functionality will be available soon!', { icon: '🚧' });
-  };
+  }, [updateUser]);
 
   if (loading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <div className="flex min-h-[60vh] items-center justify-center"><Spinner size="lg" /></div>;
   }
 
+  const earnings = transactions.filter((t) => t.type === 'credit');
+  const earningsTotal = earnings.reduce((s, t) => s + t.amount, 0);
+
   return (
-    <div className="max-w-4xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 font-sans">
-      <div className="flex justify-between items-end">
-        <div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight">Earnings & Wallet</h1>
-          <p className="text-sm text-gray-500 mt-1">Track your income and withdraw to your bank account.</p>
+    <PageWrapper title="Earnings & wallet" subtitle="Payments for completed jobs are released from escrow into your wallet." width="narrow">
+      <div className="grid gap-6 md:grid-cols-5">
+        <div className="md:col-span-3">
+          <WalletCard balance={walletBalance} label="Wallet balance">
+            <p className="mt-3 flex items-start gap-1.5 text-xs text-gray-500">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Withdrawals to a bank account are not yet available in-app.
+            </p>
+          </WalletCard>
         </div>
+        <section className="card p-6 md:col-span-2">
+          <div className="flex items-center gap-2 text-sm font-medium text-gray-500">
+            <TrendingUp className="h-4 w-4 text-brand-600" /> Earnings received
+          </div>
+          <p className="mt-2 text-2xl font-semibold text-gray-900 tabular-nums">{formatCurrency(earningsTotal)}</p>
+          <p className="mt-1 text-xs text-gray-500">{earnings.length} payout{earnings.length === 1 ? '' : 's'} in your last {transactions.length} transactions</p>
+        </section>
       </div>
 
-      {/* Balance Card */}
-      <div className="bg-gradient-to-br from-green-600 to-green-700 rounded-3xl p-8 text-white shadow-lg relative overflow-hidden">
-        <div className="absolute top-0 right-0 p-8 -mr-6 -mt-6 rounded-full bg-white opacity-10"></div>
-        <div className="flex items-center gap-3 mb-4">
-          <div className="p-2.5 bg-white/20 rounded-xl">
-            <Wallet className="h-6 w-6" />
-          </div>
-          <span className="text-sm font-bold tracking-wider uppercase text-green-100">
-            Available Balance
-          </span>
-        </div>
-        <p className="text-5xl font-black tracking-tight">
-          ₹{walletBalance.toLocaleString('en-IN')}
-        </p>
-        
-        <div className="mt-8">
-          <button
-            onClick={handleWithdraw}
-            className="px-6 py-3 bg-white text-green-700 font-bold rounded-xl text-sm transition hover:bg-green-50 shadow-sm flex items-center gap-2"
-          >
-            <Banknote className="h-4 w-4" /> Withdraw to Bank
-          </button>
-        </div>
-      </div>
-
-      {/* Transaction History */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
-        <h2 className="text-lg font-bold text-gray-900 mb-6">Transaction History</h2>
-
-        {transactions.length === 0 ? (
-          <div className="text-center py-10 text-gray-400">
-            <Wallet className="h-10 w-10 mx-auto mb-3 opacity-30" />
-            <p className="text-sm font-semibold">No transactions yet.</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {transactions.map((tx) => {
-              const style = TRANSACTION_TYPE_STYLES[tx.type] || TRANSACTION_TYPE_STYLES.credit;
-              const Icon = style.icon;
-              const isPositive = ['credit', 'refund', 'deposit_return'].includes(tx.type);
-
-              return (
-                <div
-                  key={tx._id}
-                  className="flex items-center justify-between p-4 border border-gray-100 rounded-xl hover:bg-gray-50 transition"
-                >
-                  <div className="flex items-center gap-4 flex-1 min-w-0 pr-2">
-                    <div className={`p-2.5 rounded-full ${style.bg} shrink-0`}>
-                      <Icon className={`h-5 w-5 ${style.color}`} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-bold text-gray-900">{style.label}</p>
-                      <p className="text-xs text-gray-400 mt-0.5 truncate font-medium">
-                        {tx.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="text-right shrink-0">
-                    <p className={`text-sm font-black ${isPositive ? 'text-green-600' : 'text-red-600'}`}>
-                      {isPositive ? '+' : '-'}₹{tx.amount.toLocaleString('en-IN')}
-                    </p>
-                    <p className="text-xs text-gray-400 mt-0.5 font-bold">
-                      Bal: ₹{tx.balance.toLocaleString('en-IN')}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
+      <section className="card overflow-hidden">
+        <div className="card-header"><h2 className="card-title">Transaction history</h2></div>
+        <TransactionList transactions={transactions} />
+      </section>
+    </PageWrapper>
   );
 };
 

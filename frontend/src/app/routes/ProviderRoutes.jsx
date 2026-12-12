@@ -15,7 +15,7 @@
  */
 
 import React from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import ProviderLayout from '../../components/layout/ProviderLayout.jsx';
 import ProviderDashboard from '../../pages/provider/ProviderDashboard.jsx';
 import ProviderWallet from '../../pages/provider/ProviderWallet.jsx';
@@ -40,6 +40,8 @@ const ProviderRoutes = () => {
         <Route path="profile" element={<ProviderProfile />} />
         <Route path="verification" element={<VerificationUpload />} />
         <Route path="disputes" element={<DisputesList />} />
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Route>
     </Routes>
   );

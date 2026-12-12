@@ -11,14 +11,14 @@ const connectDB = async () => {
     const adminExists = await User.findOne({ role: ROLES.ADMIN });
     if (!adminExists) {
       await User.create({
-        name: 'Bidzy Admin',
-        email: 'admin@bidzy.com',
+        name: 'Hunar Admin',
+        email: 'admin@hunar.com',
         password: 'Admin@12345',
         role: ROLES.ADMIN,
         authProvider: AUTH_PROVIDERS.LOCAL,
         verified: true,
       });
-      console.log('Default Admin Account Seeded (admin@bidzy.com / Admin@12345)');
+      console.log('Default Admin Account Seeded (admin@hunar.com / Admin@12345)');
     }
   } catch (error) {
     console.error(`MongoDB Connection Error: ${error.message}`);

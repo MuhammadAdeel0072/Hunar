@@ -15,3 +15,4 @@ export const updateProfile = (data) => api.patch('/providers/profile', data);
 export const submitVerification = (formData) =>
   api.post('/providers/verification', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 export const getVerificationStatus = () => api.get('/providers/verification/status');
+export const listProviders = (params) => api.get('/providers', { params });

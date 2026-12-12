@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { MapPin, LocateFixed, ImagePlus, Loader2, Send } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -7,6 +8,9 @@ import useGeolocation from '../../hooks/useGeolocation.js';
 import useJobMap from '../../features/jobs/useJobMap.js';
 import * as jobService from '../../services/jobs/job.service.js';
 import toast from 'react-hot-toast';
+import PageWrapper from '../../components/layout/PageWrapper.jsx';
+import { PROVIDER_SPECIALITIES } from '../../utils/constants.js';
+import { CURRENCY, DEFAULT_MAP_CENTER } from '../../config/app.js';
 
 // default Leaflet icon paths
 delete L.Icon.Default.prototype._getIconUrl;
@@ -50,23 +54,17 @@ function MapEventsHandler({ position, setPosition, onLocationSelected }) {
 
 export const PostJob = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { coords, error: geoError, loading: geoLoading, requestLocation } = useGeolocation();
   const { address, handleMarkerDragEnd, loading: geocodeLoading } = useJobMap();
 
   const [position, setPosition] = useState(null); // [lat, lng]
-  const categories = [
-    'Electrician',
-    'Plumber',
-    'AC Repair',
-    'Cleaning',
-    'Appliance Repair',
-    'Carpentry',
-    'Painter',
-    'Barber',
-    'RO Service',
-  ];
+  const categories = PROVIDER_SPECIALITIES;
+  // Pre-select the category when arriving from a "Book a service" shortcut (?category=plumber)
+  const requestedCategory = (searchParams.get('category') || '').toLowerCase();
+  const initialCategory = categories.find((c) => c.toLowerCase() === requestedCategory) || categories[0];
 
-  const [service, setService] = useState(categories[0].toLowerCase());
+  const [service, setService] = useState(initialCategory.toLowerCase());
   const [description, setDescription] = useState('');
   const [budget, setBudget] = useState('');
   const [urgency, setUrgency] = useState('today');
@@ -115,7 +113,7 @@ export const PostJob = () => {
       toast.error('Please select a location on the map.');
       return;
     }
-    if (!description || !budget || !city || !pincode) {
+    if (!description || !budget || !city) {
       toast.error('Please fill in all required fields.');
       return;
     }
@@ -156,105 +154,93 @@ export const PostJob = () => {
     }
   };
 
-  const defaultCenter = [28.6139, 77.2090]; // Delhi
+  const defaultCenter = DEFAULT_MAP_CENTER;
 
   return (
-    <div className="max-w-5xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-        <div className="p-6 sm:p-8 border-b border-gray-100 bg-gray-50">
-          <h2 className="text-2xl font-black text-gray-900 tracking-tight">Post a New Job</h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Tell us what needs fixing and get live bids from nearby verified professionals.
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-8">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            {/* Left side form fields */}
-            <div className="space-y-6">
+    <PageWrapper
+      title="Post a job"
+      subtitle="Describe the work and receive live bids from verified professionals nearby."
+      width="narrow"
+    >
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Job details */}
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">1. Job details</h2>
+              <p className="mt-0.5 text-xs text-gray-500">What do you need done?</p>
+            </div>
+          </div>
+          <div className="card-body space-y-5">
+            <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <label className="block text-sm font-bold text-gray-700 mb-1">
-                  Service Category
-                </label>
-                <select
-                  value={service}
-                  onChange={(e) => setService(e.target.value)}
-                  className="block w-full py-2.5 px-3 border border-gray-300 bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm font-semibold text-gray-900 capitalize"
-                >
+                <label htmlFor="job-service" className="label">Service category</label>
+                <select id="job-service" value={service} onChange={(e) => setService(e.target.value)} className="input">
                   {categories.map((cat) => (
-                    <option key={cat} value={cat.toLowerCase()}>
-                      {cat}
-                    </option>
+                    <option key={cat} value={cat.toLowerCase()}>{cat}</option>
                   ))}
                 </select>
               </div>
-
               <div>
-                <label className="block text-sm font-bold text-gray-700 mb-1">
-                  Describe what you need help with
-                </label>
-                <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows="4"
-                  className="block w-full py-2.5 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm text-gray-900"
-                  placeholder="e.g. Toilet tank leaking water on floor. Need replacement gasket."
-                  required
-                />
+                <label htmlFor="job-urgency" className="label">When do you need it?</label>
+                <select id="job-urgency" value={urgency} onChange={(e) => setUrgency(e.target.value)} className="input">
+                  <option value="immediate">Immediately (within an hour)</option>
+                  <option value="today">Today</option>
+                  <option value="scheduled">Schedule for later</option>
+                </select>
               </div>
+            </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-1">
-                    Budget (₹)
-                  </label>
+            {urgency === 'scheduled' && (
+              <div>
+                <label htmlFor="job-date" className="label">Preferred date & time</label>
+                <input id="job-date" type="datetime-local" value={scheduledDate} onChange={(e) => setScheduledDate(e.target.value)} className="input sm:max-w-xs" required />
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="job-desc" className="label">Description</label>
+              <textarea
+                id="job-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={4}
+                className="input"
+                placeholder="e.g. Kitchen sink is leaking from the pipe underneath. Need it fixed and the joint resealed."
+                required
+              />
+              <p className="field-hint">Clear details help professionals send accurate bids.</p>
+            </div>
+
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="job-budget" className="label">Your budget ({CURRENCY.symbol})</label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sm text-gray-500">{CURRENCY.symbol}</span>
                   <input
+                    id="job-budget"
                     type="number"
                     value={budget}
                     onChange={(e) => setBudget(e.target.value)}
-                    className="block w-full py-2.5 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm font-semibold text-gray-900"
-                    placeholder="e.g. 500"
+                    className="input pl-11 tabular-nums"
+                    placeholder="2500"
                     min="100"
                     required
                   />
                 </div>
-
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-1">
-                    Urgency
-                  </label>
-                  <select
-                    value={urgency}
-                    onChange={(e) => setUrgency(e.target.value)}
-                    className="block w-full py-2.5 px-3 border border-gray-300 bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm font-semibold text-gray-900 capitalize"
-                  >
-                    <option value="immediate">Immediate (Next 1 hour)</option>
-                    <option value="today">Today</option>
-                    <option value="scheduled">Scheduled</option>
-                  </select>
-                </div>
+                <p className="field-hint">Professionals may bid above or below this.</p>
               </div>
-
-              {urgency === 'scheduled' && (
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-1">
-                    Select Date & Time
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={scheduledDate}
-                    onChange={(e) => setScheduledDate(e.target.value)}
-                    className="block w-full py-2.5 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm text-gray-900"
-                    required
-                  />
-                </div>
-              )}
-
               <div>
-                <label className="block text-sm font-bold text-gray-700 mb-1">
-                  Upload Image (Optional, max 8MB)
+                <label htmlFor="job-image" className="label">Photo <span className="font-normal text-gray-400">(optional, max 8 MB)</span></label>
+                <label
+                  htmlFor="job-image"
+                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-gray-300 px-3.5 py-2.5 text-sm text-gray-600 transition hover:border-brand-400 hover:bg-brand-50/40"
+                >
+                  <ImagePlus className="h-4 w-4 shrink-0 text-gray-400" />
+                  <span className="truncate">{imageFile ? imageFile.name : 'Choose a photo of the issue'}</span>
                 </label>
                 <input
+                  id="job-image"
                   type="file"
                   accept="image/png, image/jpeg, image/jpg"
                   onChange={(e) => {
@@ -267,106 +253,75 @@ export const PostJob = () => {
                       setImageFile(file);
                     }
                   }}
-                  className="block w-full py-2 px-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm text-gray-900 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-green-50 file:text-green-700 hover:file:bg-green-100"
+                  className="sr-only"
                 />
-                <p className="text-xs text-gray-500 mt-1">Upload a clear photo of the issue to help providers.</p>
-              </div>
-            </div>
-
-            {/* Right side Location Picker Map */}
-            <div className="flex flex-col space-y-4">
-              <div>
-                <label className="block text-sm font-bold text-gray-700 mb-1">
-                  Select Job Location on Map
-                </label>
-                <p className="text-xs text-gray-400 mb-2">
-                  Click or drag the marker to pin the exact service location.
-                </p>
-                <div className="h-64 rounded-xl border border-gray-200 overflow-hidden relative z-10">
-                  <MapContainer
-                    center={position || defaultCenter}
-                    zoom={position ? 18 : 5}
-                    style={{ height: '100%', width: '100%' }}
-                  >
-                    <TileLayer
-                      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    />
-                    <MapEventsHandler
-                      position={position}
-                      setPosition={setPosition}
-                      onLocationSelected={handleLocationChange}
-                    />
-                  </MapContainer>
-                </div>
-              </div>
-
-              {/* Autocomplete Address Fields */}
-              <div className="space-y-3 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-400 tracking-wider uppercase mb-1">
-                    Resolved Address
-                  </label>
-                  <input
-                    type="text"
-                    value={fullAddress}
-                    onChange={(e) => setFullAddress(e.target.value)}
-                    className="block w-full py-2 px-3 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-600 focus:outline-none"
-                    placeholder={geocodeLoading ? 'Resolving coordinates...' : 'Address description...'}
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-400 tracking-wider uppercase mb-1">
-                      City
-                    </label>
-                    <input
-                      type="text"
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      className="block w-full py-2 px-3 border border-gray-300 rounded-lg text-xs font-semibold text-gray-900"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-400 tracking-wider uppercase mb-1">
-                      State
-                    </label>
-                    <input
-                      type="text"
-                      value={stateName}
-                      onChange={(e) => setStateName(e.target.value)}
-                      className="block w-full py-2 px-3 border border-gray-300 rounded-lg text-xs font-semibold text-gray-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-400 tracking-wider uppercase mb-1">
-                      Pincode
-                    </label>
-                    <input
-                      type="text"
-                      value={pincode}
-                      onChange={(e) => setPincode(e.target.value)}
-                      className="block w-full py-2 px-3 border border-gray-300 rounded-lg text-xs font-semibold text-gray-900"
-                      required
-                    />
-                  </div>
-                </div>
               </div>
             </div>
           </div>
+        </section>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-1/2 mx-auto flex justify-center items-center py-2 px-4 border border-transparent rounded-xl shadow-sm text-sm font-black text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed transition duration-150"
-          >
-            {submitting ? 'Creating Service Request...' : 'Post Job'}
+        {/* Location */}
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">2. Location</h2>
+              <p className="mt-0.5 text-xs text-gray-500">Click the map or drag the pin to the exact service address.</p>
+            </div>
+            <button type="button" onClick={requestLocation} disabled={geoLoading} className="btn-secondary btn-sm shrink-0">
+              {geoLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LocateFixed className="h-3.5 w-3.5" />} Use my location
+            </button>
+          </div>
+          <div className="card-body space-y-5">
+            {geoError && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{String(geoError)} — you can still pick a point on the map.</p>}
+            <div className="relative z-10 h-72 overflow-hidden rounded-lg border border-gray-200">
+              <MapContainer center={position || defaultCenter} zoom={position ? 18 : 11} style={{ height: '100%', width: '100%' }}>
+                <TileLayer
+                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                />
+                <MapEventsHandler position={position} setPosition={setPosition} onLocationSelected={handleLocationChange} />
+              </MapContainer>
+            </div>
+
+            <div>
+              <label htmlFor="job-address" className="label">Address</label>
+              <div className="relative">
+                <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <input
+                  id="job-address"
+                  type="text"
+                  value={fullAddress}
+                  onChange={(e) => setFullAddress(e.target.value)}
+                  className="input pl-9"
+                  placeholder={geocodeLoading ? 'Finding address…' : 'House, street, area'}
+                />
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label htmlFor="job-city" className="label">City</label>
+                <input id="job-city" type="text" value={city} onChange={(e) => setCity(e.target.value)} className="input" required />
+              </div>
+              <div>
+                <label htmlFor="job-state" className="label">Province / state</label>
+                <input id="job-state" type="text" value={stateName} onChange={(e) => setStateName(e.target.value)} className="input" />
+              </div>
+              <div>
+                <label htmlFor="job-postal" className="label">Postal code <span className="font-normal text-gray-400">(optional)</span></label>
+                <input id="job-postal" type="text" value={pincode} onChange={(e) => setPincode(e.target.value)} className="input" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <button type="button" onClick={() => navigate(-1)} className="btn-secondary">Cancel</button>
+          <button type="submit" disabled={submitting} className="btn-primary px-6">
+            {submitting ? <><Loader2 className="h-4 w-4 animate-spin" /> Posting…</> : <><Send className="h-4 w-4" /> Post job & get bids</>}
           </button>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </PageWrapper>
   );
 };
 

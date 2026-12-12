@@ -60,3 +60,32 @@ export const getMe = async (req, res, next) => {
   }
 };
 
+export const changePassword = async (req, res, next) => {
+  const { currentPassword, newPassword } = req.body;
+
+  try {
+    if (!currentPassword || !newPassword) {
+      return errorResponse(res, 'Current and new password are required', 400);
+    }
+    if (String(newPassword).length < 8) {
+      return errorResponse(res, 'New password must be at least 8 characters', 400);
+    }
+
+    const user = await User.findById(req.user._id);
+    if (!user || user.role !== ROLES.ADMIN) {
+      return errorResponse(res, 'Admin not found', 404);
+    }
+
+    const isMatch = await user.comparePassword(currentPassword);
+    if (!isMatch) {
+      return errorResponse(res, 'Current password is incorrect', 400);
+    }
+
+    user.password = newPassword; // hashed by the pre-save hook
+    await user.save();
+
+    return successResponse(res, null, 'Password updated successfully');
+  } catch (error) {
+    next(error);
+  }
+};

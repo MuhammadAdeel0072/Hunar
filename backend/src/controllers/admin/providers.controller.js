@@ -23,7 +23,11 @@ export const getAllProviders = async (req, res, next) => {
     
     // We will find users, then aggregate with Verification if status filter is provided.
     // For simplicity, we just return the providers, and if a verification filter is there, we fetch Verifications first.
-    if (req.query.status) {
+    if (req.query.status === 'unsubmitted') {
+      // Providers that have never submitted documents have no Verification record
+      const submitted = await Verification.distinct('providerId');
+      query._id = { $nin: submitted };
+    } else if (req.query.status) {
       const verifications = await Verification.find({ status: req.query.status }).select('providerId');
       const providerIds = verifications.map(v => v.providerId);
       query._id = { $in: providerIds };

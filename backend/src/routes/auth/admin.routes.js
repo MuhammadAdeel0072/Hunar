@@ -5,6 +5,7 @@
  *  POST   /login   — Admin login → JWT (email + password)
  *  POST   /logout  — Logout (protected)
  *  GET    /me      — Get current authenticated admin profile
+ *  PUT    /password — Change the signed-in admin's password
  *
  * Note: Admin accounts are seeded — no public registration endpoint.
  * No Google OAuth for admins.
@@ -23,6 +24,7 @@ const router = Router();
 router.post('/login', authLimiter, adminController.login);
 router.post('/logout', protect, authorize('admin'), adminController.logout);
 router.get('/me', protect, authorize('admin'), adminController.getMe);
+router.put('/password', authLimiter, protect, authorize('admin'), adminController.changePassword);
 
 router.post('/avatar', protect, authorize('admin'), upload.single('avatar'), avatarController.uploadAvatar);
 router.delete('/avatar', protect, authorize('admin'), avatarController.deleteAvatar);

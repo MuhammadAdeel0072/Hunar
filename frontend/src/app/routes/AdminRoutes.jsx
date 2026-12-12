@@ -6,12 +6,14 @@
  *
  * Routes:
  *  /admin/dashboard    → AdminDashboard.jsx (live metrics)
+ *  /admin/wallet       → AdminWallet.jsx (platform revenue)
  *  /admin/users        → AdminUsers.jsx
  *  /admin/providers    → AdminProviders.jsx
  *  /admin/bookings     → AdminBookings.jsx
  *  /admin/disputes     → AdminDisputes.jsx
+ *  /admin/jobs         → AdminJobs.jsx
  *  /admin/analytics    → AdminAnalytics.jsx
- *  /admin/chat/:id     → AdminChatMonitor.jsx (read-only)
+ *  /admin/settings     → AdminSettings.jsx
  */
 
 import React from 'react';
@@ -24,6 +26,8 @@ import AdminWallet from '../../pages/admin/AdminWallet.jsx';
 import AdminDisputes from '../../pages/admin/AdminDisputes.jsx';
 import AdminBookings from '../../pages/admin/AdminBookings.jsx';
 import AdminAnalytics from '../../pages/admin/AdminAnalytics.jsx';
+import AdminJobs from '../../pages/admin/AdminJobs.jsx';
+import AdminSettings from '../../pages/admin/AdminSettings.jsx';
 
 const AdminRoutes = () => {
   return (
@@ -36,7 +40,10 @@ const AdminRoutes = () => {
         <Route path="wallet" element={<AdminWallet />} />
         <Route path="bookings" element={<AdminBookings />} />
         <Route path="disputes" element={<AdminDisputes />} />
+        <Route path="jobs" element={<AdminJobs />} />
         <Route path="analytics" element={<AdminAnalytics />} />
+        <Route path="settings" element={<AdminSettings />} />
+        <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Route>
     </Routes>
   );

@@ -2,55 +2,42 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/logo.svg?v=3" />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg?v=4" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Bidzy — On-Demand Service Marketplace. Get competitive bids for any home service instantly." />
-    <title>Bidzy</title>
+    <meta name="theme-color" content="#167a62" />
+    <meta name="description" content="Hunar — hire verified local professionals. Post a job, compare live bids and pay safely through escrow." />
+    <title>Hunar — Skilled professionals, fair prices</title>
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <!-- Global CSS -->
     <link rel="stylesheet" href="/src/index.css" />
+    <style>
+      /* Pre-React loading screen */
+      #root-loader {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        height: 100vh;
+        background-color: #f7f8fa;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+      }
+      #root-loader .mark { width: 44px; height: 44px; animation: hunar-pulse 1.2s ease-in-out infinite; }
+      #root-loader .brand { font-size: 1.125rem; font-weight: 700; color: #101828; letter-spacing: -0.01em; }
+      @keyframes hunar-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.6; transform: scale(0.94); } }
+    </style>
   </head>
-  <style>
-    /* Pre-React Loading Animation */
-    #root-loader {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 100vh;
-      background-color: #f9fafb; /* matches tailwind gray-50 */
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-    .spinner {
-      width: 40px;
-      height: 40px;
-      border: 4px solid #e5e7eb; /* gray-200 */
-      border-top: 4px solid #000; /* black */
-      border-radius: 50%;
-      animation: spin 1s linear infinite;
-      margin-bottom: 16px;
-    }
-    .brand {
-      font-size: 1.5rem;
-      font-weight: 900;
-      color: #111827; /* gray-900 */
-      letter-spacing: -0.025em;
-    }
-    .brand span {
-      color: #000; /* black */
-    }
-    @keyframes spin {
-      0% { transform: rotate(0deg); }
-      100% { transform: rotate(360deg); }
-    }
-  </style>
   <body>
     <div id="root">
-      <!-- This loader displays instantly, preventing a blank white screen while React downloads/mounts -->
-      <div id="root-loader">
-        <div class="spinner"></div>
-        <div class="brand"><span>Bidzy</span> Loading...</div>
+      <!-- Displays instantly, preventing a blank screen while React downloads/mounts -->
+      <div id="root-loader" role="status" aria-label="Loading Hunar">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#167a62" />
+          <path d="M10 8.5h3.2v6.1h5.6V8.5H22v15h-3.2v-6.1h-5.6v6.1H10z" fill="#fff" />
+          <circle cx="23.5" cy="8.5" r="2" fill="#7fcfb3" />
+        </svg>
+        <div class="brand">Hunar</div>
       </div>
     </div>
     <script type="module" src="/src/main.jsx"></script>

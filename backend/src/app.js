@@ -66,7 +66,7 @@ app.use(passport.initialize());
 app.use(passport.session());
 
 // Health check
-app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'Bidzy API' }));
+app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'Hunar API' }));
 
 // API Routes
 app.use('/api', router);

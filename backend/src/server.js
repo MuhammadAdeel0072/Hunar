@@ -17,7 +17,7 @@ const startServer = async () => {
     initSocket(httpServer);
 
     httpServer.listen(PORT, () => {
-      console.log(`\n🚀 Bidzy running on http://localhost:${PORT}`);
+      console.log(`\n🚀 Hunar API running on http://localhost:${PORT}`);
       console.log(`   Mode: ${process.env.NODE_ENV || 'development'}\n`);
     });
   } catch (err) {

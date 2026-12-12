@@ -2,24 +2,30 @@
  * Reusable Register Form
  *
  * Props: role ('customer'|'provider'), onSuccess
- * Fields: name, email, phone, city, speciality (provider), password
+ * Fields: name, email, phone (international, E.164), city, speciality (provider), password
  */
 import React, { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { User, Mail, Phone, MapPin, Briefcase, Lock, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import useAuthStore from '@store/auth/authStore.js';
 import * as customerAuth from '@services/auth/customerAuth.service.js';
 import * as providerAuth from '@services/auth/providerAuth.service.js';
+import PhoneInput from '../common/PhoneInput.jsx';
+import { isValidPhone } from '../../utils/phone.js';
+import { PROVIDER_SPECIALITIES } from '../../utils/constants.js';
+import { EXAMPLE_CITY } from '../../config/app.js';
 
 export const RegisterForm = ({ role, onSuccess }) => {
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const { setAuth } = useAuthStore();
   const {
     register,
+    control,
     handleSubmit,
     formState: { errors },
-  } = useForm();
+  } = useForm({ defaultValues: { phone: '' } });
 
   const onSubmit = async (data) => {
     setLoading(true);
@@ -33,7 +39,7 @@ export const RegisterForm = ({ role, onSuccess }) => {
 
       const { user, token } = response.data.data;
       setAuth(user, token);
-      toast.success(response.data.message || 'Account registered successfully!');
+      toast.success(response.data.message || 'Account created successfully!');
       if (onSuccess) onSuccess(user);
     } catch (error) {
       console.error(error);
@@ -44,155 +50,130 @@ export const RegisterForm = ({ role, onSuccess }) => {
     }
   };
 
-  const specialities = [
-    'Electrician',
-    'Plumber',
-    'AC Repair',
-    'Cleaning',
-    'Appliance Repair',
-    'Carpentry',
-    'Painter',
-    'Barber',
-    'RO Service',
-  ];
-
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
-        <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-            <User className="h-5 w-5" />
-          </span>
+        <label htmlFor="reg-name" className="label">Full name</label>
+        <input
+          id="reg-name"
+          type="text"
+          autoComplete="name"
+          placeholder="e.g. Ayesha Khan"
+          {...register('name', { required: 'Name is required' })}
+          className={`input ${errors.name ? 'input-error' : ''}`}
+        />
+        {errors.name && <p className="field-error">{errors.name.message}</p>}
+      </div>
+
+      <div>
+        <label htmlFor="reg-email" className="label">Email address</label>
+        <input
+          id="reg-email"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          {...register('email', {
+            required: 'Email is required',
+            pattern: { value: /^\S+@\S+\.\S+$/i, message: 'Enter a valid email address' },
+          })}
+          className={`input ${errors.email ? 'input-error' : ''}`}
+        />
+        {errors.email && <p className="field-error">{errors.email.message}</p>}
+      </div>
+
+      <div>
+        <label htmlFor="phone" className="label">Phone number</label>
+        <Controller
+          name="phone"
+          control={control}
+          rules={{
+            required: 'Phone number is required',
+            validate: (v) => isValidPhone(v) || 'Enter a valid phone number for the selected country',
+          }}
+          render={({ field }) => (
+            <PhoneInput
+              id="phone"
+              value={field.value}
+              onChange={field.onChange}
+              onBlur={field.onBlur}
+              error={errors.phone?.message}
+            />
+          )}
+        />
+        {errors.phone ? (
+          <p className="field-error">{errors.phone.message}</p>
+        ) : (
+          <p className="field-hint">Choose your country code, then enter your number.</p>
+        )}
+      </div>
+
+      <div className={`grid grid-cols-1 gap-5 ${role === 'provider' ? 'sm:grid-cols-2' : ''}`}>
+        <div>
+          <label htmlFor="reg-city" className="label">City</label>
           <input
+            id="reg-city"
             type="text"
-            placeholder="Your Full Name"
-            {...register('name', { required: 'Name is required' })}
-            className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-              errors.name ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-            }`}
+            autoComplete="address-level2"
+            placeholder={EXAMPLE_CITY}
+            {...register('city', { required: 'City is required' })}
+            className={`input ${errors.city ? 'input-error' : ''}`}
           />
-        </div>
-        {errors.name && <p className="mt-1 text-xs text-red-600">{errors.name.message}</p>}
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Email Address</label>
-        <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-            <Mail className="h-5 w-5" />
-          </span>
-          <input
-            type="email"
-            placeholder="you@example.com"
-            {...register('email', {
-              required: 'Email is required',
-              pattern: { value: /^\S+@\S+$/i, message: 'Invalid email address' },
-            })}
-            className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-              errors.email ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-            }`}
-          />
-        </div>
-        {errors.email && <p className="mt-1 text-xs text-red-600">{errors.email.message}</p>}
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Phone Number</label>
-          <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-              <Phone className="h-5 w-5" />
-            </span>
-            <input
-              type="tel"
-              placeholder="9876543210"
-              {...register('phone', {
-                required: 'Phone number is required',
-                pattern: { value: /^[6-9]\d{9}$/, message: 'Invalid Indian phone number' },
-              })}
-              className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-                errors.phone ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-              }`}
-            />
-          </div>
-          {errors.phone && <p className="mt-1 text-xs text-red-600">{errors.phone.message}</p>}
+          {errors.city && <p className="field-error">{errors.city.message}</p>}
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">City</label>
-          <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-              <MapPin className="h-5 w-5" />
-            </span>
-            <input
-              type="text"
-              placeholder="Bengaluru"
-              {...register('city', { required: 'City is required' })}
-              className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-                errors.city ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-              }`}
-            />
-          </div>
-          {errors.city && <p className="mt-1 text-xs text-red-600">{errors.city.message}</p>}
-        </div>
-      </div>
-
-      {role === 'provider' && (
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Speciality</label>
-          <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-              <Briefcase className="h-5 w-5" />
-            </span>
+        {role === 'provider' && (
+          <div>
+            <label htmlFor="reg-speciality" className="label">Speciality</label>
             <select
+              id="reg-speciality"
               {...register('speciality', { required: 'Speciality is required' })}
-              className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-                errors.speciality ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-              }`}
+              className={`input ${errors.speciality ? 'input-error' : ''}`}
             >
               <option value="">Select speciality</option>
-              {specialities.map((spec) => (
+              {PROVIDER_SPECIALITIES.map((spec) => (
                 <option key={spec} value={spec.toLowerCase()}>
                   {spec}
                 </option>
               ))}
             </select>
+            {errors.speciality && <p className="field-error">{errors.speciality.message}</p>}
           </div>
-          {errors.speciality && <p className="mt-1 text-xs text-red-600">{errors.speciality.message}</p>}
-        </div>
-      )}
+        )}
+      </div>
 
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+        <label htmlFor="reg-password" className="label">Password</label>
         <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 pointer-events-none">
-            <Lock className="h-5 w-5" />
-          </span>
           <input
-            type="password"
-            placeholder="••••••••"
+            id="reg-password"
+            type={showPassword ? 'text' : 'password'}
+            autoComplete="new-password"
+            placeholder="At least 6 characters"
             {...register('password', {
               required: 'Password is required',
               minLength: { value: 6, message: 'Password must be at least 6 characters' },
             })}
-            className={`pl-10 block w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 placeholder-gray-400 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500 sm:text-sm ${
-              errors.password ? 'border-red-500 focus:border-red-500 focus:ring-red-500' : ''
-            }`}
+            className={`input pr-10 ${errors.password ? 'input-error' : ''}`}
           />
+          <button
+            type="button"
+            onClick={() => setShowPassword((s) => !s)}
+            className="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-gray-600"
+            aria-label={showPassword ? 'Hide password' : 'Show password'}
+          >
+            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
         </div>
-        {errors.password && <p className="mt-1 text-xs text-red-600">{errors.password.message}</p>}
+        {errors.password && <p className="field-error">{errors.password.message}</p>}
       </div>
 
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed transition duration-150"
-      >
+      <button type="submit" disabled={loading} className="btn-primary w-full py-2.5">
         {loading ? (
           <Loader2 className="h-5 w-5 animate-spin" />
+        ) : role === 'provider' ? (
+          'Create professional account'
         ) : (
-          `Register as ${role.charAt(0).toUpperCase() + role.slice(1)}`
+          'Create account'
         )}
       </button>
     </form>
@@ -200,4 +181,3 @@ export const RegisterForm = ({ role, onSuccess }) => {
 };
 
 export default RegisterForm;
-

@@ -32,6 +32,7 @@ import adminProvidersRoutes from './admin/providers.routes.js';
 import adminBookingsRoutes from './admin/bookings.routes.js';
 import adminDisputesRoutes from './admin/disputes.routes.js';
 import adminAnalyticsRoutes from './admin/analytics.routes.js';
+import adminJobsRoutes from './admin/jobs.routes.js';
 
 const router = Router();
 
@@ -59,5 +60,6 @@ router.use('/admin/providers', adminProvidersRoutes);
 router.use('/admin/bookings', adminBookingsRoutes);
 router.use('/admin/disputes', adminDisputesRoutes);
 router.use('/admin/analytics', adminAnalyticsRoutes);
+router.use('/admin/jobs', adminJobsRoutes);
 
 export default router;

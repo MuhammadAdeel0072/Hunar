@@ -1,130 +1,109 @@
 /**
- * Admin Analytics & Growth Dashboard
+ * Admin — Analytics
+ *
+ * 30-day growth and revenue metrics from the analytics API.
+ * API: GET /admin/analytics/overview, GET /admin/analytics/revenue
  */
 
-import React, { useState, useEffect } from 'react';
-import * as adminService from '../../services/admin/admin.service.js';
-import Spinner from '../../components/common/Spinner.jsx';
-import { LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { TrendingUp, Users, Activity, BarChart3, Banknote } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Users, Briefcase, CalendarCheck, Banknote, AlertCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
+import * as adminService from '../../services/admin/admin.service.js';
+import PageWrapper from '../../components/layout/PageWrapper.jsx';
+import StatCard from '../../components/common/StatCard.jsx';
+import EmptyState from '../../components/common/EmptyState.jsx';
+import Spinner from '../../components/common/Spinner.jsx';
+import { ActivityBarChart, RevenueAreaChart, fillDailySeries } from '../../components/admin/Charts.jsx';
+import { formatCurrency } from '../../utils/formatters.js';
 
 const AdminAnalytics = () => {
-  const [revenueData, setRevenueData] = useState([]);
+  const [revenue, setRevenue] = useState([]);
+  const [activity, setActivity] = useState([]);
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetchData();
-  }, []);
+  const [error, setError] = useState(false);
+  const [showTable, setShowTable] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
+    setError(false);
     try {
       const [revRes, overRes] = await Promise.all([
         adminService.getRevenueAnalytics(),
-        adminService.getPlatformOverview()
+        adminService.getPlatformOverview(),
       ]);
-      setRevenueData(revRes.data.data);
+      setRevenue(fillDailySeries(revRes.data.data, 30, 'date', ['revenue', 'totalBookingValue']));
+      setActivity(fillDailySeries(overRes.data.data.activityData, 30, '_id', ['bookings']));
       setOverview(overRes.data.data);
-    } catch (err) {
+    } catch {
+      setError(true);
       toast.error('Failed to load analytics data.');
     } finally {
       setLoading(false);
     }
   };
 
-  if (loading) {
-    return <div className="flex min-h-[60vh] items-center justify-center"><Spinner size="lg" /></div>;
-  }
+  useEffect(() => { fetchData(); }, []);
 
-  // Format dates for display (e.g. "24 Jun")
-  const formattedRevenue = revenueData.map(d => ({
-    ...d,
-    displayDate: new Date(d.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-  }));
-
-  const CustomTooltip = ({ active, payload, label }) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="bg-white p-4 border border-gray-100 shadow-xl rounded-xl">
-          <p className="font-bold text-gray-900 mb-2 border-b border-gray-100 pb-2">{payload[0].payload.displayDate}</p>
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-green-600">
-              Platform Revenue: ₹{payload[0].value.toLocaleString()}
-            </p>
-            <p className="text-xs text-gray-500">
-              Total Booking Vol: ₹{payload[0].payload.totalBookingValue?.toLocaleString() || 0}
-            </p>
-          </div>
-        </div>
-      );
-    }
-    return null;
-  };
+  const revenueTotal = revenue.reduce((s, d) => s + d.revenue, 0);
+  const volumeTotal = revenue.reduce((s, d) => s + d.totalBookingValue, 0);
 
   return (
-    <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8 font-sans">
-      <div>
-        <h1 className="text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
-          <BarChart3 className="h-6 w-6 text-purple-600" /> Platform Analytics
-        </h1>
-        <p className="text-sm text-gray-500 mt-1">30-day growth and revenue metrics.</p>
-      </div>
-
-      {/* 30 Day Quick Stats */}
-      {overview && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex items-center gap-4">
-            <div className="p-4 bg-blue-50 rounded-xl text-blue-600"><Users className="h-6 w-6" /></div>
-            <div>
-              <p className="text-xs font-bold text-gray-500 uppercase">New Users (30d)</p>
-              <h3 className="text-2xl font-black text-gray-900">+{overview.thirtyDayStats.newUsers}</h3>
-            </div>
-          </div>
-          <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex items-center gap-4">
-            <div className="p-4 bg-purple-50 rounded-xl text-purple-600"><Activity className="h-6 w-6" /></div>
-            <div>
-              <p className="text-xs font-bold text-gray-500 uppercase">New Jobs (30d)</p>
-              <h3 className="text-2xl font-black text-gray-900">+{overview.thirtyDayStats.newJobs}</h3>
-            </div>
-          </div>
-          <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex items-center gap-4">
-            <div className="p-4 bg-green-50 rounded-xl text-green-600"><TrendingUp className="h-6 w-6" /></div>
-            <div>
-              <p className="text-xs font-bold text-gray-500 uppercase">New Bookings (30d)</p>
-              <h3 className="text-2xl font-black text-gray-900">+{overview.thirtyDayStats.newBookings}</h3>
-            </div>
-          </div>
+    <PageWrapper title="Analytics" subtitle="Growth, activity and revenue over the last 30 days.">
+      {loading ? (
+        <div className="flex min-h-[50vh] items-center justify-center"><Spinner size="lg" /></div>
+      ) : error ? (
+        <div className="card">
+          <EmptyState icon={AlertCircle} title="Analytics unavailable" description="We couldn't load analytics data." action={<button onClick={fetchData} className="btn-primary">Try again</button>} />
         </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard label="New users (30d)" value={overview.thirtyDayStats.newUsers.toLocaleString()} icon={Users} tone="blue" />
+            <StatCard label="New jobs (30d)" value={overview.thirtyDayStats.newJobs.toLocaleString()} icon={Briefcase} tone="gray" />
+            <StatCard label="New bookings (30d)" value={overview.thirtyDayStats.newBookings.toLocaleString()} icon={CalendarCheck} tone="brand" />
+            <StatCard label="Revenue (30d)" value={formatCurrency(revenueTotal)} icon={Banknote} tone="amber" hint={`${formatCurrency(volumeTotal)} completed booking volume`} />
+          </div>
+
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Platform revenue</h2>
+                <p className="mt-0.5 text-xs text-gray-500">Platform fees from completed bookings, per day</p>
+              </div>
+              <button onClick={() => setShowTable((s) => !s)} className="btn-ghost btn-sm">{showTable ? 'Hide table' : 'View as table'}</button>
+            </div>
+            <div className="p-4 sm:p-5"><RevenueAreaChart data={revenue} height={320} /></div>
+            {showTable && (
+              <div className="table-container max-h-80 overflow-y-auto border-t border-gray-200">
+                <table className="data-table">
+                  <thead><tr><th>Date</th><th className="text-right">Revenue</th><th className="text-right">Booking volume</th></tr></thead>
+                  <tbody>
+                    {[...revenue].reverse().map((d) => (
+                      <tr key={d.date}>
+                        <td>{d.label}</td>
+                        <td className="text-right tabular-nums">{formatCurrency(d.revenue)}</td>
+                        <td className="text-right tabular-nums">{formatCurrency(d.totalBookingValue)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Booking activity</h2>
+                <p className="mt-0.5 text-xs text-gray-500">New bookings created per day</p>
+              </div>
+            </div>
+            <div className="p-4 sm:p-5"><ActivityBarChart data={activity} height={280} /></div>
+          </section>
+        </>
       )}
-
-      {/* Revenue Chart */}
-      <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm">
-        <div className="flex items-center gap-2 mb-6 border-b border-gray-100 pb-4">
-          <Banknote className="h-5 w-5 text-green-500" />
-          <h2 className="text-lg font-bold text-gray-900">Platform Revenue (Last 30 Days)</h2>
-        </div>
-        
-        <div className="h-96 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={formattedRevenue} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                </linearGradient>
-              </defs>
-              <XAxis dataKey="displayDate" axisLine={false} tickLine={false} tick={{fontSize: 12, fill: '#9ca3af'}} dy={10} />
-              <YAxis axisLine={false} tickLine={false} tick={{fontSize: 12, fill: '#9ca3af'}} dx={-10} tickFormatter={(val) => `₹${val}`} />
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
-              <Tooltip content={<CustomTooltip />} />
-              <Area type="monotone" dataKey="revenue" stroke="#10b981" strokeWidth={3} fillOpacity={1} fill="url(#colorRevenue)" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-    </div>
+    </PageWrapper>
   );
 };
 

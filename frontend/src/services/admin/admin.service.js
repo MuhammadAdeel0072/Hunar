@@ -37,3 +37,6 @@ export const resolveDispute = (id, data) => api.patch(`/admin/disputes/${id}/res
 export const getBookingChat = (bookingId) => api.get(`/admin/disputes/chat/${bookingId}`);
 export const getRevenueAnalytics = (params) => api.get('/admin/analytics/revenue', { params });
 export const getPlatformOverview = () => api.get('/admin/analytics/overview');
+export const getAllJobs = (params) => api.get('/admin/jobs', { params });
+export const expireJob = (id) => api.patch(`/jobs/${id}/expire`);
+export const toggleSuspendProvider = (id) => api.patch(`/admin/providers/${id}/suspend`);

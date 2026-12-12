@@ -13,6 +13,7 @@ import User from '../../models/User.js';
 import { generateToken } from '../../utils/jwt.js';
 import { successResponse, errorResponse } from '../../utils/response.js';
 import { ROLES } from '../../config/constants.js';
+import { normalizePhone } from '../../utils/phone.js';
 
 export const register = async (req, res, next) => {
   const { name, email, phone, city, password } = req.body;
@@ -20,6 +21,11 @@ export const register = async (req, res, next) => {
   try {
     if (!name || !email || !password) {
       return errorResponse(res, 'Name, email, and password are required', 400);
+    }
+
+    const phoneCheck = normalizePhone(phone);
+    if (!phoneCheck.ok) {
+      return errorResponse(res, phoneCheck.message, 400);
     }
 
     const userExists = await User.findOne({ email });
@@ -30,7 +36,7 @@ export const register = async (req, res, next) => {
     const user = await User.create({
       name,
       email,
-      phone,
+      phone: phoneCheck.value || undefined,
       city,
       password,
       role: ROLES.CUSTOMER,
@@ -155,7 +161,14 @@ export const updateProfile = async (req, res, next) => {
     }
 
     if (name) user.name = name;
-    if (phone !== undefined) user.phone = phone;
+    if (phone !== undefined && phone !== user.phone) {
+      // Only validate when the number changes, so legacy stored numbers don't block other edits
+      const phoneCheck = normalizePhone(phone);
+      if (!phoneCheck.ok) {
+        return errorResponse(res, phoneCheck.message, 400);
+      }
+      user.phone = phoneCheck.value;
+    }
     if (city !== undefined) user.city = city;
 
     await user.save();
@@ -187,11 +200,11 @@ export const mockGoogleLogin = (req, res) => {
 export const mockGoogleCallback = async (req, res, next) => {
   try {
     // Find or create a mock Google user in database
-    let user = await User.findOne({ email: 'google.mock@bidzy.com' });
+    let user = await User.findOne({ email: 'google.mock@hunar.com' });
     if (!user) {
       user = await User.create({
         name: 'Mock Google User',
-        email: 'google.mock@bidzy.com',
+        email: 'google.mock@hunar.com',
         role: ROLES.CUSTOMER,
         authProvider: 'google',
         googleId: 'mock_google_id_12345',

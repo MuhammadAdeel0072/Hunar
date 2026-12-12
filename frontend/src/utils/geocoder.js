@@ -24,7 +24,7 @@ export const reverseGeocode = async (lat, lng) => {
       `${NOMINATIM_BASE}/reverse?lat=${lat}&lon=${lng}&format=json`,
       {
         headers: {
-          'User-Agent': 'Bidzy-Service-Marketplace',
+          'User-Agent': 'Hunar-Service-Marketplace',
         },
       }
     );

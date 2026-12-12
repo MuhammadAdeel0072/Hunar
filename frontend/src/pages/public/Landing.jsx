@@ -1,236 +1,275 @@
+/**
+ * Public landing page for Hunar.
+ */
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Shield, Sparkles, Zap, ArrowRight, CheckCircle2, UserCheck, Briefcase, Award } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  ArrowRight, BadgeCheck, Hammer, MessageSquare, Paintbrush, PlugZap, Scale, ShieldCheck,
+  Snowflake, Sparkles, Star, Truck, Wrench, Zap, Bug, Camera, CheckCircle2,
+} from 'lucide-react';
+import { Logo } from '../../components/brand/Logo.jsx';
+import useAuthStore from '@store/auth/authStore.js';
+import { APP_NAME } from '../../config/app.js';
+import { formatCurrency } from '../../utils/formatters.js';
+
+const SERVICES = [
+  { label: 'Electrician', icon: PlugZap, desc: 'Wiring, fittings and repairs' },
+  { label: 'Plumber', icon: Wrench, desc: 'Leaks, pipes and fixtures' },
+  { label: 'AC Repair', icon: Snowflake, desc: 'Service, gas refill, installation' },
+  { label: 'Cleaning', icon: Sparkles, desc: 'Home and office deep cleaning' },
+  { label: 'Carpentry', icon: Hammer, desc: 'Furniture, doors and fittings' },
+  { label: 'Painter', icon: Paintbrush, desc: 'Interior and exterior painting' },
+  { label: 'Pest Control', icon: Bug, desc: 'Safe, effective treatments' },
+  { label: 'CCTV & Security', icon: Camera, desc: 'Cameras and access control' },
+  { label: 'Shifting & Moving', icon: Truck, desc: 'Packing and relocation' },
+];
+
+const STEPS = [
+  { title: 'Describe your job', text: 'Choose a service, add details and a photo, set your budget and location. It takes about a minute.' },
+  { title: 'Compare live bids', text: 'Verified professionals nearby send offers in real time. Compare price, rating and arrival time.' },
+  { title: 'Book with confidence', text: 'Accept the best offer. Payment is held in escrow and released only when the job is done.' },
+];
+
+const FEATURES = [
+  { icon: ShieldCheck, title: 'Escrow-protected payments', text: `Your money is held securely by ${APP_NAME} and released to the professional only after you confirm completion.` },
+  { icon: BadgeCheck, title: 'Verified professionals', text: 'Professionals submit identity documents that our team reviews before they earn a verified badge.' },
+  { icon: Zap, title: 'Real-time bidding', text: 'Watch offers arrive live and choose the one that fits your budget and schedule.' },
+  { icon: MessageSquare, title: 'In-app chat', text: 'Coordinate details directly with your professional once a booking is confirmed.' },
+  { icon: Star, title: 'Honest reviews', text: 'Ratings come only from customers who completed a booking, so you can trust them.' },
+  { icon: Scale, title: 'Fair dispute resolution', text: 'If something goes wrong, raise a dispute and our team will review the case and chat history.' },
+];
+
+const SAMPLE_BIDS = [
+  { initials: 'AR', name: 'Ali Raza', rating: '4.9', eta: '25 min', price: 2500, best: true },
+  { initials: 'SM', name: 'Sana Malik', rating: '4.7', eta: '40 min', price: 2800 },
+  { initials: 'UK', name: 'Usman Khan', rating: '4.8', eta: '1 hr', price: 3000 },
+];
 
 const Landing = () => {
-  const navigate = useNavigate();
-
-  const handleCTA = (role) => {
-    navigate(`/register?role=${role}`);
-  };
+  const { isAuthenticated, user } = useAuthStore();
+  const dashboard = isAuthenticated && user ? `/${user.role}/dashboard` : null;
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col font-sans text-gray-900 selection:bg-green-100 selection:text-green-800">
+    <div className="min-h-screen bg-white text-gray-900">
       {/* Header */}
-      <header className="bg-white/80 backdrop-blur-md sticky top-0 z-50 border-b border-gray-150 transition-all duration-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <header className="sticky top-0 z-50 border-b border-gray-200/80 bg-white/85 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <Link to="/" aria-label={`${APP_NAME} home`}><Logo /></Link>
+          <nav className="hidden items-center gap-8 text-sm font-medium text-gray-600 md:flex">
+            <a href="#services" className="hover:text-gray-900">Services</a>
+            <a href="#how-it-works" className="hover:text-gray-900">How it works</a>
+            <a href="#professionals" className="hover:text-gray-900">For professionals</a>
+          </nav>
           <div className="flex items-center gap-2">
-            <div className="h-10 w-10 bg-green-600 rounded-xl flex items-center justify-center text-white font-extrabold text-xl shadow-md shadow-green-200">
-              B
-            </div>
-            <span className="text-2xl font-black tracking-tight text-gray-900">
-              Bidzy<span className="text-green-600">.</span>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => navigate('/login')}
-              className="text-sm font-bold text-gray-600 hover:text-gray-900 transition px-3 py-2 rounded-lg"
-            >
-              Sign In
-            </button>
-            <button
-              onClick={() => navigate('/register')}
-              className="text-sm font-bold bg-green-600 hover:bg-green-700 text-white transition px-5 py-2.5 rounded-xl shadow-sm shadow-green-100"
-            >
-              Join Bidzy
-            </button>
+            {dashboard ? (
+              <Link to={dashboard} className="btn-primary">Go to dashboard</Link>
+            ) : (
+              <>
+                <Link to="/login" className="btn-ghost">Sign in</Link>
+                <Link to="/register" className="btn-primary">Get started</Link>
+              </>
+            )}
           </div>
         </div>
       </header>
 
-      {/* Hero Section */}
-      <section className="relative overflow-hidden py-20 lg:py-32 bg-gradient-to-b from-white to-gray-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-          <div className="space-y-6 text-center lg:text-left">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-green-50 text-green-700 rounded-full text-xs font-bold border border-green-100">
-              <Sparkles className="h-3.5 w-3.5" /> Real-time Local Service Marketplace
-            </div>
-            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-gray-900 tracking-tight leading-none">
-              Get the best price for any <span className="text-green-600">local service</span>.
+      {/* Hero */}
+      <section className="relative overflow-hidden border-b border-gray-200 bg-gray-50">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-60"
+          style={{ backgroundImage: 'radial-gradient(theme(colors.gray.200) 1px, transparent 1px)', backgroundSize: '24px 24px' }}
+          aria-hidden="true"
+        />
+        <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-2 lg:px-8 lg:py-28">
+          <div className="text-center lg:text-left">
+            <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-medium text-brand-700 shadow-sm">
+              <span className="h-1.5 w-1.5 rounded-full bg-brand-500" /> Local services marketplace
+            </span>
+            <h1 className="mt-6 text-4xl font-semibold leading-[1.1] tracking-tight text-gray-900 sm:text-5xl lg:text-[3.5rem]">
+              Skilled professionals,<br className="hidden sm:block" /> <span className="text-brand-700">fair prices.</span>
             </h1>
-            <p className="text-base sm:text-lg text-gray-500 max-w-xl mx-auto lg:mx-0 leading-relaxed font-medium">
-              Post your job in seconds, watch local verified service providers place real-time competitive bids, and choose the perfect offer with safe escrow protection.
+            <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-gray-600 sm:text-lg lg:mx-0">
+              Post a job in minutes and let verified local professionals compete for it in real time.
+              Choose the best offer and pay safely through escrow.
             </p>
-
-            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4">
-              <button
-                onClick={() => handleCTA('customer')}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-8 py-4 bg-green-600 hover:bg-green-700 text-white font-extrabold rounded-2xl shadow-lg shadow-green-100 hover:shadow-xl transition-all duration-150 text-base"
-              >
-                Post a Job<ArrowRight className="h-4 w-4" />
-              </button>
-              <button
-                onClick={() => handleCTA('provider')}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-8 py-4 bg-white border border-gray-250 hover:bg-gray-50 text-gray-700 font-bold rounded-2xl transition duration-150 text-base"
-              >
-                Earn as Provider
-              </button>
+            <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-center lg:justify-start">
+              <Link to={dashboard || '/register?role=customer'} className="btn-primary w-full px-6 py-3 text-base sm:w-auto">
+                Post a job <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link to="/register?role=provider" className="btn-secondary w-full px-6 py-3 text-base sm:w-auto">
+                Become a professional
+              </Link>
             </div>
+            <ul className="mt-8 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-gray-600 lg:justify-start">
+              {['No fees to post a job', 'Pay only when satisfied', 'Verified professionals'].map((t) => (
+                <li key={t} className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-brand-600" /> {t}
+                </li>
+              ))}
+            </ul>
           </div>
 
-          {/* Graphical Mockup representation of bidding */}
-          <div className="relative flex justify-center">
-            <div className="w-full max-w-md bg-white border border-gray-200 rounded-3xl p-6 shadow-xl relative z-10">
-              <div className="flex justify-between items-center border-b border-gray-100 pb-4 mb-4">
+          {/* Product preview (illustrative example) */}
+          <div className="relative mx-auto w-full max-w-md">
+            <div className="card overflow-hidden shadow-xl">
+              <div className="flex items-start justify-between gap-4 border-b border-gray-200 px-5 py-4">
                 <div>
-                  <h3 className="font-bold text-gray-900 text-lg">Kitchen Plumbing Fix</h3>
-                  <p className="text-xs text-gray-400 font-semibold mt-0.5">Urgent Plumbing Service</p>
+                  <p className="text-xs font-medium text-gray-500">Example job</p>
+                  <p className="mt-0.5 font-semibold text-gray-900">Kitchen sink leaking</p>
+                  <p className="mt-0.5 text-xs text-gray-500">Plumber · DHA, Lahore</p>
                 </div>
-                <span className="px-2.5 py-0.5 bg-red-50 text-red-600 border border-red-100 text-xs font-bold rounded-full">
-                  High Urgency
+                <span className="badge-green">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-75" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-brand-500" />
+                  </span>
+                  Live bidding
                 </span>
               </div>
-
-              <div className="space-y-3">
-                <div className="p-3 border border-green-150 bg-green-50/50 rounded-2xl flex justify-between items-center">
-                  <div className="flex items-center gap-2.5">
-                    <div className="h-9 w-9 bg-green-600 text-white font-bold rounded-xl flex items-center justify-center text-sm">
-                      JD
+              <ul className="divide-y divide-gray-100">
+                {SAMPLE_BIDS.map((b) => (
+                  <li key={b.name} className={`flex items-center justify-between gap-3 px-5 py-3.5 ${b.best ? 'bg-brand-50/60' : ''}`}>
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-xs font-semibold text-gray-700 ring-1 ring-gray-200">
+                        {b.initials}
+                      </span>
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">{b.name}</p>
+                        <p className="flex items-center gap-1 text-xs text-gray-500">
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {b.rating} · arrives in {b.eta}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-gray-800">Plumbers</p>
-                      <p className="text-xs text-gray-400 font-semibold">★ 4.9 (18 reviews)</p>
+                    <div className="text-right">
+                      <p className="text-sm font-semibold text-gray-900 tabular-nums">{formatCurrency(b.price)}</p>
+                      {b.best && <p className="text-[11px] font-medium text-brand-700">Best offer</p>}
                     </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-base font-black text-green-700">₹850</p>
-                    <span className="text-[10px] bg-green-100 text-green-800 font-bold px-1.5 py-0.5 rounded-full">
-                      Lowest Bid
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-3 border border-gray-100 rounded-2xl flex justify-between items-center opacity-80">
-                  <div className="flex items-center gap-2.5">
-                    <div className="h-9 w-9 bg-gray-200 text-gray-700 font-bold rounded-xl flex items-center justify-center text-sm">
-                      AS
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-gray-800">Apex Services</p>
-                      <p className="text-xs text-gray-400 font-semibold">★ 4.7 (42 reviews)</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-base font-bold text-gray-700">₹1,100</p>
-                  </div>
+                  </li>
+                ))}
+              </ul>
+              <div className="border-t border-gray-200 bg-gray-50 px-5 py-3">
+                <div className="flex items-center gap-2 text-xs text-gray-600">
+                  <ShieldCheck className="h-4 w-4 text-brand-600" /> Payment held in escrow until the job is complete
                 </div>
               </div>
-            </div>
-
-            {/* Background glowing circle */}
-            <div className="absolute inset-0 bg-gradient-to-tr from-green-300/20 to-teal-300/20 rounded-full blur-3xl filter -z-10 transform scale-110" />
-          </div>
-        </div>
-      </section>
-
-      {/* How it Works */}
-      <section className="py-20 bg-white border-y border-gray-100">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <h2 className="text-3xl font-black text-gray-900 tracking-tight">How Bidzy Works</h2>
-          <p className="text-sm text-gray-400 font-semibold mt-1">Experience the new way to book local help in 3 simple steps</p>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mt-12">
-            <div className="p-6 bg-gray-50 border border-gray-200 rounded-2xl text-center space-y-4">
-              <div className="h-12 w-12 bg-green-100 text-green-700 rounded-xl flex items-center justify-center mx-auto text-xl font-bold">
-                1
-              </div>
-              <h3 className="font-bold text-gray-950 text-lg">Post Your Job</h3>
-              <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                Describe what you need, choose a category, and set your urgency level. It takes less than a minute.
-              </p>
-            </div>
-
-            <div className="p-6 bg-gray-50 border border-gray-200 rounded-2xl text-center space-y-4">
-              <div className="h-12 w-12 bg-green-100 text-green-700 rounded-xl flex items-center justify-center mx-auto text-xl font-bold">
-                2
-              </div>
-              <h3 className="font-bold text-gray-950 text-lg">Receive Live Bids</h3>
-              <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                Verified local professionals place real-time competitive bids to win your job. Compare reviews and prices instantly.
-              </p>
-            </div>
-
-            <div className="p-6 bg-gray-50 border border-gray-200 rounded-2xl text-center space-y-4">
-              <div className="h-12 w-12 bg-green-100 text-green-700 rounded-xl flex items-center justify-center mx-auto text-xl font-bold">
-                3
-              </div>
-              <h3 className="font-bold text-gray-950 text-lg">Secure Booking & Escrow</h3>
-              <p className="text-xs text-gray-500 font-medium leading-relaxed">
-                Accept the best bid, pay securely into escrow, and release the funds only when the job is completed to your satisfaction.
-              </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Benefits / Features */}
-      <section className="py-20 bg-gray-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-            <div className="space-y-6">
-              <h2 className="text-3xl font-black text-gray-900 tracking-tight">Built For Safety & Speed</h2>
-              <p className="text-sm text-gray-500 font-semibold">Every feature designed to make hiring reliable and risk-free.</p>
-
-              <div className="space-y-4">
-                <div className="flex gap-3">
-                  <div className="shrink-0 p-1.5 bg-green-100 text-green-700 rounded-lg h-9 w-9 flex items-center justify-center">
-                    <Shield className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-gray-900">Escrow Account Protection</h4>
-                    <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">Your funds are held securely by Bidzy and only released to the service provider after you confirm completion.</p>
-                  </div>
-                </div>
-
-                <div className="flex gap-3">
-                  <div className="shrink-0 p-1.5 bg-green-100 text-green-700 rounded-lg h-9 w-9 flex items-center justify-center">
-                    <Zap className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-gray-900">Real-Time Bidding Room</h4>
-                    <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">Watch the bids drop live as providers compete to give you the best deal in our bidding lounge.</p>
-                  </div>
-                </div>
-
-                <div className="flex gap-3">
-                  <div className="shrink-0 p-1.5 bg-green-100 text-green-700 rounded-lg h-9 w-9 flex items-center justify-center">
-                    <UserCheck className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-gray-900">Verified Local Pros</h4>
-                    <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">All providers are fully vetted with verification document checks, keeping our marketplace safe and trustworthy.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Provider Section */}
-            <div className="bg-gradient-to-br from-green-600 to-green-700 rounded-3xl p-8 text-white space-y-6 shadow-xl shadow-green-100">
-              <div className="flex items-center gap-3">
-                <Award className="h-10 w-10 text-green-200" />
-                <h3 className="text-2xl font-black tracking-tight !text-white">Are you a Local Professional?</h3>
-              </div>
-              <p className="text-sm text-green-100 leading-relaxed font-medium">
-                Find local customers instantly, place competitive bids, chat, manage bookings, and get paid securely. Bidzy connects you with clients directly without expensive leads.
-              </p>
-              <button
-                onClick={() => handleCTA('provider')}
-                className="w-full py-3 bg-white text-green-700 font-extrabold rounded-xl hover:bg-green-50 transition shadow-sm"
+      {/* Services */}
+      <section id="services" className="scroll-mt-16 py-16 sm:py-24">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl">
+            <p className="text-sm font-semibold text-brand-700">Services</p>
+            <h2 className="mt-2 text-3xl font-semibold tracking-tight text-gray-900">Help for every job around the house</h2>
+            <p className="mt-3 text-gray-600">From a quick repair to a full renovation, find the right professional for the work.</p>
+          </div>
+          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {SERVICES.map(({ label, icon: Icon, desc }) => (
+              <Link
+                key={label}
+                to={dashboard && user?.role === 'customer' ? '/customer/post-job' : '/register?role=customer'}
+                className="group card flex items-center gap-4 p-5 transition hover:border-brand-300 hover:shadow-card-hover"
               >
-                Sign Up as Provider
-              </button>
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 ring-1 ring-brand-100">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-gray-900">{label}</p>
+                  <p className="truncate text-sm text-gray-500">{desc}</p>
+                </div>
+                <ArrowRight className="h-4 w-4 text-gray-300 transition group-hover:translate-x-0.5 group-hover:text-brand-600" />
+              </Link>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* How it works */}
+      <section id="how-it-works" className="scroll-mt-16 border-y border-gray-200 bg-gray-50 py-16 sm:py-24">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-2xl text-center">
+            <p className="text-sm font-semibold text-brand-700">How it works</p>
+            <h2 className="mt-2 text-3xl font-semibold tracking-tight text-gray-900">Hire in three simple steps</h2>
+          </div>
+          <ol className="mt-12 grid gap-6 md:grid-cols-3">
+            {STEPS.map((step, i) => (
+              <li key={step.title} className="card p-6">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 text-sm font-semibold text-white">
+                  {i + 1}
+                </span>
+                <h3 className="mt-5 text-lg font-semibold text-gray-900">{step.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-gray-600">{step.text}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {/* Features */}
+      <section className="py-16 sm:py-24">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl">
+            <p className="text-sm font-semibold text-brand-700">Why {APP_NAME}</p>
+            <h2 className="mt-2 text-3xl font-semibold tracking-tight text-gray-900">Built for trust and speed</h2>
+          </div>
+          <div className="mt-12 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map(({ icon: Icon, title, text }) => (
+              <div key={title}>
+                <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-700 ring-1 ring-brand-100">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <h3 className="mt-4 font-semibold text-gray-900">{title}</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-gray-600">{text}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Professionals CTA */}
+      <section id="professionals" className="scroll-mt-16 px-4 pb-16 sm:px-6 sm:pb-24 lg:px-8">
+        <div className="relative mx-auto max-w-7xl overflow-hidden rounded-3xl bg-brand-950 px-6 py-12 sm:px-12 sm:py-16">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-[0.07]"
+            style={{ backgroundImage: 'radial-gradient(#fff 1px, transparent 1px)', backgroundSize: '22px 22px' }}
+            aria-hidden="true"
+          />
+          <div className="relative grid items-center gap-8 lg:grid-cols-[1fr_auto]">
+            <div className="max-w-2xl">
+              <h2 className="text-3xl font-semibold tracking-tight text-white">Grow your business with {APP_NAME}</h2>
+              <p className="mt-3 text-brand-100/80">
+                Get notified about jobs near you, send competitive bids, chat with customers and receive secure payouts —
+                no lead fees, no cold calls.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Link to="/register?role=provider" className="btn bg-white px-6 py-3 text-brand-800 hover:bg-brand-50">
+                Join as a professional <ArrowRight className="h-4 w-4" />
+              </Link>
             </div>
           </div>
         </div>
       </section>
 
       {/* Footer */}
-      <footer className="bg-white border-t border-gray-200 mt-auto py-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-center items-center">
-          <p className="text-xs text-gray-400 font-semibold">
-            © {new Date().getFullYear()} Bidzy Inc. All rights reserved.
+      <footer className="border-t border-gray-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
+          <div>
+            <Logo size="sm" />
+            <p className="mt-2 text-sm text-gray-500">Trusted local professionals, fair prices.</p>
+          </div>
+          <nav className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-gray-600">
+            <a href="#services" className="hover:text-gray-900">Services</a>
+            <a href="#how-it-works" className="hover:text-gray-900">How it works</a>
+            <Link to="/register?role=provider" className="hover:text-gray-900">For professionals</Link>
+            <Link to="/login" className="hover:text-gray-900">Sign in</Link>
+          </nav>
+        </div>
+        <div className="border-t border-gray-100">
+          <p className="mx-auto max-w-7xl px-4 py-5 text-xs text-gray-500 sm:px-6 lg:px-8">
+            © {new Date().getFullYear()} {APP_NAME}. All rights reserved.
           </p>
         </div>
       </footer>

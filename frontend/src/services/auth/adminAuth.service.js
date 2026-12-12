@@ -12,3 +12,4 @@ import api from '../api.js';
 export const login = (data) => api.post('/auth/admin/login', data);
 export const getMe = () => api.get('/auth/admin/me');
 export const logout = () => api.post('/auth/admin/logout');
+export const changePassword = (data) => api.put('/auth/admin/password', data);
