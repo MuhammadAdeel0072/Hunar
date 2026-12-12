@@ -35,6 +35,7 @@ final appRouter = GoRouter(
             LoginScreen(initialPhone: state.extra as String? ?? '')),
     GoRoute(path: '/home', builder: (_, __) => const HomeScreen()),
     GoRoute(path: '/search', builder: (_, __) => const SearchScreen()),
+    GoRoute(path: '/requests', builder: (_, __) => const MyRequestsScreen()),
     GoRoute(
         path: '/location-picker',
         builder: (_, s) =>

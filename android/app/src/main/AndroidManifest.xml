@@ -1,5 +1,4 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-<<<<<<< HEAD
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -10,12 +9,6 @@
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${MAPS_API_KEY}" />
-=======
-    <application
-        android:label="hunarnearme"
-        android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
->>>>>>> e2f7e6373ac07e15e3901f995144c879e6d2b01b
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -43,12 +36,9 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-<<<<<<< HEAD
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
             android:value="false" />
-=======
->>>>>>> e2f7e6373ac07e15e3901f995144c879e6d2b01b
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

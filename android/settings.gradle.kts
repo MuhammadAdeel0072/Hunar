@@ -20,10 +20,7 @@ pluginManagement {
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
     id("com.android.application") version "9.1.0" apply false
-<<<<<<< HEAD
     id("com.google.gms.google-services") version "4.4.2" apply false
-=======
->>>>>>> e2f7e6373ac07e15e3901f995144c879e6d2b01b
     id("org.jetbrains.kotlin.android") version "2.4.0" apply false
 }
 
