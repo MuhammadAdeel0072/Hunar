@@ -4,6 +4,8 @@ import '../../core/models/models.dart';
 
 enum SignupResult { created, alreadyRegistered }
 
+enum EmailSignupResult { verificationSent, created, alreadyRegistered }
+
 /// Phone OTP verifies the number (SRS FR-AUTH-03). A password is then linked to the same account
 /// through a synthetic e-mail, so users can log in with "mobile + password" (FR-AUTH-04).
 class AuthRepository {
@@ -79,42 +81,130 @@ class AuthRepository {
       }
       if (e.code != 'provider-already-linked') rethrow;
     }
-    final userData = <String, dynamic>{
-      'name': d.name,
-      'mobile': phoneNumber,
-      'language': 'en',
-      'termsAcceptedAt': FieldValue.serverTimestamp(),
-      'termsVersion': '1.2',
-    };
-    if (!existingUser.exists) {
-      userData.addAll({
-        'roles': [d.role],
-        'status': 'active',
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    }
-    await userRef.set(userData, SetOptions(merge: true));
-    if (d.role == 'worker') {
-      final workerRef = _db.collection('workers').doc(user.uid);
-      final existingWorker = await workerRef.get();
-      final workerData = <String, dynamic>{
-        'displayName': d.name,
-        'mainTrade': d.trade ?? '',
-      };
-      if (!existingWorker.exists) {
-        workerData.addAll({
-          'status': 'draft',
-          'available': false,
-          'ratingAvg': 0,
-          'reviewCount': 0,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-      }
-      await workerRef.set(workerData, SetOptions(merge: true));
-    }
+    await _createProfile(user, d, mobile: phoneNumber);
     _verificationId = null;
     _resendToken = null;
     return SignupResult.created;
+  }
+
+  Future<EmailSignupResult> beginEmailSignup(SignupData d) async {
+    final email = d.email.trim().toLowerCase();
+    User user;
+    try {
+      user = (await _auth.createUserWithEmailAndPassword(
+        email: email,
+        password: d.password,
+      ))
+          .user!;
+    } on FirebaseAuthException catch (e) {
+      if (e.code != 'email-already-in-use') rethrow;
+
+      user = (await _auth.signInWithEmailAndPassword(
+        email: email,
+        password: d.password,
+      ))
+          .user!;
+      await user.reload();
+      user = _auth.currentUser!;
+
+      final existingProfile = await _db.collection('users').doc(user.uid).get();
+      if (existingProfile.exists) {
+        await _auth.signOut();
+        return EmailSignupResult.alreadyRegistered;
+      }
+      if (user.emailVerified) {
+        await _createProfile(user, d, email: email);
+        return EmailSignupResult.created;
+      }
+    }
+
+    await user.updateDisplayName(d.name);
+    await user.sendEmailVerification();
+    return EmailSignupResult.verificationSent;
+  }
+
+  Future<SignupResult> completeEmailSignup(SignupData d) async {
+    final email = d.email.trim().toLowerCase();
+    final signedInUser = _auth.currentUser;
+    if (signedInUser == null || signedInUser.email?.toLowerCase() != email) {
+      throw FirebaseAuthException(
+        code: 'email-signup-session-missing',
+        message: 'Restart email sign-up with the same address.',
+      );
+    }
+
+    await signedInUser.reload();
+    final user = _auth.currentUser!;
+    await user.getIdToken(true);
+    if (!user.emailVerified) {
+      throw FirebaseAuthException(
+        code: 'email-not-verified',
+        message: 'Verify the link in your email, then return to the app.',
+      );
+    }
+
+    final existingProfile = await _db.collection('users').doc(user.uid).get();
+    if (existingProfile.exists) {
+      await _auth.signOut();
+      return SignupResult.alreadyRegistered;
+    }
+
+    await _createProfile(user, d, email: email);
+    return SignupResult.created;
+  }
+
+  Future<void> resendEmailVerification(String email) async {
+    final user = _auth.currentUser;
+    if (user == null || user.email?.toLowerCase() != email.toLowerCase()) {
+      throw FirebaseAuthException(
+        code: 'email-signup-session-missing',
+        message: 'Restart email sign-up to request another link.',
+      );
+    }
+    await user.sendEmailVerification();
+  }
+
+  Future<UserCredential> loginWithEmail(String email, String password) =>
+      _auth.signInWithEmailAndPassword(
+        email: email.trim().toLowerCase(),
+        password: password,
+      );
+
+  Future<bool> hasProfile(String uid) async =>
+      (await _db.collection('users').doc(uid).get()).exists;
+
+  Future<void> _createProfile(
+    User user,
+    SignupData d, {
+    String? email,
+    String? mobile,
+  }) async {
+    final phone =
+        mobile ?? (d.phone.trim().isEmpty ? null : '+${normalize(d.phone)}');
+    final userData = <String, dynamic>{
+      'name': d.name,
+      'language': 'en',
+      'termsAcceptedAt': FieldValue.serverTimestamp(),
+      'termsVersion': '1.2',
+      'roles': [d.role],
+      'status': 'active',
+      'createdAt': FieldValue.serverTimestamp(),
+      if (email != null) 'email': email,
+      if (phone != null) 'mobile': phone,
+    };
+    await _db.collection('users').doc(user.uid).set(userData);
+
+    if (d.role == 'worker') {
+      await _db.collection('workers').doc(user.uid).set({
+        'displayName': d.name,
+        'mainTrade': d.trade ?? '',
+        'status': 'draft',
+        'available': false,
+        'ratingAvg': 0,
+        'reviewCount': 0,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
   }
 
   Future<void> login(String phone, String password) => _auth

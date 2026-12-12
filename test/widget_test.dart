@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hunar_near_me/main.dart';
 import 'package:hunar_near_me/screens/scr_001_welcome.dart';
 import 'package:hunar_near_me/features/location/location_picker.dart';
+import 'package:hunar_near_me/features/auth/auth_screens.dart';
 
 void main() {
   testWidgets('App opens on the Welcome screen', (WidgetTester tester) async {
@@ -33,5 +34,21 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Signup can switch to email verification with optional phone',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: SignupScreen(role: 'customer')),
+      ),
+    );
+
+    await tester.tap(find.text('Email + password'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Email Address'), findsOneWidget);
+    expect(find.text('Mobile Number (optional)'), findsOneWidget);
+    expect(find.text('Send verification link'), findsOneWidget);
   });
 }

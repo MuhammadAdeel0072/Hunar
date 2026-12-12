@@ -8,7 +8,9 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || hasModule('customers'));
-      allow create: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && (request.auth.token.email_verified == true
+          || request.auth.token.firebase.sign_in_provider == 'phone');
       // users can edit their profile but never roles or status
       allow update: if signedIn() && request.auth.uid == uid
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['roles', 'status']);

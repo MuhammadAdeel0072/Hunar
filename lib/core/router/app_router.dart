@@ -30,9 +30,18 @@ final appRouter = GoRouter(
         path: '/otp',
         builder: (_, s) => OtpScreen(data: s.extra as SignupData)),
     GoRoute(
+        path: '/email-verification',
+        builder: (_, s) =>
+            EmailVerificationScreen(data: s.extra as SignupData)),
+    GoRoute(
         path: '/login',
-        builder: (_, state) =>
-            LoginScreen(initialPhone: state.extra as String? ?? '')),
+        builder: (_, state) {
+          final identifier = state.extra as String? ?? '';
+          return LoginScreen(
+            initialPhone: identifier.contains('@') ? '' : identifier,
+            initialEmail: identifier.contains('@') ? identifier : '',
+          );
+        }),
     GoRoute(path: '/home', builder: (_, __) => const HomeScreen()),
     GoRoute(path: '/search', builder: (_, __) => const SearchScreen()),
     GoRoute(path: '/requests', builder: (_, __) => const MyRequestsScreen()),

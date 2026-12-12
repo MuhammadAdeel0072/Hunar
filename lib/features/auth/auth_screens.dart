@@ -13,6 +13,19 @@ import 'auth_repository.dart';
 
 final authRepoProvider = Provider((ref) => AuthRepository());
 
+String authErrorMessage(FirebaseAuthException error) => switch (error.code) {
+      'invalid-email' => 'Enter a valid email address.',
+      'email-already-in-use' => 'This email already has an account. Log in.',
+      'weak-password' => 'Choose a stronger password.',
+      'wrong-password' ||
+      'invalid-credential' =>
+        'The email or password is incorrect.',
+      'too-many-requests' => 'Too many attempts. Please wait and try again.',
+      'network-request-failed' =>
+        'Could not connect. Check your internet connection and try again.',
+      _ => error.message ?? 'Authentication failed. Please try again.',
+    };
+
 /// SCR-001 Welcome and roles
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
@@ -207,10 +220,25 @@ class _SignupState extends State<SignupScreen> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController(),
       _phone = TextEditingController(),
+      _email = TextEditingController(),
       _pass = TextEditingController();
   String? _trade;
   bool _loading = false;
+  bool _emailMode = false;
   bool get _worker => widget.role == 'worker';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    _email.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  void _continueAfterSignup(SignupData data) {
+    context.go(data.role == 'worker' ? '/screen/10' : '/location-picker');
+  }
 
   Future<void> _next(WidgetRef ref) async {
     if (!_form.currentState!.validate()) return;
@@ -218,16 +246,66 @@ class _SignupState extends State<SignupScreen> {
     final data = SignupData(
         role: widget.role,
         name: _name.text.trim(),
-        phone: _phone.text,
+        phone: _phone.text.trim(),
         password: _pass.text,
+        email: _email.text.trim(),
+        method: _emailMode ? SignupMethod.email : SignupMethod.phone,
         trade: _trade);
-    await ref.read(authRepoProvider).sendOtp(_phone.text, onSent: () {
-      setState(() => _loading = false);
-      context.push('/otp', extra: data);
-    }, onError: (m) {
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
-    });
+    try {
+      if (_emailMode) {
+        final result = await ref.read(authRepoProvider).beginEmailSignup(data);
+        if (!mounted) return;
+        switch (result) {
+          case EmailSignupResult.verificationSent:
+            context.push('/email-verification', extra: data);
+            break;
+          case EmailSignupResult.created:
+            _continueAfterSignup(data);
+            break;
+          case EmailSignupResult.alreadyRegistered:
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content:
+                    Text('This email already has an account. Please log in.')));
+            context.go('/login', extra: data.email);
+            break;
+        }
+      } else {
+        await ref.read(authRepoProvider).sendOtp(
+          data.phone,
+          onSent: () {
+            if (!mounted) return;
+            context.push('/otp', extra: data);
+          },
+          onError: (message) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(message)));
+          },
+        );
+      }
+    } on FirebaseAuthException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(authErrorMessage(error))),
+        );
+      }
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'Firebase error (${error.code}): ${error.message ?? ''}')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Sign-up failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not start sign-up. Please try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -288,6 +366,34 @@ class _SignupState extends State<SignupScreen> {
                           style: const TextStyle(
                               fontSize: 11, color: AppColors.textSecondary)),
                       const SizedBox(height: 16),
+                      const Text('Choose sign-up method',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 8, children: [
+                        ChoiceChip(
+                          label: const Text('Phone OTP'),
+                          selected: !_emailMode,
+                          onSelected: _loading
+                              ? null
+                              : (_) => setState(() => _emailMode = false),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Email + password'),
+                          selected: _emailMode,
+                          onSelected: _loading
+                              ? null
+                              : (_) => setState(() => _emailMode = true),
+                        ),
+                      ]),
+                      if (_emailMode) ...[
+                        const SizedBox(height: 4),
+                        const Text(
+                            'We will send a verification link. Your profile is created after you verify.',
+                            style: TextStyle(
+                                fontSize: 12, color: AppColors.textSecondary)),
+                      ],
+                      const SizedBox(height: 14),
                       const Text('Full Name',
                           style: TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 13)),
@@ -299,20 +405,60 @@ class _SignupState extends State<SignupScreen> {
                           validator: (v) => (v ?? '').trim().length < 3
                               ? 'Enter your full name'
                               : null),
-                      const SizedBox(height: 12),
-                      const Text('Mobile Number',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w600, fontSize: 13)),
-                      const SizedBox(height: 6),
-                      AppField(
+                      if (_emailMode) ...[
+                        const SizedBox(height: 12),
+                        const Text('Email Address',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 6),
+                        AppField(
+                          controller: _email,
+                          hint: 'you@example.com',
+                          icon: Icons.email_outlined,
+                          keyboard: TextInputType.emailAddress,
+                          validator: (value) =>
+                              RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                                      .hasMatch((value ?? '').trim())
+                                  ? null
+                                  : 'Enter a valid email address',
+                        ),
+                        const SizedBox(height: 12),
+                        const Text('Mobile Number (optional)',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 6),
+                        AppField(
                           controller: _phone,
                           hint: '3XX XXXXXXX',
                           phone: true,
-                          validator: (v) => RegExp(r'^(0|92|\+92)?3\d{9}$')
-                                  .hasMatch((v ?? '')
+                          validator: (value) {
+                            final phone =
+                                (value ?? '').replaceAll(RegExp(r'[\s-]'), '');
+                            if (phone.isEmpty ||
+                                RegExp(r'^(0|92|\+92)?3\d{9}$')
+                                    .hasMatch(phone)) {
+                              return null;
+                            }
+                            return 'Enter a valid Pakistani mobile number';
+                          },
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 12),
+                        const Text('Mobile Number',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 6),
+                        AppField(
+                          controller: _phone,
+                          hint: '3XX XXXXXXX',
+                          phone: true,
+                          validator: (value) => RegExp(r'^(0|92|\+92)?3\d{9}$')
+                                  .hasMatch((value ?? '')
                                       .replaceAll(RegExp(r'[\s-]'), ''))
                               ? null
-                              : 'Enter a valid Pakistani mobile number'),
+                              : 'Enter a valid Pakistani mobile number',
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       const Text('Password',
                           style: TextStyle(
@@ -364,7 +510,7 @@ class _SignupState extends State<SignupScreen> {
             bottomNavigationBar: BottomBarButton(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 PrimaryButton(
-                    label: 'Continue',
+                    label: _emailMode ? 'Send verification link' : 'Continue',
                     trailing: Icons.arrow_forward,
                     loading: _loading,
                     onPressed: () => _next(ref)),
@@ -376,6 +522,154 @@ class _SignupState extends State<SignupScreen> {
               ]),
             ),
           ));
+}
+
+class EmailVerificationScreen extends ConsumerStatefulWidget {
+  const EmailVerificationScreen({super.key, required this.data});
+
+  final SignupData data;
+
+  @override
+  ConsumerState<EmailVerificationScreen> createState() =>
+      _EmailVerificationState();
+}
+
+class _EmailVerificationState extends ConsumerState<EmailVerificationScreen>
+    with WidgetsBindingObserver {
+  bool _busy = false;
+  bool _resending = false;
+  bool _leftApp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _leftApp = true;
+    } else if (state == AppLifecycleState.resumed && _leftApp) {
+      _leftApp = false;
+      unawaited(_complete(automatic: true));
+    }
+  }
+
+  void _continueAfterSignup() {
+    context
+        .go(widget.data.role == 'worker' ? '/screen/10' : '/location-picker');
+  }
+
+  Future<void> _complete({bool automatic = false}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result =
+          await ref.read(authRepoProvider).completeEmailSignup(widget.data);
+      if (!mounted) return;
+      if (result == SignupResult.created) {
+        _continueAfterSignup();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('This email already has an account. Please log in.')));
+        context.go('/login', extra: widget.data.email);
+      }
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      if (error.code == 'email-not-verified' && automatic) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.code == 'email-not-verified'
+              ? 'Open the link in your email, then tap this button again.'
+              : authErrorMessage(error)),
+        ),
+      );
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'Firebase error (${error.code}): ${error.message ?? ''}')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Email sign-up completion failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not finish sign-up. Please try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resend() async {
+    setState(() => _resending = true);
+    try {
+      await ref
+          .read(authRepoProvider)
+          .resendEmailVerification(widget.data.email);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('A new verification link has been sent.')));
+      }
+    } on FirebaseAuthException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(authErrorMessage(error))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Verify your email')),
+        body: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 32),
+              const Icon(Icons.mark_email_read_outlined,
+                  size: 64, color: AppColors.primary),
+              const SizedBox(height: 20),
+              const Text(
+                'Check your inbox',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'We sent a verification link to ${widget.data.email}. Open it, verify your address, then return here. Your profile will be created after verification.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.textSecondary),
+              ),
+              const Spacer(),
+              PrimaryButton(
+                label: "I've verified my email",
+                loading: _busy,
+                onPressed: () => _complete(),
+              ),
+              TextButton(
+                onPressed: _resending ? null : _resend,
+                child: Text(_resending ? 'Sending link...' : 'Resend link'),
+              ),
+            ],
+          ),
+        ),
+      );
 }
 
 /// SCR-011 OTP verification (6 digits, 5 min expiry, 60 s resend)
@@ -529,33 +823,97 @@ class _OtpState extends ConsumerState<OtpScreen> {
   }
 }
 
-/// SCR-012 Login (mobile + password)
+/// SCR-012 Login (mobile or email + password)
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key, this.initialPhone = ''});
+  const LoginScreen({
+    super.key,
+    this.initialPhone = '',
+    this.initialEmail = '',
+  });
+
   final String initialPhone;
+  final String initialEmail;
+
   @override
   ConsumerState<LoginScreen> createState() => _LoginState();
 }
 
 class _LoginState extends ConsumerState<LoginScreen> {
-  final _phone = TextEditingController(), _pass = TextEditingController();
+  final _phone = TextEditingController();
+  final _email = TextEditingController();
+  final _pass = TextEditingController();
   bool _busy = false;
+  bool _emailMode = false;
 
   @override
   void initState() {
     super.initState();
     _phone.text = widget.initialPhone;
+    _email.text = widget.initialEmail;
+    _emailMode = widget.initialEmail.isNotEmpty;
+  }
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    _email.dispose();
+    _pass.dispose();
+    super.dispose();
   }
 
   Future<void> _login() async {
     setState(() => _busy = true);
     try {
-      await ref.read(authRepoProvider).login(_phone.text, _pass.text);
+      final repository = ref.read(authRepoProvider);
+      if (_emailMode) {
+        final credential =
+            await repository.loginWithEmail(_email.text, _pass.text);
+        final user = credential.user!;
+        await user.reload();
+        final refreshedUser = FirebaseAuth.instance.currentUser!;
+        if (!refreshedUser.emailVerified) {
+          await repository.resendEmailVerification(_email.text);
+          await repository.logout();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content: Text(
+                    'Email is not verified. A new link was sent; verify it and log in again.')));
+          }
+          return;
+        }
+        if (!await repository.hasProfile(refreshedUser.uid)) {
+          await repository.logout();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content: Text(
+                    'Email verified, but sign-up is unfinished. Choose sign-up again with the same details to complete it.')));
+          }
+          return;
+        }
+      } else {
+        await repository.login(_phone.text, _pass.text);
+      }
       if (mounted) context.go('/home');
-    } catch (_) {
-      if (mounted)
+    } on FirebaseAuthException catch (error) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Wrong mobile number or password')));
+          SnackBar(content: Text(authErrorMessage(error))),
+        );
+      }
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'Firebase error (${error.code}): ${error.message ?? ''}')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Login failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not log in. Please try again.')));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -585,10 +943,34 @@ class _LoginState extends ConsumerState<LoginScreen> {
             const Text('Login to find or offer skilled services',
                 style: TextStyle(color: AppColors.textSecondary)),
             const SizedBox(height: 18),
-            const Text('Mobile Number',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            Wrap(spacing: 8, children: [
+              ChoiceChip(
+                label: const Text('Phone'),
+                selected: !_emailMode,
+                onSelected:
+                    _busy ? null : (_) => setState(() => _emailMode = false),
+              ),
+              ChoiceChip(
+                label: const Text('Email'),
+                selected: _emailMode,
+                onSelected:
+                    _busy ? null : (_) => setState(() => _emailMode = true),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text(_emailMode ? 'Email Address' : 'Mobile Number',
+                style:
+                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
             const SizedBox(height: 6),
-            AppField(controller: _phone, hint: '3XX XXXXXXX', phone: true),
+            if (_emailMode)
+              AppField(
+                controller: _email,
+                hint: 'you@example.com',
+                icon: Icons.email_outlined,
+                keyboard: TextInputType.emailAddress,
+              )
+            else
+              AppField(controller: _phone, hint: '3XX XXXXXXX', phone: true),
             const SizedBox(height: 12),
             const Text('Password',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
