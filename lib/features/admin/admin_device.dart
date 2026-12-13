@@ -27,6 +27,30 @@ Future<dynamic> adminCallable(
       .call({...data, 'deviceId': id}).then((result) => result.data);
 }
 
+String adminDeviceAccessErrorMessage(Object error) {
+  if (error is FirebaseFunctionsException) {
+    if (error.code == 'not-found' ||
+        error.message?.toUpperCase() == 'NOT_FOUND') {
+      return 'Admin access is not configured in Firebase yet. The project '
+          'owner must enable the Blaze plan and deploy the Cloud Functions, '
+          'including registerAdminDevice. Then try again.';
+    }
+    if (error.code == 'permission-denied') {
+      return error.message ??
+          'This account has not been granted administrator access.';
+    }
+    if (error.code == 'failed-precondition') {
+      return error.message ??
+          'This admin account must be enrolled or transferred to this device.';
+    }
+    if (error.code == 'unavailable') {
+      return 'Could not reach Firebase. Check your connection and try again.';
+    }
+    return error.message ?? 'Could not verify admin access (${error.code}).';
+  }
+  return 'Could not verify admin access: $error';
+}
+
 Future<List<Map<String, dynamic>>> adminRecords(String functionName) async {
   final result = await adminCallable(functionName);
   if (result is! List) {

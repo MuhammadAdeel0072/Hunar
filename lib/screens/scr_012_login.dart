@@ -432,7 +432,7 @@ class Scr012Login extends StatelessWidget {
           child: Rt(
             [
               TextSpan(
-                text: 'English  |  اردو'
+                text: 'English'
               ),
               TextSpan(
                 text: '\n'

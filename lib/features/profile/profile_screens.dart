@@ -176,8 +176,7 @@ class _ProfileOverviewScreenState extends ConsumerState<ProfileOverviewScreen> {
                           ),
                           _ProfileDetailTile(
                             label: 'Language',
-                            value:
-                                profile.language == 'ur' ? 'Urdu' : 'English',
+                            value: 'English',
                           ),
                         ],
                       ],
@@ -209,7 +208,6 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   final _bioController = TextEditingController();
   final _picker = ImagePicker();
   ProfileData? _profile;
-  String _language = 'en';
   String? _loadError;
   bool _loading = true;
   bool _saving = false;
@@ -239,7 +237,6 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
       if (!mounted) return;
       setState(() {
         _profile = profile;
-        _language = profile.language == 'ur' ? 'ur' : 'en';
         _nameController.text = profile.name;
         _serviceController.text = profile.mainTrade;
         _areaController.text = profile.areaLabel;
@@ -329,7 +326,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
       final updated = await ref.read(profileRepositoryProvider).saveProfile(
             profile.copyWith(
               name: _nameController.text.trim(),
-              language: _language,
+              language: 'en',
               mainTrade: _serviceController.text.trim(),
               areaLabel: _areaController.text.trim(),
               bio: _bioController.text.trim(),
@@ -430,16 +427,10 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _language,
+            TextFormField(
+              initialValue: 'English',
+              readOnly: true,
               decoration: const InputDecoration(labelText: 'Language'),
-              items: const [
-                DropdownMenuItem(value: 'en', child: Text('English')),
-                DropdownMenuItem(value: 'ur', child: Text('Urdu')),
-              ],
-              onChanged: (value) {
-                if (value != null) setState(() => _language = value);
-              },
             ),
             if (profile.email.isNotEmpty) ...[
               const SizedBox(height: 12),

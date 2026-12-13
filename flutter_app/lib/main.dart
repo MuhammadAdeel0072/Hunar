@@ -11,7 +11,7 @@ import 'screens/worker_register_screen.dart';
 import 'theme/app_theme.dart';
 
 // ============================================================================
-// HUNAR NEAR ME (ہنر آپ کے قریب) - Flutter Web & Mobile Main Entry Point
+// HUNAR NEAR ME - Flutter Web & Mobile Main Entry Point
 // ============================================================================
 
 void main() {
@@ -41,7 +41,7 @@ class _HunarAppState extends State<HunarApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Hunar Near Me - ہنر آپ کے قریب',
+      title: 'Hunar Near Me',
       debugShowCheckedModeBanner: false,
       theme: buildHunarTheme(),
       home: FutureBuilder<void>(
@@ -130,7 +130,7 @@ class _AppShellContainerState extends State<AppShellContainer> {
                       const Icon(Icons.handyman, color: Colors.amber, size: 20),
                       const SizedBox(width: 8),
                       const Text(
-                        'Hunar Near Me (ہنر آپ کے قریب)',
+                        'Hunar Near Me',
                         style: TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,

@@ -42,15 +42,23 @@ class WelcomeScreen extends StatelessWidget {
                     color: const Color(0xFF0E6B3D),
                     borderRadius: BorderRadius.circular(20)),
                 child: Column(children: [
-                  const Icon(Icons.build_outlined,
-                      color: Colors.white, size: 40),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Image.asset(
+                      'assets/logo/hunar_icon_1024.png',
+                      key: const Key('hunar-brand-logo'),
+                      width: 72,
+                      height: 72,
+                      semanticLabel: 'Hunar Near Me logo',
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   const Text('Hunar Near Me',
                       style: TextStyle(
                           color: Colors.white,
                           fontSize: 28,
                           fontWeight: FontWeight.w700)),
-                  const Text('ہنر آپ کے قریب',
+                  const Text('Trusted workers near you',
                       style: TextStyle(color: Colors.white, fontSize: 20)),
                   const SizedBox(height: 6),
                   const Text('Find trusted skilled professionals near you',
@@ -114,7 +122,7 @@ class WelcomeScreen extends StatelessWidget {
                         size: 18),
                     label: const Text('Admin sign in'),
                   ),
-                  const Text('English  |  اردو',
+                  const Text('English',
                       style: TextStyle(
                           color: AppColors.textSecondary, fontSize: 12)),
                 ]),

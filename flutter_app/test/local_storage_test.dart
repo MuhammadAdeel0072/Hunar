@@ -111,7 +111,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(professionDropdown);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Electrician (بجلی کا کام)').last);
+    await tester.tap(find.text('Electrician').last);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Continue'));
     await tester.pumpAndSettle();

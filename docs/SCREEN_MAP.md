@@ -130,7 +130,7 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 123 | Admin Dashboard | yes | yes |
 | 124 | Live Map (Admin) | yes | todo |
 | 125 | Worker Approvals (Admin) | yes | yes |
-| 126 | Worker Review (Admin) | yes | todo |
+| 126 | Worker Review (Admin) | yes | yes |
 | 127 | Customers (Admin) | yes | yes |
 | 128 | Customer Detail (Admin) | yes | todo |
 | 129 | Categories (Admin) | yes | todo |
@@ -146,7 +146,7 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 139 | Requests and Bookings (Admin) | yes | yes |
 | 140 | Review Moderation (Admin) | yes | todo |
 | 141 | Chat Moderation (Admin) | yes | todo |
-| 142 | Analytics (Admin) | yes | todo |
+| 142 | Analytics (Admin) | yes | yes |
 | 143 | Analytics Screens (Admin) | yes | todo |
 | 144 | Analytics Geography (Admin) | yes | todo |
 | 145 | Funnel (Admin) | yes | todo |
@@ -159,7 +159,7 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 152 | Export Center (Admin) | yes | todo |
 | 153 | Roles (Admin) | yes | todo |
 | 154 | Admin Accounts (Admin) | yes | todo |
-| 155 | Audit Log (Admin) | yes | todo |
+| 155 | Audit Log (Admin) | yes | yes |
 | 156 | System Settings (Admin) | yes | todo |
 | 157 | Provider Keys (Admin) | yes | todo |
 | 158 | App Versions (Admin) | yes | todo |

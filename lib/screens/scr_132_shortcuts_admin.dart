@@ -137,7 +137,7 @@ class Scr132ShortcutsAdmin extends StatelessWidget {
                             0xFF1F2937
                           ),
                           T(
-                            'جوہر ٹاؤن • Lahore',
+                            'Johar Town • Lahore',
                             12,
                             400,
                             0xFF6B7280
@@ -207,7 +207,7 @@ class Scr132ShortcutsAdmin extends StatelessWidget {
                             0xFF1F2937
                           ),
                           T(
-                            'ڈی ایچ اے • Lahore',
+                            'DHA • Lahore',
                             12,
                             400,
                             0xFF6B7280
@@ -277,7 +277,7 @@ class Scr132ShortcutsAdmin extends StatelessWidget {
                             0xFF1F2937
                           ),
                           T(
-                            'ایف سات • Islamabad',
+                            'Sector F-7 • Islamabad',
                             12,
                             400,
                             0xFF6B7280

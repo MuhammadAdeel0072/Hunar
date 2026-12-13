@@ -72,6 +72,13 @@ final appRouter = GoRouter(
         builder: (_, s) => WaitingScreen(requestId: s.pathParameters['id']!)),
     GoRoute(path: '/admin/login', builder: (_, __) => const AdminLoginScreen()),
     GoRoute(path: '/admin', builder: (_, __) => const AdminDashboardScreen()),
+    GoRoute(path: '/admin/more', builder: (_, __) => const AdminMoreScreen()),
+    GoRoute(
+        path: '/admin/workers', builder: (_, __) => const AdminWorkersScreen()),
+    GoRoute(
+        path: '/admin/analytics',
+        builder: (_, __) => const AdminAnalyticsScreen()),
+    GoRoute(path: '/admin/audit', builder: (_, __) => const AdminAuditScreen()),
     GoRoute(
         path: '/admin/device-transfer',
         builder: (_, __) => const AdminDeviceTransferScreen()),

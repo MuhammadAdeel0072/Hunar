@@ -55,7 +55,7 @@ class Scr017Splash extends StatelessWidget {
                     0xFFFFFFFF
                 )),
                 T(
-                  'ہنر آپ کے قریب',
+                  'Trusted workers near you',
                   22,
                   400,
                   0xFFFFFFFF

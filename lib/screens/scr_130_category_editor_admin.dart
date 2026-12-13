@@ -161,7 +161,7 @@ class Scr130CategoryEditorAdmin extends StatelessWidget {
                   0
                 ],
                 child: T(
-                  'Name (Urdu)',
+                  'Name (English)',
                   12,
                   600,
                   0xFF374151
@@ -184,7 +184,7 @@ class Scr130CategoryEditorAdmin extends StatelessWidget {
                 child: Rw(
                   [
                     T(
-                      'الیکٹریشن',
+                      'Electrician',
                       14,
                       400,
                       0xFF111827,

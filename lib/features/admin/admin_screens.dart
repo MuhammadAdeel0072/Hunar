@@ -74,10 +74,7 @@ class AdminGate extends ConsumerWidget {
                 loading: () => const Scaffold(
                     body: Center(child: CircularProgressIndicator())),
                 error: (error, _) => _AdminAccessScreen(
-                  message: error is FirebaseFunctionsException
-                      ? error.message ??
-                          'This device is not authorised for admin access.'
-                      : 'Could not verify this device: $error',
+                  message: adminDeviceAccessErrorMessage(error),
                   showTransfer: error is FirebaseFunctionsException &&
                       error.code == 'failed-precondition',
                   onRetry: () =>
@@ -503,6 +500,12 @@ class _AdminDashboardContentState extends State<_AdminDashboardContent> {
                   title: 'Requests',
                   subtitle: 'Review marketplace service requests',
                   onTap: () => context.go('/admin/requests'),
+                ),
+                _AdminShortcut(
+                  icon: Icons.more_horiz,
+                  title: 'More admin tools',
+                  subtitle: 'Workers, analytics and activity history',
+                  onTap: () => context.go('/admin/more'),
                 ),
                 _AdminShortcut(
                   icon: Icons.phonelink_setup,
@@ -988,4 +991,301 @@ class AdminRequestsScreen extends StatelessWidget {
             ),
             bottomNavigationBar: const AdminNav(index: 4),
           ));
+}
+
+class AdminMoreScreen extends StatelessWidget {
+  const AdminMoreScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => AdminGate(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              tooltip: 'Back to dashboard',
+              onPressed: () => context.go('/admin'),
+              icon: const Icon(Icons.arrow_back),
+            ),
+            title: const Text('More admin tools'),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _AdminShortcut(
+                icon: Icons.engineering_outlined,
+                title: 'Worker management',
+                subtitle: 'Review status and suspend or reactivate workers',
+                onTap: () => context.go('/admin/workers'),
+              ),
+              _AdminShortcut(
+                icon: Icons.insights_outlined,
+                title: 'Marketplace analytics',
+                subtitle: 'Live counts for users, workers, requests and chats',
+                onTap: () => context.go('/admin/analytics'),
+              ),
+              _AdminShortcut(
+                icon: Icons.receipt_long_outlined,
+                title: 'Admin activity',
+                subtitle: 'Review recent changes made through admin tools',
+                onTap: () => context.go('/admin/audit'),
+              ),
+              _AdminShortcut(
+                icon: Icons.phonelink_setup,
+                title: 'Move admin to a new phone',
+                subtitle: 'Generate a one-time transfer code',
+                onTap: () => context.go('/admin/device-transfer'),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+class AdminWorkersScreen extends StatelessWidget {
+  const AdminWorkersScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => AdminGate(
+        builder: (_) => Scaffold(
+          appBar: _adminBar(context, 'Worker management', 'Approvals'),
+          body: _AdminRecordsView(
+            functionName: 'listAdminWorkers',
+            builder: (_, workers, refresh) => RefreshIndicator(
+              onRefresh: refresh,
+              child: workers.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        SizedBox(height: 100),
+                        Center(child: Text('No worker accounts found.')),
+                      ],
+                    )
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: workers.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final worker = workers[index];
+                        final id = worker['id'] as String;
+                        final status = worker['status'] as String? ?? 'unknown';
+                        final name = (worker['displayName'] as String?)?.trim();
+                        final displayName =
+                            name == null || name.isEmpty ? 'Worker' : name;
+                        final canApprove = status == 'under_review';
+                        final canSuspend = status == 'approved';
+                        final canReactivate = status == 'suspended';
+                        final action = canApprove
+                            ? 'approveWorker'
+                            : 'setAdminWorkerStatus';
+                        final actionData = canApprove
+                            ? <String, dynamic>{'workerId': id}
+                            : <String, dynamic>{
+                                'workerId': id,
+                                'status': canSuspend ? 'suspended' : 'approved',
+                              };
+                        final actionLabel = canApprove
+                            ? 'Approve'
+                            : canSuspend
+                                ? 'Suspend'
+                                : 'Reactivate';
+                        return Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: AppColors.tint,
+                              child: Text(displayName[0].toUpperCase()),
+                            ),
+                            title: Text(displayName),
+                            subtitle: Text(
+                              '${worker['mainTrade'] ?? 'No service'} • '
+                              '${worker['areaLabel'] ?? 'Location not set'}\n'
+                              'Status: $status • '
+                              '${worker['available'] == true ? 'Available' : 'Unavailable'}'
+                              '${worker['feeRequired'] == true ? ' • Fee: ${worker['feeStatus'] ?? 'unknown'}' : ''}',
+                            ),
+                            isThreeLine: true,
+                            trailing: (canApprove ||
+                                    canSuspend ||
+                                    canReactivate)
+                                ? TextButton(
+                                    onPressed: () async {
+                                      if (!await stepUp(context) ||
+                                          !context.mounted) {
+                                        return;
+                                      }
+                                      if (await _call(
+                                              context, action, actionData) &&
+                                          context.mounted) {
+                                        await refresh();
+                                      }
+                                    },
+                                    child: Text(actionLabel),
+                                  )
+                                : Text(status,
+                                    style: const TextStyle(
+                                        color: AppColors.textSecondary)),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ),
+        ),
+      );
+}
+
+class AdminAnalyticsScreen extends StatefulWidget {
+  const AdminAnalyticsScreen({super.key});
+
+  @override
+  State<AdminAnalyticsScreen> createState() => _AdminAnalyticsScreenState();
+}
+
+class _AdminAnalyticsScreenState extends State<AdminAnalyticsScreen> {
+  late Future<Map<String, dynamic>> _analytics;
+
+  @override
+  void initState() {
+    super.initState();
+    _analytics = _load();
+  }
+
+  Future<Map<String, dynamic>> _load() async {
+    final result = await adminCallable('getAdminAnalytics');
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  void _refresh() => setState(() => _analytics = _load());
+
+  @override
+  Widget build(BuildContext context) => AdminGate(
+        builder: (_) => Scaffold(
+          appBar: _adminBar(context, 'Marketplace analytics', 'Dashboard',
+              onRefresh: _refresh),
+          body: FutureBuilder<Map<String, dynamic>>(
+            future: _analytics,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.cloud_off_outlined,
+                            size: 40, color: AppColors.danger),
+                        const SizedBox(height: 12),
+                        const Text('Analytics could not be loaded'),
+                        const SizedBox(height: 8),
+                        Text('${snapshot.error}', textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _refresh,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Try again'),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final data = snapshot.data!;
+              int count(String key) => data[key] is int ? data[key] as int : 0;
+              return ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 1.35,
+                    children: [
+                      _Kpi(Icons.people_outline, 'Users', count('users')),
+                      _Kpi(Icons.engineering_outlined, 'Workers',
+                          count('workers')),
+                      _Kpi(Icons.verified_outlined, 'Approved workers',
+                          count('approvedWorkers')),
+                      _Kpi(Icons.pending_actions, 'Pending approvals',
+                          count('pendingWorkers'),
+                          warn: true),
+                      _Kpi(Icons.assignment_outlined, 'All requests',
+                          count('requests')),
+                      _Kpi(Icons.work_outline, 'Open requests',
+                          count('openRequests'),
+                          warn: true),
+                      _Kpi(Icons.chat_bubble_outline, 'Chats', count('chats')),
+                      _Kpi(Icons.payments_outlined, 'Pending payments',
+                          count('pendingPayments'),
+                          warn: true),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Counts reflect current Firestore records; they are not historical trends.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+}
+
+class AdminAuditScreen extends StatelessWidget {
+  const AdminAuditScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => AdminGate(
+        builder: (_) => Scaffold(
+          appBar: _adminBar(context, 'Admin activity', 'Audit'),
+          body: _AdminRecordsView(
+            functionName: 'listAdminAuditLog',
+            builder: (_, entries, refresh) => RefreshIndicator(
+              onRefresh: refresh,
+              child: entries.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        SizedBox(height: 100),
+                        Center(child: Text('No admin activity recorded yet.')),
+                      ],
+                    )
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: entries.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, index) {
+                        final entry = entries[index];
+                        final rawDate = entry['at'] as String?;
+                        final date = rawDate == null
+                            ? 'Time unavailable'
+                            : DateTime.tryParse(rawDate)
+                                    ?.toLocal()
+                                    .toString() ??
+                                rawDate;
+                        return Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.receipt_long_outlined,
+                                color: AppColors.primary),
+                            title: Text(entry['action'] as String? ?? 'Action'),
+                            subtitle: Text(
+                              '$date\n${entry['actorRole'] ?? 'Admin'} • '
+                              '${entry['actorId'] ?? 'Unknown account'}',
+                            ),
+                            isThreeLine: true,
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ),
+        ),
+      );
 }

@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.onRequestCreated = exports.setAdminRole = exports.rejectPayment = exports.verifyPayment = exports.rejectWorker = exports.approveWorker = exports.listAdminRequests = exports.listAdminCustomers = exports.listPendingPayments = exports.listPendingWorkers = exports.getAdminDashboard = exports.transferAdminDevice = exports.createAdminDeviceTransfer = exports.registerAdminDevice = void 0;
+exports.onRequestCreated = exports.setAdminRole = exports.rejectPayment = exports.verifyPayment = exports.rejectWorker = exports.approveWorker = exports.listAdminAuditLog = exports.getAdminAnalytics = exports.setAdminWorkerStatus = exports.listAdminWorkers = exports.listAdminRequests = exports.listAdminCustomers = exports.listPendingPayments = exports.listPendingWorkers = exports.getAdminDashboard = exports.transferAdminDevice = exports.createAdminDeviceTransfer = exports.registerAdminDevice = void 0;
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const auth_1 = require("firebase-admin/auth");
@@ -268,6 +268,92 @@ exports.listAdminRequests = (0, https_1.onCall)(async (req) => {
             status: data.status ?? "unknown",
             description: data.description ?? "",
             proposedPrice: data.proposedPrice ?? 0,
+        };
+    });
+});
+exports.listAdminWorkers = (0, https_1.onCall)(async (req) => {
+    await requireModule(req, "approvals");
+    const snapshot = await db.collection("workers")
+        .orderBy("createdAt", "desc")
+        .limit(100)
+        .get();
+    return snapshot.docs.map((doc) => {
+        const data = doc.data();
+        return {
+            id: doc.id,
+            displayName: data.displayName ?? "",
+            mainTrade: data.mainTrade ?? "",
+            areaLabel: data.areaLabel ?? "",
+            status: data.status ?? "unknown",
+            available: data.available === true,
+            feeRequired: data.feeRequired === true,
+            feeStatus: data.feeStatus ?? "not_required",
+        };
+    });
+});
+exports.setAdminWorkerStatus = (0, https_1.onCall)(async (req) => {
+    await requireModule(req, "approvals");
+    const workerId = req.data?.workerId;
+    const status = req.data?.status;
+    if (typeof workerId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(workerId)) {
+        throw new https_1.HttpsError("invalid-argument", "A worker ID is required");
+    }
+    if (status !== "approved" && status !== "suspended") {
+        throw new https_1.HttpsError("invalid-argument", "Unsupported worker status");
+    }
+    const ref = db.collection("workers").doc(workerId);
+    const worker = (await ref.get()).data();
+    if (!worker)
+        throw new https_1.HttpsError("not-found", "Worker not found");
+    if (status === "approved" && worker.feeRequired && worker.feeStatus !== "verified") {
+        throw new https_1.HttpsError("failed-precondition", "Worker fee must be verified before reactivation");
+    }
+    await ref.update({
+        status,
+        available: status === "approved" ? worker.available === true : false,
+        ...(status === "approved"
+            ? { approvedAt: firestore_1.FieldValue.serverTimestamp(), suspendedAt: firestore_1.FieldValue.delete() }
+            : { suspendedAt: firestore_1.FieldValue.serverTimestamp() }),
+    });
+    await audit(req, `worker.${status === "approved" ? "reactivate" : "suspend"}`, { workerId });
+    return { ok: true };
+});
+exports.getAdminAnalytics = (0, https_1.onCall)(async (req) => {
+    await requireModule(req, "dashboard");
+    const collections = ["users", "workers", "requests", "chats", "feePayments"];
+    const totals = await Promise.all(collections.map(async (name) => {
+        const result = await db.collection(name).count().get();
+        return [name, result.data().count];
+    }));
+    const [approvedWorkers, pendingWorkers, pendingPayments, openRequests] = await Promise.all([
+        db.collection("workers").where("status", "==", "approved").count().get(),
+        db.collection("workers").where("status", "==", "under_review").count().get(),
+        db.collection("feePayments").where("status", "==", "pending").count().get(),
+        db.collection("requests").where("status", "==", "open").count().get(),
+    ]);
+    return {
+        ...Object.fromEntries(totals),
+        approvedWorkers: approvedWorkers.data().count,
+        pendingWorkers: pendingWorkers.data().count,
+        pendingPayments: pendingPayments.data().count,
+        openRequests: openRequests.data().count,
+    };
+});
+exports.listAdminAuditLog = (0, https_1.onCall)(async (req) => {
+    await requireModule(req, "dashboard");
+    const snapshot = await db.collection("auditLog")
+        .orderBy("at", "desc")
+        .limit(100)
+        .get();
+    return snapshot.docs.map((doc) => {
+        const data = doc.data();
+        const at = data.at;
+        return {
+            id: doc.id,
+            action: data.action ?? "unknown",
+            actorId: data.actorId ?? "",
+            actorRole: data.actorRole ?? "",
+            at: at instanceof firestore_1.Timestamp ? at.toDate().toISOString() : null,
         };
     });
 });

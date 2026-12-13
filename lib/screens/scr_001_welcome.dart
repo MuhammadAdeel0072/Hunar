@@ -62,7 +62,7 @@ class Scr001Welcome extends StatelessWidget {
                   0
                 ],
                 child: T(
-                  'ہنر آپ کے قریب',
+                  'Trusted workers near you',
                   20,
                   400,
                   0xFFFFFFFF,
@@ -280,7 +280,7 @@ class Scr001Welcome extends StatelessWidget {
               Rt(
                 [
                   TextSpan(
-                    text: 'English  |  اردو'
+                    text: 'English'
                   ),
                   TextSpan(
                     text: '\n'

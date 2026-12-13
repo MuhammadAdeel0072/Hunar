@@ -285,6 +285,95 @@ export const listAdminRequests = onCall(async (req) => {
   });
 });
 
+export const listAdminWorkers = onCall(async (req) => {
+  await requireModule(req, "approvals");
+  const snapshot = await db.collection("workers")
+    .orderBy("createdAt", "desc")
+    .limit(100)
+    .get();
+  return snapshot.docs.map((doc) => {
+    const data = doc.data();
+    return {
+      id: doc.id,
+      displayName: data.displayName ?? "",
+      mainTrade: data.mainTrade ?? "",
+      areaLabel: data.areaLabel ?? "",
+      status: data.status ?? "unknown",
+      available: data.available === true,
+      feeRequired: data.feeRequired === true,
+      feeStatus: data.feeStatus ?? "not_required",
+    };
+  });
+});
+
+export const setAdminWorkerStatus = onCall(async (req) => {
+  await requireModule(req, "approvals");
+  const workerId = (req.data as any)?.workerId;
+  const status = (req.data as any)?.status;
+  if (typeof workerId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(workerId)) {
+    throw new HttpsError("invalid-argument", "A worker ID is required");
+  }
+  if (status !== "approved" && status !== "suspended") {
+    throw new HttpsError("invalid-argument", "Unsupported worker status");
+  }
+  const ref = db.collection("workers").doc(workerId);
+  const worker = (await ref.get()).data();
+  if (!worker) throw new HttpsError("not-found", "Worker not found");
+  if (status === "approved" && worker.feeRequired && worker.feeStatus !== "verified") {
+    throw new HttpsError("failed-precondition", "Worker fee must be verified before reactivation");
+  }
+  await ref.update({
+    status,
+    available: status === "approved" ? worker.available === true : false,
+    ...(status === "approved"
+      ? { approvedAt: FieldValue.serverTimestamp(), suspendedAt: FieldValue.delete() }
+      : { suspendedAt: FieldValue.serverTimestamp() }),
+  });
+  await audit(req, `worker.${status === "approved" ? "reactivate" : "suspend"}`, { workerId });
+  return { ok: true };
+});
+
+export const getAdminAnalytics = onCall(async (req) => {
+  await requireModule(req, "dashboard");
+  const collections = ["users", "workers", "requests", "chats", "feePayments"] as const;
+  const totals = await Promise.all(collections.map(async (name) => {
+    const result = await db.collection(name).count().get();
+    return [name, result.data().count] as const;
+  }));
+  const [approvedWorkers, pendingWorkers, pendingPayments, openRequests] = await Promise.all([
+    db.collection("workers").where("status", "==", "approved").count().get(),
+    db.collection("workers").where("status", "==", "under_review").count().get(),
+    db.collection("feePayments").where("status", "==", "pending").count().get(),
+    db.collection("requests").where("status", "==", "open").count().get(),
+  ]);
+  return {
+    ...Object.fromEntries(totals),
+    approvedWorkers: approvedWorkers.data().count,
+    pendingWorkers: pendingWorkers.data().count,
+    pendingPayments: pendingPayments.data().count,
+    openRequests: openRequests.data().count,
+  };
+});
+
+export const listAdminAuditLog = onCall(async (req) => {
+  await requireModule(req, "dashboard");
+  const snapshot = await db.collection("auditLog")
+    .orderBy("at", "desc")
+    .limit(100)
+    .get();
+  return snapshot.docs.map((doc) => {
+    const data = doc.data();
+    const at = data.at;
+    return {
+      id: doc.id,
+      action: data.action ?? "unknown",
+      actorId: data.actorId ?? "",
+      actorRole: data.actorRole ?? "",
+      at: at instanceof Timestamp ? at.toDate().toISOString() : null,
+    };
+  });
+});
+
 export const approveWorker = onCall(async (req) => {
   await requireModule(req, "approvals");
   const id = req.data.workerId as string;

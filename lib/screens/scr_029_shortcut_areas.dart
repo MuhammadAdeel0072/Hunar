@@ -293,7 +293,7 @@ class Scr029ShortcutAreas extends StatelessWidget {
                                     0
                                   ],
                                   child: T(
-                                    'جوہر ٹاؤن',
+                                    'Johar Town',
                                     14,
                                     400,
                                     0xFF6B7280,
@@ -361,7 +361,7 @@ class Scr029ShortcutAreas extends StatelessWidget {
                                     0
                                   ],
                                   child: T(
-                                    'ڈی ایچ اے',
+                                    'DHA',
                                     14,
                                     400,
                                     0xFF6B7280,
@@ -429,7 +429,7 @@ class Scr029ShortcutAreas extends StatelessWidget {
                                     0
                                   ],
                                   child: T(
-                                    'گلبرگ',
+                                    'Gulberg',
                                     14,
                                     400,
                                     0xFF6B7280,
@@ -497,7 +497,7 @@ class Scr029ShortcutAreas extends StatelessWidget {
                                     0
                                   ],
                                   child: T(
-                                    'ماڈل ٹاؤن',
+                                    'Model Town',
                                     14,
                                     400,
                                     0xFF6B7280,
@@ -565,7 +565,7 @@ class Scr029ShortcutAreas extends StatelessWidget {
                                     0
                                   ],
                                   child: T(
-                                    'بحریہ ٹاؤن',
+                                    'Bahria Town',
                                     14,
                                     400,
                                     0xFF6B7280,
@@ -629,7 +629,7 @@ class Scr029ShortcutAreas extends StatelessWidget {
                                     0
                                   ],
                                   child: T(
-                                    'سیٹلائٹ ٹاؤن',
+                                    'Satellite Town',
                                     14,
                                     400,
                                     0xFF6B7280,

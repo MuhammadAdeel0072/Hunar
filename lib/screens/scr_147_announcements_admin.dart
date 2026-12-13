@@ -191,7 +191,7 @@ class Scr147AnnouncementsAdmin extends StatelessWidget {
                   0xFFE5E7EB
                 ],
                 child: T(
-                  'Message in English and Urdu',
+                  'Message in English',
                   14,
                   400,
                   0xFF6B7280

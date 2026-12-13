@@ -28,7 +28,7 @@ class Scr167CancellationPolicy extends StatelessWidget {
                 0xFF1F2937
               ),
               T(
-                'English and Urdu',
+                'English',
                 12,
                 400,
                 0xFF6B7280

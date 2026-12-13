@@ -54,19 +54,6 @@ class _ChooseServiceTypeScreenState extends State<ChooseServiceTypeScreen> {
           ],
         ),
         centerTitle: true,
-        actions: [
-          TextButton(
-            onPressed: () => app.toggleLanguage(),
-            child: Text(
-              app.lang == 'en' ? 'English ⌄' : 'اردو ⌄',
-              style: const TextStyle(
-                color: kForestGreen,
-                fontWeight: FontWeight.bold,
-                fontSize: 11,
-              ),
-            ),
-          ),
-        ],
       ),
       body: SafeArea(
         child: Padding(

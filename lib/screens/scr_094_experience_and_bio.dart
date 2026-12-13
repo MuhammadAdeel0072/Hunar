@@ -229,7 +229,7 @@ class Scr094ExperienceAndBio extends StatelessWidget {
                   0xFF0E7C46
                 ],
                 child: T(
-                  'Urdu',
+                  'English',
                   13,
                   600,
                   0xFF0A5C35

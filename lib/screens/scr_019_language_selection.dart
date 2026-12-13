@@ -86,7 +86,7 @@ class Scr019LanguageSelection extends StatelessWidget {
                   0
                 ],
                 child: T(
-                  'You can change it later in Settings.',
+                    'English is the supported app language.',
                   14,
                   400,
                   0xFF6B7280,
@@ -182,93 +182,6 @@ class Scr019LanguageSelection extends StatelessWidget {
                   14,
                   400,
                   0xFF374151
-        ))])),
-        Bx(
-          pad: [
-            16,
-            16,
-            16,
-            16
-          ],
-          mar: [
-            12,
-            20,
-            0,
-            20
-          ],
-          bg: 0xFFFFFFFF,
-          r: [
-            18
-          ],
-          bd: [
-            1,
-            0xFFE5E7EB
-          ],
-          child: Cl(
-            [
-              Rw(
-                [
-                  Fx(
-                    100,
-                    Cl(
-                      [
-                        T(
-                          'اردو',
-                          20,
-                          700,
-                          0xFF1F2937
-                        ),
-                        T(
-                          'Right to left',
-                          12,
-                          400,
-                          0xFF6B7280
-                  )])),
-                  Bx(
-                    w: 24,
-                    h: 24,
-                    r: [
-                      999
-                    ],
-                    bd: [
-                      2,
-                      0xFF9CA3AF
-                    ],
-                    child: Rw(
-                      [
-                      ],
-                      gap: 0,
-                      ax: 'center',
-                      mx: 'center'
-                ))],
-                gap: 12,
-                ax: 'center'
-              ),
-              Bx(
-                pad: [
-                  10,
-                  0,
-                  0,
-                  0
-                ],
-                mar: [
-                  10,
-                  0,
-                  0,
-                  0
-                ],
-                bdT: [
-                  1,
-                  0xFFF0F1F3
-                ],
-                child: T(
-                  'اپنے قریب قابل اعتماد ہنرمند تلاش کریں',
-                  14,
-                  400,
-                  0xFF374151,
-                  h: 1.9,
-                  ta: 'right',
-                  rtl: true
         ))])),
         const Spacer(
         ),

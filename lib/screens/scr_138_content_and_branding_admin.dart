@@ -119,7 +119,7 @@ class Scr138ContentAndBrandingAdmin extends StatelessWidget {
                           ),
                           children: [
                             TextSpan(
-                              text: 'Labels (English and Urdu)'
+                              text: 'Labels (English)'
                       )])],
                       14,
                       400,

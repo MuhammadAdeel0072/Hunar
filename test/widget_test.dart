@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import 'package:hunar_near_me/screens/scr_001_welcome.dart';
 import 'package:hunar_near_me/features/location/location_picker.dart';
 import 'package:hunar_near_me/features/auth/auth_screens.dart';
 import 'package:hunar_near_me/features/admin/admin_login_screen.dart';
+import 'package:hunar_near_me/features/admin/admin_device.dart';
 import 'package:hunar_near_me/features/chat/chat_screens.dart';
 import 'package:hunar_near_me/features/home/home_screens.dart';
 import 'package:hunar_near_me/features/profile/profile_repository.dart';
@@ -19,11 +21,27 @@ import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/router/app_router.dart';
 
 void main() {
+  test('Missing admin Cloud Functions show the required Firebase setup', () {
+    final message = adminDeviceAccessErrorMessage(
+      FirebaseFunctionsException(
+        code: 'not-found',
+        message: 'NOT_FOUND',
+      ),
+    );
+
+    expect(message, contains('Blaze plan'));
+    expect(message, contains('registerAdminDevice'));
+  });
+
   testWidgets('App opens on the Welcome screen', (WidgetTester tester) async {
     await tester.pumpWidget(const ProviderScope(child: HunarApp()));
     await tester.pumpAndSettle();
     expect(find.text('Find trusted skilled professionals near you'),
         findsOneWidget);
+    expect(find.byKey(const Key('hunar-brand-logo')), findsOneWidget);
+    expect(find.text('Admin sign in'), findsOneWidget);
+    expect(find.textContaining('اردو'), findsNothing);
+    expect(find.text('Urdu'), findsNothing);
   });
 
   testWidgets('Home screen renders when location is selected',
@@ -119,7 +137,9 @@ void main() {
   });
 
   testWidgets('Customer profile can be edited', (WidgetTester tester) async {
-    final repository = _FakeProfileRepository(_customerProfile());
+    final repository = _FakeProfileRepository(
+      _customerProfile().copyWith(language: 'ur'),
+    );
     appRouter.go('/screen/69');
     await tester.pumpWidget(
       ProviderScope(
@@ -132,6 +152,8 @@ void main() {
     expect(find.text('Sana Malik'), findsOneWidget);
     expect(find.text('+92 300 1234567'), findsNWidgets(2));
     expect(find.text('Edit profile'), findsOneWidget);
+    expect(find.text('English'), findsOneWidget);
+    expect(find.text('Urdu'), findsNothing);
 
     await tester.tap(find.text('Edit profile'));
     await tester.pumpAndSettle();
@@ -141,6 +163,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.profile.name, 'Sana Ahmed');
+    expect(repository.profile.language, 'en');
     expect(find.text('Sana Ahmed'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

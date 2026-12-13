@@ -30,7 +30,7 @@ class Scr161AboutHunarNearMe extends StatelessWidget {
                 ta: 'center'
               ),
               T(
-                'ہنر آپ کے قریب',
+                'Find trusted skilled professionals near you',
                 20,
                 400,
                 0xFFFFFFFF,
