@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
+import 'admin_config.dart';
 
 class AdminLoginScreen extends ConsumerStatefulWidget {
   const AdminLoginScreen({super.key});
@@ -29,6 +30,12 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
 
   Future<void> _signIn() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_email.text.trim().toLowerCase() != primaryAdminEmail) {
+      setState(() {
+        _error = 'Only the designated admin email can sign in here.';
+      });
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -55,17 +62,11 @@ class _AdminLoginScreenState extends ConsumerState<AdminLoginScreen> {
       final token = await currentUser.getIdTokenResult(true);
       if (!mounted) return;
       final role = token.claims?['adminRole'] as String?;
-      final claimsModules = token.claims?['adminModules'];
-      final modules = claimsModules is List
-          ? claimsModules.whereType<String>().toList()
-          : <String>[];
-      if (role != 'superAdmin' &&
-          (role == null || !modules.contains('dashboard'))) {
+      if (role != 'superAdmin' || token.claims?['primaryAdmin'] != true) {
         await FirebaseAuth.instance.signOut();
         if (!mounted) return;
         setState(() {
-          _error =
-              'This account does not have admin dashboard access. Ask the project administrator to assign access.';
+          _error = 'Admin access has not been assigned to this account.';
         });
         return;
       }

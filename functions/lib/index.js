@@ -10,10 +10,16 @@ const https_1 = require("firebase-functions/v2/https");
 const firestore_2 = require("firebase-functions/v2/firestore");
 (0, app_1.initializeApp)();
 const db = (0, firestore_1.getFirestore)();
+const primaryAdminEmail = "maharyasirsumra42@gmail.com";
 function requireAdmin(req) {
     const t = req.auth?.token;
-    if (!t?.adminRole)
-        throw new https_1.HttpsError("permission-denied", "Admin only");
+    if (t?.adminRole !== "superAdmin" ||
+        t?.primaryAdmin !== true ||
+        t?.email_verified !== true ||
+        typeof t?.email !== "string" ||
+        t.email.trim().toLowerCase() !== primaryAdminEmail) {
+        throw new https_1.HttpsError("permission-denied", "This account is not the designated admin");
+    }
     return t;
 }
 function requestedDeviceId(req) {
@@ -301,12 +307,19 @@ exports.rejectPayment = (0, https_1.onCall)(async (req) => {
     await audit(req, "payment.reject", { paymentId: ref.id });
     return { ok: true };
 });
-/** SuperAdmin creates admin accounts and assigns modules (FR-ADM-M4). Roles live in custom claims. */
+/** Keep the single designated admin's claims intact; secondary admins are disabled. */
 exports.setAdminRole = (0, https_1.onCall)(async (req) => {
     await requireSuper(req);
-    const { uid, role, modules } = req.data;
-    await (0, auth_1.getAuth)().setCustomUserClaims(uid, { adminRole: role, adminModules: modules });
-    await audit(req, "admin.setRole", { uid, role, modules });
+    const uid = req.data?.uid;
+    if (uid !== req.auth.uid) {
+        throw new https_1.HttpsError("permission-denied", "Secondary admin accounts are disabled");
+    }
+    await (0, auth_1.getAuth)().setCustomUserClaims(uid, {
+        adminRole: "superAdmin",
+        adminModules: [],
+        primaryAdmin: true,
+    });
+    await audit(req, "admin.setRole", { uid, role: "superAdmin", modules: [] });
     return { ok: true };
 });
 /** New request: find eligible workers (approved, available, radius covers the point), then notify (SRS 9.4). */

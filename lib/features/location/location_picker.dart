@@ -32,6 +32,7 @@ class LocationPickerScreen extends ConsumerStatefulWidget {
 class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   static const _johar = LatLng(31.4697, 74.2728); // default Lahore, Johar Town
   GoogleMapController? _map;
+  MapType _mapType = MapType.normal;
   LatLng _center = _johar;
   String _address = '', _area = '';
   bool _verified = true, _loading = false;
@@ -192,6 +193,13 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
     _reverse();
   }
 
+  void _toggleMapType() {
+    setState(() {
+      _mapType =
+          _mapType == MapType.normal ? MapType.satellite : MapType.normal;
+    });
+  }
+
   void _confirm() {
     if (_accuracy != null && _accuracy! > 100) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -220,12 +228,14 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                 GoogleMap(
                   initialCameraPosition:
                       CameraPosition(target: _center, zoom: 15),
+                  mapType: _mapType,
                   minMaxZoomPreference: const MinMaxZoomPreference(4, 20),
                   cameraTargetBounds: CameraTargetBounds(LatLngBounds(
                       southwest: const LatLng(23.5, 60.8),
                       northeast: const LatLng(37.2, 77.9))),
                   myLocationEnabled: _showCurrentLocation,
                   myLocationButtonEnabled: false,
+                  compassEnabled: true,
                   zoomControlsEnabled: false,
                   mapToolbarEnabled: false,
                   onMapCreated: (c) {
@@ -266,8 +276,8 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Material(
-                          elevation: 3,
-                          borderRadius: BorderRadius.circular(26),
+                          elevation: 5,
+                          borderRadius: BorderRadius.circular(28),
                           child: TextField(
                             controller: _search,
                             textInputAction: TextInputAction.search,
@@ -293,8 +303,10 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                                               strokeWidth: 2))
                                       : const Icon(Icons.arrow_forward),
                                 ),
+                                contentPadding:
+                                    const EdgeInsets.symmetric(vertical: 15),
                                 border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(26),
+                                    borderRadius: BorderRadius.circular(28),
                                     borderSide: BorderSide.none)),
                           ),
                         ),
@@ -328,17 +340,51 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                           ),
                         ],
                         const SizedBox(height: 10),
-                        Wrap(spacing: 8, children: [
-                          for (final e in shortcuts.entries)
-                            ActionChip(
-                                label: Text(e.key),
-                                backgroundColor: Colors.white,
-                                elevation: 2,
-                                onPressed: () => _move(e.value)),
-                        ]),
+                        SizedBox(
+                          height: 38,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (final e in shortcuts.entries)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: ActionChip(
+                                    avatar: const Icon(Icons.place_outlined,
+                                        size: 17),
+                                    label: Text(e.key),
+                                    labelStyle: const TextStyle(
+                                        fontWeight: FontWeight.w600),
+                                    backgroundColor: Colors.white,
+                                    side: BorderSide.none,
+                                    elevation: 3,
+                                    onPressed: () => _move(e.value),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ]),
                 ),
               ),
+              if (_googleMapsConfigured)
+                Positioned(
+                  top: 154,
+                  right: 16,
+                  child: Material(
+                    color: Colors.white,
+                    elevation: 4,
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      tooltip: _mapType == MapType.normal
+                          ? 'Satellite view'
+                          : 'Map view',
+                      onPressed: _toggleMapType,
+                      icon: Icon(_mapType == MapType.normal
+                          ? Icons.layers_outlined
+                          : Icons.map_outlined),
+                    ),
+                  ),
+                ),
               Positioned(
                   right: 16,
                   bottom: 16,
@@ -369,6 +415,17 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDADCE0),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
                     Row(children: [
                       const Icon(Icons.place_outlined,
                           color: AppColors.primary),

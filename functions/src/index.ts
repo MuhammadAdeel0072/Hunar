@@ -8,10 +8,19 @@ import { onDocumentCreated } from "firebase-functions/v2/firestore";
 
 initializeApp();
 const db = getFirestore();
+const primaryAdminEmail = "maharyasirsumra42@gmail.com";
 
 function requireAdmin(req: CallableRequest) {
   const t = req.auth?.token as any;
-  if (!t?.adminRole) throw new HttpsError("permission-denied", "Admin only");
+  if (
+    t?.adminRole !== "superAdmin" ||
+    t?.primaryAdmin !== true ||
+    t?.email_verified !== true ||
+    typeof t?.email !== "string" ||
+    t.email.trim().toLowerCase() !== primaryAdminEmail
+  ) {
+    throw new HttpsError("permission-denied", "This account is not the designated admin");
+  }
   return t;
 }
 
@@ -313,12 +322,19 @@ export const rejectPayment = onCall(async (req) => {
   return { ok: true };
 });
 
-/** SuperAdmin creates admin accounts and assigns modules (FR-ADM-M4). Roles live in custom claims. */
+/** Keep the single designated admin's claims intact; secondary admins are disabled. */
 export const setAdminRole = onCall(async (req) => {
   await requireSuper(req);
-  const { uid, role, modules } = req.data as { uid: string; role: string; modules: string[] };
-  await getAuth().setCustomUserClaims(uid, { adminRole: role, adminModules: modules });
-  await audit(req, "admin.setRole", { uid, role, modules });
+  const uid = (req.data as any)?.uid;
+  if (uid !== req.auth!.uid) {
+    throw new HttpsError("permission-denied", "Secondary admin accounts are disabled");
+  }
+  await getAuth().setCustomUserClaims(uid, {
+    adminRole: "superAdmin",
+    adminModules: [],
+    primaryAdmin: true,
+  });
+  await audit(req, "admin.setRole", { uid, role: "superAdmin", modules: [] });
   return { ok: true };
 });
 

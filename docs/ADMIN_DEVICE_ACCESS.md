@@ -1,13 +1,27 @@
 # Mobile admin device access
 
-The admin dashboard is part of the Android app. The welcome screen does not show
-an admin option; the regular login checks Firebase custom claims and sends only
-authorised admin accounts to the dashboard.
+The admin dashboard is part of the Android app. The Welcome screen currently
+shows an **Admin sign in** entry on all installs as a temporary convenience.
+The entry alone grants no access: the separate admin account must have Firebase
+admin claims, and the dashboard must pass the server-side device check.
 
 ## First-time setup
 
-1. Assign the `superAdmin` custom claim to the trusted account using the Firebase
-   Admin SDK. Do not add admin claims from the mobile app or a user profile.
+1. In Firebase Authentication, create/use the dedicated admin account for
+   `maharyasirsumra42@gmail.com`, then assign these claims only to that
+   account's UID using the Firebase Admin SDK:
+
+   ```js
+   await getAuth().setCustomUserClaims('<that account UID>', {
+     adminRole: 'superAdmin',
+     adminModules: [],
+     primaryAdmin: true,
+   });
+   ```
+
+   The configured email and `primaryAdmin` claim are both required by the app
+   and Functions. Never give `primaryAdmin: true` to another UID; do not add
+   admin claims from the mobile app or a user profile.
 2. Upgrade the Firebase project to the Blaze (pay-as-you-go) plan; deploying
    Cloud Functions requires it and may incur charges.
 3. Deploy the Firebase Functions and Firestore rules from this project:
@@ -18,6 +32,10 @@ authorised admin accounts to the dashboard.
 
 4. Sign into that account on the intended Android phone. Its first authorised
    admin session enrolls that phone automatically.
+
+Remove the temporary Welcome-screen entry when you no longer want it visible to
+all users. Do not rely on hiding the entry as an access control; authorization
+must remain enforced by Firebase claims and the deployed Functions.
 
 ## Moving to a replacement phone
 

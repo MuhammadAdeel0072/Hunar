@@ -8,7 +8,12 @@ import 'package:hunar_near_me/screens/scr_001_welcome.dart';
 import 'package:hunar_near_me/features/location/location_picker.dart';
 import 'package:hunar_near_me/features/auth/auth_screens.dart';
 import 'package:hunar_near_me/features/admin/admin_login_screen.dart';
+import 'package:hunar_near_me/features/home/home_screens.dart';
 import 'package:hunar_near_me/screens/scr_173_video_call.dart';
+import 'package:hunar_near_me/screens/scr_069_customer_profile.dart';
+import 'package:hunar_near_me/screens/scr_074_chat_inbox.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
+import 'package:hunar_near_me/core/router/app_router.dart';
 
 void main() {
   testWidgets('App opens on the Welcome screen', (WidgetTester tester) async {
@@ -18,6 +23,88 @@ void main() {
         findsOneWidget);
   });
 
+  testWidgets('Home screen renders when location is selected',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workersProvider('Electrician').overrideWith((ref) async => []),
+        ],
+        child: const MaterialApp(home: HomeScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Services'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Location selection continues through search and request',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workersProvider('Electrician').overrideWith((ref) async => []),
+        ],
+        child: const HunarApp(),
+      ),
+    );
+    appRouter.go('/home');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Choose your location'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm location'), findsOneWidget);
+    await tester.tap(find.text('Confirm location'));
+    await tester.pumpAndSettle();
+    expect(find.text('Services'), findsOneWidget);
+
+    await tester.tap(find.text('Search service or place'));
+    await tester.pumpAndSettle();
+    expect(find.text('No workers found in your area'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Post a request'));
+    await tester.pumpAndSettle();
+    expect(find.text('New request'), findsOneWidget);
+    await tester.enterText(
+        find.byType(TextField).first, 'Please fix my ceiling fan');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('What price do you offer?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    appRouter.go('/home');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chat_bubble_outline));
+    await tester.pumpAndSettle();
+    expect(find.text('Chats'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Customer profile tab renders without a blank screen',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scr069CustomerProfile()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit profile'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Chat inbox tab renders without a blank screen',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scr074ChatInbox()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chats'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Welcome screen supports prototype negative margins',
       (WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scr001Welcome()));
@@ -25,10 +112,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Welcome screen does not expose admin entry to regular users',
+  testWidgets('Welcome screen exposes the protected admin sign-in entry',
       (WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: WelcomeScreen()));
-    expect(find.text('Admin / Staff login'), findsNothing);
+    expect(find.text('Admin sign in'), findsOneWidget);
   });
 
   testWidgets('Admin login screen explains role-based access',
@@ -41,6 +128,25 @@ void main() {
     expect(find.text('Admin email'), findsOneWidget);
     expect(find.text('Sign in'), findsOneWidget);
     expect(find.textContaining('regular customer account'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Admin login rejects any other email before authentication',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: AdminLoginScreen()),
+      ),
+    );
+    await tester.enterText(
+        find.byType(TextFormField).at(0), 'other@example.com');
+    await tester.enterText(
+        find.byType(TextFormField).at(1), 'test-only-invalid-password');
+    await tester.tap(find.text('Sign in'));
+    await tester.pump();
+
+    expect(find.text('Only the designated admin email can sign in here.'),
+        findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -109,6 +215,7 @@ void main() {
     expect(find.text('Ali Raza'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
 }
 
 class _FakeGeocodingPlatform extends GeocodingPlatform {

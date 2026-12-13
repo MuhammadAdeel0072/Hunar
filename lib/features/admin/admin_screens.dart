@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
+import 'admin_config.dart';
 import 'admin_device.dart';
 
 /// Blocks FLAG_SECURE on Admin screens (SRS FR-ADM-M8). See android_snippets/MainActivity.kt.
@@ -38,8 +39,7 @@ class _SecureState extends State<SecureScreen> {
 /// Role gate. The real protection is on the server (Cloud Functions + Firestore rules);
 /// this only hides screens that the account may not open (SRS FR-ADM-M1, M3).
 class AdminGate extends ConsumerWidget {
-  const AdminGate({super.key, required this.module, required this.builder});
-  final String module;
+  const AdminGate({super.key, required this.builder});
   final WidgetBuilder builder;
   @override
   Widget build(BuildContext context, WidgetRef ref) => ref
@@ -53,21 +53,18 @@ class AdminGate extends ConsumerWidget {
         ),
         data: (c) {
           final role = c?['adminRole'] as String?;
-          final rawModules = c?['adminModules'];
-          final mods = rawModules is List
-              ? rawModules.whereType<String>().toList()
-              : <String>[];
-          final ok =
-              role == 'superAdmin' || (role != null && mods.contains(module));
+          final user = FirebaseAuth.instance.currentUser;
+          final ok = role == 'superAdmin' &&
+              c?['primaryAdmin'] == true &&
+              user?.email?.trim().toLowerCase() == primaryAdminEmail;
           if (!ok) {
             return _AdminAccessScreen(
-              message: FirebaseAuth.instance.currentUser == null
+              message: user == null
                   ? 'Sign in with an authorised admin account to continue.'
-                  : 'This account does not have permission to open this section.',
-              showSignOut: FirebaseAuth.instance.currentUser != null,
+                  : 'Only the designated admin account can open this section.',
+              showSignOut: user != null,
             );
           }
-          final user = FirebaseAuth.instance.currentUser;
           if (user == null) {
             return const _AdminAccessScreen(
                 message:
@@ -341,7 +338,6 @@ class AdminDashboardScreen extends ConsumerWidget {
     final claims = ref.watch(adminClaimsProvider).asData?.value;
     final role = claims?['adminRole'] as String?;
     return AdminGate(
-        module: 'dashboard',
         builder: (_) => _AdminDashboardContent(role: role ?? 'Admin'));
   }
 }
@@ -657,7 +653,6 @@ class AdminApprovalsScreen extends StatelessWidget {
   const AdminApprovalsScreen({super.key});
   @override
   Widget build(BuildContext context) => AdminGate(
-      module: 'approvals',
       builder: (_) => Scaffold(
             appBar: _adminBar(context, 'Worker approvals', 'Operations'),
             body: _AdminRecordsView(
@@ -769,7 +764,6 @@ class AdminPaymentsScreen extends StatelessWidget {
   const AdminPaymentsScreen({super.key});
   @override
   Widget build(BuildContext context) => AdminGate(
-      module: 'payments',
       builder: (_) => Scaffold(
             appBar: _adminBar(context, 'Payments', 'Payments Reviewer'),
             body: _AdminRecordsView(
@@ -886,7 +880,6 @@ class AdminCustomersScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AdminGate(
-      module: 'customers',
       builder: (_) => Scaffold(
             appBar: _adminBar(context, 'Customers', 'Customer management'),
             body: _AdminRecordsView(
@@ -946,7 +939,6 @@ class AdminRequestsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AdminGate(
-      module: 'bookings',
       builder: (_) => Scaffold(
             appBar: _adminBar(context, 'Service requests', 'Marketplace'),
             body: _AdminRecordsView(

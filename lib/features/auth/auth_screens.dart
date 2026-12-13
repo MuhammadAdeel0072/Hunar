@@ -9,6 +9,7 @@ import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
+import '../admin/admin_config.dart';
 import 'auth_repository.dart';
 
 final authRepoProvider = Provider((ref) => AuthRepository());
@@ -107,6 +108,12 @@ class WelcomeScreen extends StatelessWidget {
                                     color: AppColors.primary,
                                     fontWeight: FontWeight.w700))
                           ]))),
+                  TextButton.icon(
+                    onPressed: () => context.push('/admin/login'),
+                    icon: const Icon(Icons.admin_panel_settings_outlined,
+                        size: 18),
+                    label: const Text('Admin sign in'),
+                  ),
                   const Text('English  |  اردو',
                       style: TextStyle(
                           color: AppColors.textSecondary, fontSize: 12)),
@@ -564,6 +571,9 @@ class _EmailVerificationState extends ConsumerState<EmailVerificationScreen>
   }
 
   void _continueAfterSignup() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Email verified. Your account is ready.')),
+    );
     context
         .go(widget.data.role == 'worker' ? '/screen/10' : '/location-picker');
   }
@@ -652,7 +662,7 @@ class _EmailVerificationState extends ConsumerState<EmailVerificationScreen>
               ),
               const SizedBox(height: 10),
               Text(
-                'We sent a verification link to ${widget.data.email}. Open it, verify your address, then return here. Your profile will be created after verification.',
+                'We sent a verification link to ${widget.data.email}. No code or OTP is needed. Open the link and verify your address; when you return, your account will be completed automatically.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: AppColors.textSecondary),
               ),
@@ -897,12 +907,9 @@ class _LoginState extends ConsumerState<LoginScreen> {
       final token = await user?.getIdTokenResult(true);
       final claims = token?.claims;
       final role = claims?['adminRole'] as String?;
-      final rawModules = claims?['adminModules'];
-      final modules = rawModules is List
-          ? rawModules.whereType<String>().toList()
-          : <String>[];
-      final hasAdminDashboard = role == 'superAdmin' ||
-          (role != null && modules.contains('dashboard'));
+      final hasAdminDashboard = role == 'superAdmin' &&
+          claims?['primaryAdmin'] == true &&
+          user?.email?.trim().toLowerCase() == primaryAdminEmail;
       if (hasAdminDashboard) ref.invalidate(adminClaimsProvider);
       if (mounted) context.go(hasAdminDashboard ? '/admin' : '/home');
     } on FirebaseAuthException catch (error) {
