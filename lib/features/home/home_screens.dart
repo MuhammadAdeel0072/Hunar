@@ -284,6 +284,7 @@ class _SearchState extends ConsumerState<SearchScreen> {
     final res = ref.watch(workersProvider(cat));
     return Scaffold(
       appBar: AppBar(
+          leading: const RouteBackButton(fallbackLocation: '/home'),
           title:
               Text(cat, style: const TextStyle(fontWeight: FontWeight.w700))),
       body: Column(children: [

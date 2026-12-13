@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/widgets.dart';
 
 final chatRepositoryProvider =
     Provider<ChatRepository>((ref) => ChatRepository());
@@ -262,7 +263,11 @@ class ChatInboxScreen extends ConsumerWidget {
     final userId = ref.watch(chatUserIdProvider);
     if (userId == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Chats')),
+        appBar: AppBar(
+          leading: RouteBackButton(
+              fallbackLocation: workerMode ? '/worker' : '/home'),
+          title: const Text('Chats'),
+        ),
         body: _EmptyChatState(
           message: 'Sign in to chat with customers and workers.',
           actionLabel: 'Sign in',
@@ -273,7 +278,11 @@ class ChatInboxScreen extends ConsumerWidget {
 
     final repository = ref.watch(chatRepositoryProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Chats')),
+      appBar: AppBar(
+        leading:
+            RouteBackButton(fallbackLocation: workerMode ? '/worker' : '/home'),
+        title: const Text('Chats'),
+      ),
       body: StreamBuilder<List<ChatConversation>>(
         stream: repository.watchInbox(userId),
         builder: (context, snapshot) {
@@ -384,13 +393,19 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
     final repository = ref.watch(chatRepositoryProvider);
     if (userId == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Chat')),
+        appBar: AppBar(
+          leading: const RouteBackButton(fallbackLocation: '/chats'),
+          title: const Text('Chat'),
+        ),
         body: const _ChatErrorState(message: 'Sign in to view this chat.'),
       );
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Chat')),
+      appBar: AppBar(
+        leading: const RouteBackButton(fallbackLocation: '/chats'),
+        title: const Text('Chat'),
+      ),
       body: StreamBuilder<ChatConversation?>(
         stream: repository.watchConversation(widget.chatId),
         builder: (context, conversationSnapshot) {
@@ -554,7 +569,10 @@ class WorkerChatHomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Worker workspace')),
+        appBar: AppBar(
+          leading: const RouteBackButton(fallbackLocation: '/'),
+          title: const Text('Worker workspace'),
+        ),
         body: ListView(
           padding: const EdgeInsets.all(20),
           children: [

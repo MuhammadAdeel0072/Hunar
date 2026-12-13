@@ -71,6 +71,14 @@ void main() {
     await tester.tap(find.text('Choose your location'));
     await tester.pumpAndSettle();
     expect(find.text('Confirm location'), findsOneWidget);
+
+    expect(find.byTooltip('Go back'), findsOneWidget);
+    await tester.tap(find.byTooltip('Go back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Services'), findsOneWidget);
+
+    await tester.tap(find.text('Choose your location'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Confirm location'));
     await tester.pumpAndSettle();
     expect(find.text('Services'), findsOneWidget);
@@ -143,6 +151,28 @@ void main() {
     expect(find.text('Chats'), findsOneWidget);
     expect(find.text('Worker One'), findsOneWidget);
     expect(find.text('Can you help with my fan?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Top-level chat back button returns to home',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workersProvider('Electrician').overrideWith((ref) async => []),
+          chatUserIdProvider.overrideWithValue(null),
+        ],
+        child: const HunarApp(),
+      ),
+    );
+    appRouter.go('/chats');
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Go back'), findsOneWidget);
+    await tester.tap(find.byTooltip('Go back'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Services'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

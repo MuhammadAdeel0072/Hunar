@@ -1,5 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import '../theme/app_colors.dart';
+
+class RouteBackButton extends StatelessWidget {
+  const RouteBackButton({super.key, required this.fallbackLocation});
+
+  final String fallbackLocation;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: 'Go back',
+        icon: const Icon(Icons.arrow_back),
+        onPressed: () {
+          final router = GoRouter.maybeOf(context);
+          if (router == null) {
+            Navigator.of(context).maybePop();
+          } else if (router.canPop()) {
+            router.pop();
+          } else {
+            router.go(fallbackLocation);
+          }
+        },
+      );
+}
 
 /// Full-width green button (min touch target 48 dp, SRS MOB-32).
 class PrimaryButton extends StatelessWidget {

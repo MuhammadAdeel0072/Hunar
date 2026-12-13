@@ -364,7 +364,10 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     return Scaffold(
-      appBar: AppBar(title: const Text('My requests')),
+      appBar: AppBar(
+        leading: const RouteBackButton(fallbackLocation: '/home'),
+        title: const Text('My requests'),
+      ),
       body: Column(
         children: [
           SingleChildScrollView(

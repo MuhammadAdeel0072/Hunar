@@ -12,6 +12,7 @@ import '../../features/chat/chat_screens.dart';
 import '../../features/home/home_screens.dart';
 import '../../features/location/location_picker.dart';
 import '../../features/request/request_screens.dart';
+import '../widgets/widgets.dart';
 
 /// Built screens have real routes. Every other SCR id opens /screen/:id (placeholder)
 /// so navigation never breaks while you build the remaining screens (docs/SCREEN_MAP.md).
@@ -98,7 +99,10 @@ class PlaceholderScreen extends StatelessWidget {
   final int id;
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text('SCR-${id.toString().padLeft(3, '0')}')),
+        appBar: AppBar(
+          leading: const RouteBackButton(fallbackLocation: '/home'),
+          title: Text('SCR-${id.toString().padLeft(3, '0')}'),
+        ),
         body: Center(
             child: Padding(
                 padding: const EdgeInsets.all(24),

@@ -289,7 +289,9 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                             },
                             decoration: InputDecoration(
                                 hintText: 'Search any place in Pakistan',
-                                prefixIcon: const Icon(Icons.search),
+                                prefixIcon: RouteBackButton(
+                                    fallbackLocation:
+                                        widget.returnTo ?? '/home'),
                                 suffixIcon: IconButton(
                                   tooltip: 'Search places',
                                   onPressed: _searching
