@@ -23,8 +23,15 @@ class _PlaceSuggestion {
 /// Any point in Pakistan can be chosen. If no address exists (village), the pin is kept
 /// and flagged "address unverified" (FR-LOC-06).
 class LocationPickerScreen extends ConsumerStatefulWidget {
-  const LocationPickerScreen({super.key, this.returnTo});
+  const LocationPickerScreen({
+    super.key,
+    this.returnTo,
+    this.workerMode = false,
+    this.initialLocation,
+  });
   final String? returnTo;
+  final bool workerMode;
+  final LocationPoint? initialLocation;
   @override
   ConsumerState<LocationPickerScreen> createState() => _LocationPickerState();
 }
@@ -52,7 +59,9 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   @override
   void initState() {
     super.initState();
-    final saved = ref.read(selectedLocationProvider);
+    final saved = widget.workerMode
+        ? widget.initialLocation
+        : ref.read(selectedLocationProvider);
     if (saved != null) {
       _center = LatLng(saved.lat, saved.lng);
       _address = saved.address;
@@ -215,8 +224,16 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
         areaLabel: _area,
         landmark: _note.text.trim(),
         verified: _verified);
-    ref.read(selectedLocationProvider.notifier).state = point;
-    context.go(widget.returnTo ?? '/home');
+    if (!widget.workerMode) {
+      ref.read(selectedLocationProvider.notifier).state = point;
+    }
+    if (context.canPop()) {
+      context.pop(point);
+    } else {
+      context.go(
+        widget.returnTo ?? (widget.workerMode ? '/screen/37' : '/home'),
+      );
+    }
   }
 
   @override

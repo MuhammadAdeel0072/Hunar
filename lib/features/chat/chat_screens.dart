@@ -126,7 +126,10 @@ class ChatRepository {
     final workerSnapshot =
         await _database.collection('workers').doc(workerId).get();
     final workerData = workerSnapshot.data();
-    if (workerData == null || workerData['status'] != 'approved') {
+    if (workerData == null ||
+        workerData['status'] != 'approved' ||
+        workerData['available'] != true ||
+        workerData['base'] is! GeoPoint) {
       throw const ChatException(
           'This worker is not currently available for chat.');
     }
@@ -626,7 +629,8 @@ class WorkerChatHomeScreen extends StatelessWidget {
                 ),
                 title: const Text('My profile',
                     style: TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: const Text('Edit your photo and work details'),
+                subtitle:
+                    const Text('Set your service location and availability'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push('/screen/37'),
               ),

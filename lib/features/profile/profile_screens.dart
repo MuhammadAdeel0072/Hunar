@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/customer_nav.dart';
 import '../../core/widgets/widgets.dart';
@@ -131,6 +132,21 @@ class _ProfileOverviewScreenState extends ConsumerState<ProfileOverviewScreen> {
                         ),
                         if (widget.workerOnly) ...[
                           const SizedBox(height: 8),
+                          _ProfileDetailTile(
+                            label: 'Approval status',
+                            value: profile.workerStatus
+                                .replaceAll('_', ' ')
+                                .split(' ')
+                                .map((word) => word.isEmpty
+                                    ? word
+                                    : '${word[0].toUpperCase()}${word.substring(1)}')
+                                .join(' '),
+                          ),
+                          _ProfileDetailTile(
+                            label: 'Customer visibility',
+                            value:
+                                profile.available ? 'Available' : 'Unavailable',
+                          ),
                           _ProfileDetailTile(
                             label: 'Main service',
                             value: profile.mainTrade,
@@ -284,6 +300,25 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     }
   }
 
+  Future<void> _chooseBaseLocation() async {
+    final profile = _profile!;
+    final location = await context.push<LocationPoint>(
+      '/location-picker?mode=worker',
+      extra: profile.baseLocation,
+    );
+    if (location == null || !mounted) return;
+    final area = location.areaLabel.isEmpty
+        ? _areaController.text.trim()
+        : location.areaLabel;
+    setState(() {
+      _areaController.text = area;
+      _profile = profile.copyWith(
+        baseLocation: location,
+        areaLabel: area,
+      );
+    });
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     final profile = _profile;
@@ -434,6 +469,39 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
                 controller: _areaController,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(labelText: 'Service area'),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.location_on_outlined),
+                title: const Text('Service base location'),
+                subtitle: Text(
+                  profile.baseLocation == null
+                      ? 'Choose the map pin customers will search around'
+                      : profile.baseLocation!.areaLabel.isEmpty
+                          ? 'Location selected'
+                          : profile.baseLocation!.areaLabel,
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _chooseBaseLocation,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Available for customer jobs'),
+                subtitle: Text(
+                  profile.workerStatus != 'approved'
+                      ? 'Availability can be enabled after admin approval'
+                      : profile.baseLocation == null
+                          ? 'Choose a service base location first'
+                          : 'Customers can find and message you while enabled',
+                ),
+                value: profile.available,
+                onChanged: profile.workerStatus == 'approved' &&
+                        profile.baseLocation != null
+                    ? (available) => setState(() {
+                          _profile = _profile!.copyWith(available: available);
+                        })
+                    : null,
               ),
               const SizedBox(height: 12),
               TextFormField(

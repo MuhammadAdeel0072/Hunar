@@ -13,14 +13,25 @@ final selectedCategoryProvider = StateProvider<String>((ref) => 'Electrician');
 
 /// Eligibility first (approved + available + radius contains the point), distance second (Haversine),
 /// ranking third (SRS FR-SRCH-01..03). For 10,000+ workers move this to a geohash query / Cloud Function.
-final workersProvider = FutureProvider.family<List<Worker>, String>((ref, category) async {
+final workersProvider =
+    FutureProvider.family<List<Worker>, String>((ref, category) async {
   final loc = ref.watch(selectedLocationProvider);
   final snap = await FirebaseFirestore.instance
-      .collection('workers').where('status', isEqualTo: 'approved').where('mainTrade', isEqualTo: category).limit(100).get();
-  final list = snap.docs.map(Worker.fromDoc).where((w) => w.available).toList();
+      .collection('workers')
+      .where('status', isEqualTo: 'approved')
+      .where('mainTrade', isEqualTo: category)
+      .where('available', isEqualTo: true)
+      .limit(100)
+      .get();
+  final list = snap.docs
+      .where((doc) => doc.data()['base'] is GeoPoint)
+      .map(Worker.fromDoc)
+      .where((worker) => worker.available)
+      .toList();
   if (loc != null) {
     for (final w in list) {
-      w.distanceKm = Geolocator.distanceBetween(loc.lat, loc.lng, w.lat, w.lng) / 1000;
+      w.distanceKm =
+          Geolocator.distanceBetween(loc.lat, loc.lng, w.lat, w.lng) / 1000;
     }
     list.removeWhere((w) => w.distanceKm! > w.radiusKm);
     list.sort((a, b) => a.distanceKm!.compareTo(b.distanceKm!));

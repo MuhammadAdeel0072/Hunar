@@ -5,6 +5,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/models.dart';
+
 final profileRepositoryProvider =
     Provider<ProfileRepository>((ref) => FirebaseProfileRepository());
 
@@ -21,6 +23,10 @@ class ProfileData {
     required this.areaLabel,
     required this.bio,
     required this.experienceYears,
+    this.baseLocation,
+    this.available = false,
+    this.workerStatus = 'draft',
+    this.radiusKm = 10,
   });
 
   final String uid;
@@ -34,6 +40,10 @@ class ProfileData {
   final String areaLabel;
   final String bio;
   final int experienceYears;
+  final LocationPoint? baseLocation;
+  final bool available;
+  final String workerStatus;
+  final double radiusKm;
 
   ProfileData copyWith({
     String? name,
@@ -43,6 +53,10 @@ class ProfileData {
     String? areaLabel,
     String? bio,
     int? experienceYears,
+    LocationPoint? baseLocation,
+    bool? available,
+    String? workerStatus,
+    double? radiusKm,
   }) =>
       ProfileData(
         uid: uid,
@@ -56,6 +70,10 @@ class ProfileData {
         areaLabel: areaLabel ?? this.areaLabel,
         bio: bio ?? this.bio,
         experienceYears: experienceYears ?? this.experienceYears,
+        baseLocation: baseLocation ?? this.baseLocation,
+        available: available ?? this.available,
+        workerStatus: workerStatus ?? this.workerStatus,
+        radiusKm: radiusKm ?? this.radiusKm,
       );
 }
 
@@ -123,6 +141,14 @@ class FirebaseProfileRepository implements ProfileRepository {
         ? await _firestore.collection('workers').doc(user.uid).get()
         : null;
     final workerData = workerSnapshot?.data() ?? const <String, dynamic>{};
+    final rawBase = workerData['base'];
+    final baseLocation = rawBase is GeoPoint
+        ? LocationPoint(
+            lat: rawBase.latitude,
+            lng: rawBase.longitude,
+            areaLabel: workerData['areaLabel'] as String? ?? '',
+          )
+        : null;
     final mobile = userData['mobile'] as String? ?? user.phoneNumber ?? '';
 
     return ProfileData(
@@ -139,6 +165,10 @@ class FirebaseProfileRepository implements ProfileRepository {
       areaLabel: workerData['areaLabel'] as String? ?? '',
       bio: workerData['bio'] as String? ?? '',
       experienceYears: (workerData['experienceYears'] as num?)?.toInt() ?? 0,
+      baseLocation: baseLocation,
+      available: workerData['available'] == true,
+      workerStatus: workerData['status'] as String? ?? 'draft',
+      radiusKm: (workerData['radiusKm'] as num?)?.toDouble() ?? 10,
     );
   }
 
@@ -155,6 +185,16 @@ class FirebaseProfileRepository implements ProfileRepository {
     }
     if (profile.isWorker && profile.mainTrade.trim().isEmpty) {
       throw const ProfileException('Enter your main service.');
+    }
+    if (profile.isWorker &&
+        profile.available &&
+        profile.workerStatus != 'approved') {
+      throw const ProfileException(
+          'Your worker profile must be approved before you can be available.');
+    }
+    if (profile.isWorker && profile.available && profile.baseLocation == null) {
+      throw const ProfileException(
+          'Set your service base location before becoming available.');
     }
 
     final userRef = _firestore.collection('users').doc(user.uid);
@@ -177,6 +217,13 @@ class FirebaseProfileRepository implements ProfileRepository {
         'areaLabel': profile.areaLabel.trim(),
         'bio': profile.bio.trim(),
         'experienceYears': profile.experienceYears,
+        'available': profile.available,
+        'radiusKm': profile.radiusKm,
+        if (profile.baseLocation != null)
+          'base': GeoPoint(
+            profile.baseLocation!.lat,
+            profile.baseLocation!.lng,
+          ),
       });
     }
 

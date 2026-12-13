@@ -10,7 +10,9 @@ service cloud.firestore {
     }
     function approvedWorker(uid) {
       return exists(/databases/$(db)/documents/workers/$(uid))
-        && get(/databases/$(db)/documents/workers/$(uid)).data.status == 'approved';
+        && get(/databases/$(db)/documents/workers/$(uid)).data.status == 'approved'
+        && get(/databases/$(db)/documents/workers/$(uid)).data.available == true
+        && get(/databases/$(db)/documents/workers/$(uid)).data.base is latlng;
     }
     function chatParticipant(data) {
       return signedIn()

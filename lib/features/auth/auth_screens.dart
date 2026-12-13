@@ -244,7 +244,7 @@ class _SignupState extends State<SignupScreen> {
   }
 
   void _continueAfterSignup(SignupData data) {
-    context.go(data.role == 'worker' ? '/screen/10' : '/location-picker');
+    context.go(data.role == 'worker' ? '/worker' : '/location-picker');
   }
 
   Future<void> _next(WidgetRef ref) async {
@@ -574,8 +574,7 @@ class _EmailVerificationState extends ConsumerState<EmailVerificationScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Email verified. Your account is ready.')),
     );
-    context
-        .go(widget.data.role == 'worker' ? '/screen/10' : '/location-picker');
+    context.go(widget.data.role == 'worker' ? '/worker' : '/location-picker');
   }
 
   Future<void> _complete({bool automatic = false}) async {
@@ -733,8 +732,7 @@ class _OtpState extends ConsumerState<OtpScreen> {
         context.go('/login', extra: widget.data.phone);
         return;
       }
-      context
-          .go(widget.data.role == 'worker' ? '/screen/10' : '/location-picker');
+      context.go(widget.data.role == 'worker' ? '/worker' : '/location-picker');
     } on FirebaseAuthException catch (e) {
       final message = switch (e.code) {
         'invalid-verification-code' =>

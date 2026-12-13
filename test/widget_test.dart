@@ -88,7 +88,11 @@ void main() {
 
     await tester.tap(find.text('Search service or place'));
     await tester.pumpAndSettle();
-    expect(find.text('No workers found in your area'), findsOneWidget);
+    expect(
+      find.text(
+          'No approved, available workers match this service and location yet.'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('Post a request'));
@@ -165,6 +169,49 @@ void main() {
 
     expect(repository.profile.name, 'Ali Raza');
     expect(repository.profile.mainTrade, 'Solar installer');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Worker can set a base location and availability',
+      (WidgetTester tester) async {
+    final repository = _FakeProfileRepository(
+      _workerProfile().copyWith(workerStatus: 'approved'),
+    );
+    appRouter.go('/screen/37');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [profileRepositoryProvider.overrideWithValue(repository)],
+        child: const HunarApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Edit profile'));
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('profile-name-field')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Service base location'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Service base location'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm location'));
+    await tester.pumpAndSettle();
+
+    final availabilitySwitch = find.byType(SwitchListTile);
+    await tester.scrollUntilVisible(
+      availabilitySwitch,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(availabilitySwitch);
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    expect(repository.profile.baseLocation, isNotNull);
+    expect(repository.profile.available, isTrue);
     expect(tester.takeException(), isNull);
   });
 

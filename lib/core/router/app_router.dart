@@ -59,8 +59,11 @@ final appRouter = GoRouter(
     GoRoute(path: '/requests', builder: (_, __) => const MyRequestsScreen()),
     GoRoute(
         path: '/location-picker',
-        builder: (_, s) =>
-            LocationPickerScreen(returnTo: s.uri.queryParameters['returnTo'])),
+        builder: (_, s) => LocationPickerScreen(
+              returnTo: s.uri.queryParameters['returnTo'],
+              workerMode: s.uri.queryParameters['mode'] == 'worker',
+              initialLocation: s.extra as LocationPoint?,
+            )),
     GoRoute(
         path: '/request/new', builder: (_, __) => const CreateRequestScreen()),
     GoRoute(path: '/request/price', builder: (_, __) => const PriceScreen()),

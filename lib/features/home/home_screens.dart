@@ -221,13 +221,26 @@ class HomeScreen extends ConsumerWidget {
           loading: () => const Padding(
               padding: EdgeInsets.all(24),
               child: Center(child: CircularProgressIndicator())),
-          error: (e, _) => const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Could not load workers. Check your connection.')),
+          error: (error, stackTrace) {
+            debugPrint('Could not load workers for $cat: $error\n$stackTrace');
+            return Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  const Text('Could not load workers. Check your connection.'),
+                  TextButton(
+                    onPressed: () => ref.invalidate(workersProvider(cat)),
+                    child: const Text('Try again'),
+                  ),
+                ],
+              ),
+            );
+          },
           data: (list) => list.isEmpty
               ? const Padding(
                   padding: EdgeInsets.all(16),
-                  child: Text('No workers in your area yet.',
+                  child: Text(
+                      'No approved, available workers match this service yet.',
                       style: TextStyle(color: AppColors.textSecondary)))
               : Column(children: [
                   for (final w in list.take(3))
@@ -286,17 +299,49 @@ class _SearchState extends ConsumerState<SearchScreen> {
         Expanded(
           child: res.when(
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) =>
-                const Center(child: Text('Could not load workers')),
+            error: (error, stackTrace) {
+              debugPrint(
+                  'Could not load workers for $cat: $error\n$stackTrace');
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                        'Could not load workers. Check your connection.'),
+                    TextButton(
+                      onPressed: () => ref.invalidate(workersProvider(cat)),
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              );
+            },
             data: (list) {
               final l = [...list];
               if (_sort == 'Highest rated')
                 l.sort((a, b) => b.rating.compareTo(a.rating));
               if (_sort == 'Lowest price')
                 l.sort((a, b) => a.baseFee.compareTo(b.baseFee));
-              if (l.isEmpty)
-                return const Center(
-                    child: Text('No workers found in your area'));
+              if (l.isEmpty) {
+                return Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 24),
+                        child: Text(
+                          'No approved, available workers match this service and location yet.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => ref.invalidate(workersProvider(cat)),
+                        child: const Text('Refresh'),
+                      ),
+                    ],
+                  ),
+                );
+              }
               return ListView.separated(
                   padding: const EdgeInsets.all(16),
                   itemCount: l.length,
