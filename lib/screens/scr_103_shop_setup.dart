@@ -8,143 +8,47 @@ class Scr103ShopSetup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return
-    Screen(
-      topBg: 0xFFFFFFFF,
-      children: [
-        Bx(
-          pad: [
-            16,
-            16,
-            16,
-            16
-          ],
-          child: Cl(
-            [
-              T(
-                'Create your shop',
-                20,
-                700,
-                0xFF1F2937
-              ),
-              T(
-                'Add staff who receive jobs under your shop.',
-                12,
-                400,
-                0xFF6B7280
-              ),
-              Bx(
+    return Screen(topBg: 0xFFFFFFFF, children: [
+      Bx(
+          pad: [16, 16, 16, 16],
+          child: Cl([
+            T('Create your shop', 20, 700, 0xFF1F2937),
+            T('Add staff who receive jobs under your shop.', 12, 400,
+                0xFF6B7280),
+            Bx(
                 h: 52,
-                pad: [
-                  0,
-                  14,
-                  0,
-                  14
-                ],
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'Shop name',
-                      14,
-                      400,
-                      0xFF6B7280
-                  )],
-                  gap: 0,
-                  ax: 'center'
-              )),
-              Bx(
+                pad: [0, 14, 0, 14],
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
+                child: Rw([T('Shop name', 14, 400, 0xFF6B7280)],
+                    gap: 0, ax: 'center')),
+            Bx(
                 h: 52,
-                pad: [
-                  0,
-                  14,
-                  0,
-                  14
-                ],
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'Shop address',
-                      14,
-                      400,
-                      0xFF6B7280
-                  )],
-                  gap: 0,
-                  ax: 'center'
-              )),
-              Bx(
-                pad: [
-                  12,
-                  12,
-                  12,
-                  12
-                ],
+                pad: [0, 14, 0, 14],
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
+                child: Rw([T('Shop address', 14, 400, 0xFF6B7280)],
+                    gap: 0, ax: 'center')),
+            Bx(
+                pad: [12, 12, 12, 12],
                 bg: 0xFFFFFFFF,
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
-                child: T(
-                  'Add shop logo',
-                  14,
-                  400,
-                  0xFF1F2937,
-                  ta: 'center'
-              )),
-              T(
-                'Jobs are recorded to the shop and to the staff member.',
-                12,
-                400,
-                0xFF6B7280
-            )],
-            gap: 12
-        )),
-        const Spacer(
-        ),
-        Bx(
-          pad: [
-            16,
-            16,
-            16,
-            16
-          ],
-          child: Cl(
-            [
-              Bx(
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
+                child: T('Add shop logo', 14, 400, 0xFF1F2937, ta: 'center')),
+            T('Jobs are recorded to the shop and to the staff member.', 12, 400,
+                0xFF6B7280)
+          ], gap: 12)),
+      const Spacer(),
+      Bx(
+          pad: [16, 16, 16, 16],
+          child: Cl([
+            Bx(
                 h: 52,
                 bg: 0xFF0E7C46,
-                r: [
-                  12
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'Create shop',
-                      15,
-                      600,
-                      0xFFFFFFFF
-                  )],
-                  gap: 0,
-                  ax: 'center',
-                  mx: 'center'
-            ))],
-            gap: 12
-    ))]);
+                r: [12],
+                child: Rw([T('Create shop', 15, 600, 0xFFFFFFFF)],
+                    gap: 0, ax: 'center', mx: 'center'))
+          ], gap: 12))
+    ]);
   }
 }

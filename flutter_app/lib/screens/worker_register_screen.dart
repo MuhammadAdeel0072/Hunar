@@ -125,7 +125,7 @@ class _WorkerRegisterScreenState extends State<WorkerRegisterScreen> {
                 DropdownMenuItem(
                   value: 'Electrician',
                   child: Text(
-                    'Electrician',
+                    'Electrician (بجلی کا کام)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -133,7 +133,7 @@ class _WorkerRegisterScreenState extends State<WorkerRegisterScreen> {
                 DropdownMenuItem(
                   value: 'Plumber',
                   child: Text(
-                    'Plumber',
+                    'Plumber (پلمبر)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -141,7 +141,7 @@ class _WorkerRegisterScreenState extends State<WorkerRegisterScreen> {
                 DropdownMenuItem(
                   value: 'AC Repair',
                   child: Text(
-                    'AC Repair',
+                    'AC Repair (اے سی ریپئر)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -149,7 +149,7 @@ class _WorkerRegisterScreenState extends State<WorkerRegisterScreen> {
                 DropdownMenuItem(
                   value: 'Mechanic',
                   child: Text(
-                    'Mechanic',
+                    'Mechanic (میکینک)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -157,7 +157,7 @@ class _WorkerRegisterScreenState extends State<WorkerRegisterScreen> {
                 DropdownMenuItem(
                   value: 'Painter',
                   child: Text(
-                    'Painter',
+                    'Painter (پینٹر)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

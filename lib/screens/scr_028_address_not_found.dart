@@ -8,152 +8,55 @@ class Scr028AddressNotFound extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return
-    Screen(
-      topBg: 0xFFFFFFFF,
-      children: [
-        Bx(
-          pad: [
-            16,
-            16,
-            16,
-            16
-          ],
-          child: Cl(
-            [
-              T(
-                'We could not find an address',
-                20,
-                700,
-                0xFF1F2937
-              ),
-              T(
-                'No problem. Your pin is saved. Type the address so the worker can find you.',
-                14,
-                400,
-                0xFF6B7280
-              ),
-              Bx(
+    return Screen(topBg: 0xFFFFFFFF, children: [
+      Bx(
+          pad: [16, 16, 16, 16],
+          child: Cl([
+            T('We could not find an address', 20, 700, 0xFF1F2937),
+            T('No problem. Your pin is saved. Type the address so the worker can find you.',
+                14, 400, 0xFF6B7280),
+            Bx(
                 h: 120,
-                pad: [
-                  12,
-                  12,
-                  12,
-                  12
-                ],
+                pad: [12, 12, 12, 12],
                 bg: 0xFFDDEFE5,
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-              ]),
-              Bx(
+                r: [12],
+                bd: [1, 0xFFE5E7EB]),
+            Bx(
                 h: 52,
-                pad: [
-                  0,
-                  14,
-                  0,
-                  14
-                ],
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'Place or village name',
-                      14,
-                      400,
-                      0xFF6B7280
-                  )],
-                  gap: 0,
-                  ax: 'center'
-              )),
-              Bx(
+                pad: [0, 14, 0, 14],
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
+                child: Rw([T('Place or village name', 14, 400, 0xFF6B7280)],
+                    gap: 0, ax: 'center')),
+            Bx(
                 h: 52,
-                pad: [
-                  0,
-                  14,
-                  0,
-                  14
-                ],
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'House or landmark note',
-                      14,
-                      400,
-                      0xFF6B7280
-                  )],
-                  gap: 0,
-                  ax: 'center'
-              )),
-              Bx(
-                pad: [
-                  12,
-                  12,
-                  12,
-                  12
-                ],
+                pad: [0, 14, 0, 14],
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
+                child: Rw([T('House or landmark note', 14, 400, 0xFF6B7280)],
+                    gap: 0, ax: 'center')),
+            Bx(
+                pad: [12, 12, 12, 12],
                 bg: 0xFFFFF3D6,
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
                 child: T(
-                  'Marked as address unverified. Your request still works.',
-                  14,
-                  400,
-                  0xFF8A5200
-            ))],
-            gap: 12
-        )),
-        const Spacer(
-        ),
-        Bx(
-          pad: [
-            16,
-            16,
-            16,
-            16
-          ],
-          child: Cl(
-            [
-              Bx(
+                    'Marked as address unverified. Your request still works.',
+                    14,
+                    400,
+                    0xFF8A5200))
+          ], gap: 12)),
+      const Spacer(),
+      Bx(
+          pad: [16, 16, 16, 16],
+          child: Cl([
+            Bx(
                 h: 52,
                 bg: 0xFF0E7C46,
-                r: [
-                  12
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'Confirm',
-                      15,
-                      600,
-                      0xFFFFFFFF
-                  )],
-                  gap: 0,
-                  ax: 'center',
-                  mx: 'center'
-            ))],
-            gap: 12
-    ))]);
+                r: [12],
+                child: Rw([T('Confirm', 15, 600, 0xFFFFFFFF)],
+                    gap: 0, ax: 'center', mx: 'center'))
+          ], gap: 12))
+    ]);
   }
 }

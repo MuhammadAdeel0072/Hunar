@@ -8,137 +8,47 @@ class Scr105SuggestNewCategory extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return
-    Screen(
-      topBg: 0xFFFFFFFF,
-      children: [
-        Bx(
-          pad: [
-            16,
-            16,
-            16,
-            16
-          ],
-          child: Cl(
-            [
-              T(
-                'Suggest a category',
-                20,
-                700,
-                0xFF1F2937
-              ),
-              T(
-                'Cannot find your trade? Tell us. Admin reviews it.',
-                12,
-                400,
-                0xFF6B7280
-              ),
-              Bx(
+    return Screen(topBg: 0xFFFFFFFF, children: [
+      Bx(
+          pad: [16, 16, 16, 16],
+          child: Cl([
+            T('Suggest a category', 20, 700, 0xFF1F2937),
+            T('Cannot find your trade? Tell us. Admin reviews it.', 12, 400,
+                0xFF6B7280),
+            Bx(
                 h: 52,
-                pad: [
-                  0,
-                  14,
-                  0,
-                  14
-                ],
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'Category name',
-                      14,
-                      400,
-                      0xFF6B7280
-                  )],
-                  gap: 0,
-                  ax: 'center'
-              )),
-              Bx(
+                pad: [0, 14, 0, 14],
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
+                child: Rw([T('Category name', 14, 400, 0xFF6B7280)],
+                    gap: 0, ax: 'center')),
+            Bx(
                 h: 100,
-                pad: [
-                  12,
-                  12,
-                  12,
-                  12
-                ],
+                pad: [12, 12, 12, 12],
                 bg: 0xFFFFFFFF,
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
-                child: T(
-                  'Short description',
-                  14,
-                  400,
-                  0xFF6B7280
-              )),
-              Bx(
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
+                child: T('Short description', 14, 400, 0xFF6B7280)),
+            Bx(
                 h: 52,
-                pad: [
-                  0,
-                  14,
-                  0,
-                  14
-                ],
-                r: [
-                  12
-                ],
-                bd: [
-                  1,
-                  0xFFE5E7EB
-                ],
+                pad: [0, 14, 0, 14],
+                r: [12],
+                bd: [1, 0xFFE5E7EB],
                 child: Rw(
-                  [
-                    T(
-                      'Sub-services (comma separated)',
-                      14,
-                      400,
-                      0xFF6B7280
-                  )],
-                  gap: 0,
-                  ax: 'center'
-            ))],
-            gap: 12
-        )),
-        const Spacer(
-        ),
-        Bx(
-          pad: [
-            16,
-            16,
-            16,
-            16
-          ],
-          child: Cl(
-            [
-              Bx(
+                    [T('Sub-services (comma separated)', 14, 400, 0xFF6B7280)],
+                    gap: 0, ax: 'center'))
+          ], gap: 12)),
+      const Spacer(),
+      Bx(
+          pad: [16, 16, 16, 16],
+          child: Cl([
+            Bx(
                 h: 52,
                 bg: 0xFF0E7C46,
-                r: [
-                  12
-                ],
-                child: Rw(
-                  [
-                    T(
-                      'Submit for review',
-                      15,
-                      600,
-                      0xFFFFFFFF
-                  )],
-                  gap: 0,
-                  ax: 'center',
-                  mx: 'center'
-            ))],
-            gap: 12
-    ))]);
+                r: [12],
+                child: Rw([T('Submit for review', 15, 600, 0xFFFFFFFF)],
+                    gap: 0, ax: 'center', mx: 'center'))
+          ], gap: 12))
+    ]);
   }
 }

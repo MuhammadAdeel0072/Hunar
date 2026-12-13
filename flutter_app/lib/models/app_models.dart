@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 class ServiceCategory {
   final String id;
   final String name;
+  final String nameUrdu;
   final String imageAsset;
   final IconData icon;
   final Color iconColor;
@@ -15,6 +16,7 @@ class ServiceCategory {
   ServiceCategory({
     required this.id,
     required this.name,
+    required this.nameUrdu,
     required this.imageAsset,
     required this.icon,
     required this.iconColor,

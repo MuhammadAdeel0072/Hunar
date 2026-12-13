@@ -47,15 +47,28 @@ class Worker {
       required this.lng,
       required this.radiusKm,
       required this.available,
-      required this.verified});
+      required this.verified,
+      this.isDemo = false,
+      this.photoUrl});
   final String id, name, service, areaLabel;
   final double rating, lat, lng, radiusKm;
   final int reviewCount, baseFee;
   final bool available, verified;
+  /// True only for on-phone demo seed data (v5.1.1); UI must label it.
+  final bool isDemo;
+  final String? photoUrl;
   double? distanceKm; // filled by the client (Haversine, approximate)
+  Worker copyWith({double? lat, double? lng, String? areaLabel}) => Worker(
+      id: id, name: name, service: service,
+      areaLabel: areaLabel ?? this.areaLabel, rating: rating,
+      reviewCount: reviewCount, baseFee: baseFee,
+      lat: lat ?? this.lat, lng: lng ?? this.lng, radiusKm: radiusKm,
+      available: available, verified: verified, isDemo: isDemo,
+      photoUrl: photoUrl);
   factory Worker.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
-    final m = d.data()!;
-    final g = m['base'] as GeoPoint;
+    final m = d.data() ?? const <String, dynamic>{};
+    final g =
+        m['base'] is GeoPoint ? m['base'] as GeoPoint : const GeoPoint(0, 0);
     return Worker(
         id: d.id,
         name: m['displayName'] ?? '',
@@ -68,7 +81,8 @@ class Worker {
         lng: g.longitude,
         radiusKm: (m['radiusKm'] ?? 10).toDouble(),
         available: m['available'] ?? false,
-        verified: m['verifiedId'] ?? false);
+        verified: m['verifiedId'] ?? false,
+        photoUrl: m['photoUrl'] as String?);
   }
 }
 
@@ -79,45 +93,43 @@ class RequestDraft {
       this.description = '',
       this.location,
       this.price = 400,
-      this.scheduledAt});
+      this.scheduledAt,
+      this.targetWorkerId});
   final String category, subService, description;
   final LocationPoint? location;
   final int price;
   final DateTime? scheduledAt;
+  final String? targetWorkerId;
   RequestDraft copyWith(
           {String? category,
           String? subService,
           String? description,
           LocationPoint? location,
           int? price,
-          DateTime? scheduledAt}) =>
+          DateTime? scheduledAt,
+          String? targetWorkerId}) =>
       RequestDraft(
           category: category ?? this.category,
           subService: subService ?? this.subService,
           description: description ?? this.description,
           location: location ?? this.location,
           price: price ?? this.price,
-          scheduledAt: scheduledAt ?? this.scheduledAt);
+          scheduledAt: scheduledAt ?? this.scheduledAt,
+          targetWorkerId: targetWorkerId ?? this.targetWorkerId);
 }
 
-enum SignupMethod { phone, email }
-
 class SignupData {
-  const SignupData({
-    required this.role,
-    required this.name,
-    required this.phone,
-    required this.password,
-    this.email = '',
-    this.method = SignupMethod.phone,
-    this.trade,
-  });
-
-  final String role;
-  final String name;
-  final String phone;
-  final String password;
-  final String email;
-  final SignupMethod method;
+  const SignupData(
+      {required this.role,
+      required this.name,
+      required this.phone,
+      required this.password,
+      this.trade,
+      this.email});
+  final String role, name, phone, password;
   final String? trade;
+
+  /// Optional e-mail for verification mail / password reset. Null or
+  /// empty means the user skipped it; registration never requires it.
+  final String? email;
 }

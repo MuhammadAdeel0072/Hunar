@@ -121,6 +121,24 @@ PreferredSizeWidget buildAppHeader(BuildContext context,
       ],
     ),
     centerTitle: true,
+    actions: [
+      TextButton(
+        onPressed: () => app.toggleLanguage(),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: Text(
+          app.lang == 'en' ? 'English ⌄' : 'اردو ⌄',
+          style: const TextStyle(
+            color: kForestGreen,
+            fontWeight: FontWeight.bold,
+            fontSize: 11,
+          ),
+        ),
+      ),
+    ],
   );
 }
 

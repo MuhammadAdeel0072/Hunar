@@ -2,117 +2,511 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
     function signedIn() { return request.auth != null; }
-    function activeCustomer(uid) {
-      return exists(/databases/$(db)/documents/users/$(uid))
-        && get(/databases/$(db)/documents/users/$(uid)).data.status == 'active'
-        && get(/databases/$(db)/documents/users/$(uid)).data.roles is list
-        && 'customer' in get(/databases/$(db)/documents/users/$(uid)).data.roles;
+    // Dual verification (user change request, 12 Dec 2026): a real account
+    // proves EITHER its mobile number with an SMS OTP (SRS FR-AUTH-03) OR its
+    // e-mail address with a verification link. A genuine token therefore
+    // carries phone_number and/or email with email_verified == true.
+    // Requiring at least one stops anyone from registering a bare unverified
+    // account and writing profiles, requests or payments.
+    function phoneVerified() {
+      return signedIn() && 'phone_number' in request.auth.token
+        && request.auth.token.phone_number is string;
     }
-    function approvedWorker(uid) {
-      return exists(/databases/$(db)/documents/workers/$(uid))
-        && get(/databases/$(db)/documents/workers/$(uid)).data.status == 'approved'
-        && get(/databases/$(db)/documents/workers/$(uid)).data.available == true
-        && get(/databases/$(db)/documents/workers/$(uid)).data.base is latlng;
+    function emailVerified() {
+      return signedIn() && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.get('email_verified', false) == true;
     }
-    function chatParticipant(data) {
+    function contactVerified() { return phoneVerified() || emailVerified(); }
+    // Admin power lives only in custom claims, which only Cloud Functions can
+    // set (setAdminRole, SuperAdmin only). Nothing a client writes into a
+    // document can grant admin access.
+    function isAdmin() {
+      return signedIn() && 'adminRole' in request.auth.token
+        && request.auth.token.adminRole is string;
+    }
+    function isSuper() { return signedIn() && request.auth.token.get('adminRole', '') == 'superAdmin'; }
+    function hasModule(m) {
+      return isSuper() || (isAdmin()
+        && 'adminModules' in request.auth.token
+        && request.auth.token.adminModules is list
+        && m in request.auth.token.adminModules);
+    }
+    function isApprovedWorker() {
       return signedIn()
-        && data.participantIds is list
-        && request.auth.uid in data.participantIds;
+        && exists(/databases/$(db)/documents/workers/$(request.auth.uid))
+        && get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.status == 'approved';
+    }
+    function unchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
     match /users/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
-      allow create: if signedIn() && request.auth.uid == uid
-        && (request.auth.token.email_verified == true
-          || request.auth.token.firebase.sign_in_provider == 'phone');
-      // users can edit their profile but never roles or status
+      allow read: if signedIn() && (request.auth.uid == uid || hasModule('customers'));
+      // Profile is created once, right after verification: whichever contact
+      // method was proved must match the token (mobile == verified number
+      // and/or e-mail == verified address), roles can only be the two public
+      // roles, and no admin fields may be planted in the document.
+      allow create: if contactVerified() && request.auth.uid == uid
+        && (request.resource.data.get('mobile', '') == ''
+            || (phoneVerified()
+                && request.resource.data.get('mobile', '') == request.auth.token.phone_number))
+        && (request.resource.data.get('email', '') == ''
+            || (emailVerified()
+                && request.resource.data.get('email', '') == request.auth.token.email))
+        && request.resource.data.get('roles', []).hasOnly(['customer', 'worker'])
+        && request.resource.data.get('status', 'active') == 'active'
+        && !request.resource.data.keys().hasAny(['adminRole', 'adminModules', 'isAdmin']);
+      // Users can edit their own profile but never roles, status or any admin
+      // field. Linking the second contact method may set mobile/e-mail, but
+      // only to the value the token has actually verified.
       allow update: if signedIn() && request.auth.uid == uid
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['roles', 'status']);
+        && unchanged(['roles', 'status', 'adminRole', 'adminModules', 'isAdmin', 'createdAt'])
+        && (request.resource.data.get('mobile', '') == resource.data.get('mobile', '')
+            || (phoneVerified()
+                && request.resource.data.get('mobile', '') == request.auth.token.phone_number))
+        && (request.resource.data.get('email', '') == resource.data.get('email', '')
+            || (emailVerified()
+                && request.resource.data.get('email', '') == request.auth.token.email));
+      allow delete: if false; // account deletion is a server-side flow (FR-AUTH-09)
     }
-    // Public listing only after approval (SRS FR-WRK-05)
+
+    // Public listing only after approval (SRS FR-WRK-05). Note: rules cannot
+    // hide individual fields, so anything stored on an approved worker
+    // document is readable by anyone. Keep private data (exact phone, CNIC,
+    // payment evidence) off this document or in a private subcollection.
     match /workers/{uid} {
-      allow read: if resource.data.status == 'approved' || (signedIn() && request.auth.uid == uid);
-      allow create: if signedIn() && request.auth.uid == uid && request.resource.data.status == 'draft';
+      allow read: if resource.data.status == 'approved'
+        || (signedIn() && request.auth.uid == uid) || hasModule('approvals');
+      // A new worker starts as a draft with no rating, no verified badge and
+      // no verified fee. feeRequired cannot be switched off by the worker;
+      // only an admin/Cloud Function may do that (zero-fee case, FR-FEE-02).
+      allow create: if contactVerified() && request.auth.uid == uid
+        && request.resource.data.status == 'draft'
+        && request.resource.data.get('available', false) == false
+        && request.resource.data.get('ratingAvg', 0) == 0
+        && request.resource.data.get('reviewCount', 0) == 0
+        && request.resource.data.get('verifiedId', false) == false
+        && request.resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'pending']
+        && request.resource.data.get('feeRequired', true) == true;
+      // Workers edit their own profile, but approval state, ratings, the
+      // verified badge and the fee state are admin/Cloud-Function only.
+      // In particular a worker can never mark their own fee as verified
+      // (FR-FEE-06 gate) or approve themselves.
       allow update: if signedIn() && request.auth.uid == uid
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'ratingAvg', 'reviewCount', 'verifiedId']);
+        && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
+                      'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
+        && (request.resource.data.get('available', false) == false
+            || resource.data.status == 'approved');
+      // The only status moves a worker may make themselves: submit a draft
+      // for review once the fee is verified, or reopen a rejected profile
+      // as a draft to fix it. Approval itself stays admin-only.
+      allow update: if signedIn() && request.auth.uid == uid
+        && unchanged(['ratingAvg', 'reviewCount', 'verifiedId',
+                      'feeStatus', 'feeRequired', 'approvedAt', 'createdAt'])
+        && ((resource.data.status in ['draft', 'rejected']
+              && request.resource.data.status == 'under_review')
+            || (resource.data.status == 'rejected'
+              && request.resource.data.status == 'draft'));
+      // Worker may mark their own fee as submitted (pending) after paying;
+      // only Cloud Functions can verify/reject it (FR-FEE-06).
+      allow update: if signedIn() && request.auth.uid == uid
+        && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
+                      'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
+        && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
+        && request.resource.data.get('feeStatus', '') == 'pending';
+      allow delete: if false;
     }
-    match /categories/{id} { allow read: if true; allow write: if false; } // admin writes go through Cloud Functions
+
+    match /categories/{id} {
+      allow read: if true;
+      allow create, update: if hasModule('categories');
+      allow delete: if false; // soft-disable via active=false (FR-SENS-03)
+    }
+    match /content/{id} { allow read: if true; allow write: if false; }
+    match /settings/{id} {
+      allow read: if signedIn(); // fee + merchant account shown to workers
+      allow write: if isSuper();
+    }
+    // App branding (v5.1.7): appConfig/branding {logoUrl, updatedAt,
+    // updatedBy}. The logo URL is public (welcome/login show it
+    // signed-out, and the image itself is a public Storage file), so
+    // reads are open. Only the SuperAdmin claim may change it — the
+    // same gate as the Admin > App logo / Branding screen. Reset
+    // writes logoUrl == '' (never a delete), so the doc shape stays
+    // validated on every write.
+    match /appConfig/branding {
+      allow read: if true;
+      allow create, update: if isSuper()
+        && request.resource.data.keys()
+             .hasOnly(['logoUrl', 'updatedAt', 'updatedBy'])
+        && request.resource.data.get('logoUrl', '') is string
+        && request.resource.data.get('logoUrl', '').size() <= 2048
+        && request.resource.data.get('updatedBy', '') is string;
+      allow delete: if false;
+    }
+    // No other appConfig documents exist yet; keep the rest closed.
+    match /appConfig/{id} { allow read, write: if false; }
+    match /supportTickets/{id} {
+      allow create: if contactVerified()
+        && request.resource.data.get('userId', request.auth.uid) == request.auth.uid;
+      allow read: if signedIn() && (resource.data.get('userId', '') == request.auth.uid
+        || hasModule('support'));
+      allow update: if hasModule('support');
+      allow delete: if false;
+    }
+
     match /requests/{id} {
-      allow create: if signedIn() && request.resource.data.customerId == request.auth.uid && request.resource.data.status == 'open';
-      allow read: if signedIn() && resource.data.customerId == request.auth.uid;
-      allow update: if signedIn() && resource.data.customerId == request.auth.uid && request.resource.data.status in ['cancelled'];
-      match /offers/{oid} { allow read: if signedIn(); allow write: if false; }
-    }
-    match /chats/{chatId} {
-      allow get: if signedIn()
-        && (!exists(/databases/$(db)/documents/chats/$(chatId))
-          || chatParticipant(resource.data));
-      allow list: if chatParticipant(resource.data);
-      allow create: if signedIn()
-        && request.auth.uid == request.resource.data.customerId
-        && activeCustomer(request.auth.uid)
-        && approvedWorker(request.resource.data.workerId)
-        && request.resource.data.customerId != request.resource.data.workerId
-        && request.resource.data.keys().hasAll([
-          'customerId', 'workerId', 'customerName', 'workerName',
-          'participantIds', 'lastMessage', 'lastMessageAt', 'lastSenderId',
-          'createdAt', 'updatedAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'customerId', 'workerId', 'customerName', 'workerName',
-          'participantIds', 'lastMessage', 'lastMessageAt', 'lastSenderId',
-          'createdAt', 'updatedAt'
-        ])
-        && request.resource.data.participantIds
-          == [request.resource.data.customerId, request.resource.data.workerId]
-        && request.resource.data.customerName
-          == get(/databases/$(db)/documents/users/$(request.auth.uid)).data.name
-        && request.resource.data.workerName
-          == get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.displayName
-        && request.resource.data.lastMessage == ''
-        && request.resource.data.lastSenderId == ''
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.lastMessageAt == request.time
-        && request.resource.data.updatedAt == request.time;
-      allow update: if chatParticipant(resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'lastMessage', 'lastMessageAt', 'lastSenderId', 'updatedAt'
-        ])
-        && request.resource.data.lastMessage is string
-        && request.resource.data.lastMessage.size() <= 120
-        && request.resource.data.lastSenderId == request.auth.uid
-        && request.resource.data.lastMessageAt == request.time
-        && request.resource.data.updatedAt == request.time;
+      allow create: if contactVerified()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.get('offerCount', 0) == 0
+        && request.resource.data.get('notifiedCount', 0) == 0
+        && !request.resource.data.keys().hasAny(['assignedWorkerId', 'notifiedWorkerIds']);
+      // Participant-only: the customer, a worker the system notified about
+      // this request, the assigned worker, or an admin with the module.
+      allow read: if signedIn() && (resource.data.customerId == request.auth.uid
+        || resource.data.get('assignedWorkerId', '') == request.auth.uid
+        || request.auth.uid in resource.data.get('notifiedWorkerIds', [])
+        || hasModule('bookings') || hasModule('dashboard'));
+      // The customer may only cancel their own open request; price, location
+      // and assignment cannot be rewritten from the client.
+      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+        && resource.data.status in ['open', 'offered']
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'cancelReason', 'cancelledAt']);
+      // Customer accepts an offer: request becomes booked (batch with the
+      // booking create + offer accept below).
+      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+        && resource.data.status in ['open', 'offered']
+        && request.resource.data.status == 'booked'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'bookingId']);
+      // Approved worker sends an offer: only the counter may move, by one.
+      allow update: if isApprovedWorker()
+        && resource.data.status == 'open'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['offerCount'])
+        && request.resource.data.offerCount == resource.data.get('offerCount', 0) + 1;
       allow delete: if false;
 
-      match /messages/{messageId} {
-        allow read: if exists(/databases/$(db)/documents/chats/$(chatId))
-          && chatParticipant(
-            get(/databases/$(db)/documents/chats/$(chatId)).data
-          );
-        allow create: if exists(/databases/$(db)/documents/chats/$(chatId))
-          && chatParticipant(
-            get(/databases/$(db)/documents/chats/$(chatId)).data
-          )
-          && request.resource.data.keys().hasOnly([
-            'senderId', 'text', 'createdAt'
-          ])
-          && request.resource.data.senderId == request.auth.uid
-          && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 4000
-          && request.resource.data.createdAt == request.time;
-        allow update, delete: if false;
+      match /offers/{oid} {
+        // Offers are visible to the requesting customer, the offering worker
+        // and bookings admins — not to every signed-in user.
+        allow read: if signedIn() && (resource.data.workerId == request.auth.uid
+          || get(/databases/$(db)/documents/requests/$(id)).data.customerId == request.auth.uid
+          || hasModule('bookings'));
+        // Only an approved worker may offer, and only on an open request.
+        allow create: if contactVerified()
+          && request.resource.data.workerId == request.auth.uid
+          && request.resource.data.get('status', 'active') == 'active'
+          && get(/databases/$(db)/documents/requests/$(id)).data.status == 'open'
+          && get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.status == 'approved';
+        allow update: if signedIn() && resource.data.workerId == request.auth.uid
+          && unchanged(['workerId', 'createdAt'])
+          && request.resource.data.get('status', 'active') in ['active', 'withdrawn'];
+        allow delete: if false;
       }
     }
+
+    // Top-level offers (the app's query shape: offers where requestId == X).
+    // Visible to the requesting customer, the offering worker, bookings
+    // admins. Only approved workers offer, only on open requests.
+    match /offers/{id} {
+      allow read: if signedIn() && (resource.data.workerId == request.auth.uid
+        || get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
+        || hasModule('bookings'));
+      allow create: if contactVerified() && isApprovedWorker()
+        && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.price is number
+        && request.resource.data.price > 0
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status == 'open';
+      // Worker withdraws/re-prices own offer; customer counters or accepts.
+      allow update: if signedIn()
+        && unchanged(['requestId', 'workerId', 'createdAt'])
+        && ((resource.data.workerId == request.auth.uid
+              && request.resource.data.status in ['pending', 'withdrawn'])
+            || (get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
+              && request.resource.data.status in ['countered', 'accepted']
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['status', 'counterPrice'])));
+      allow delete: if false;
+    }
+
+    // Bookings: created by the customer accepting an offer (validated
+    // against the request), then moved only by its two participants.
+    match /bookings/{id} {
+      allow read: if signedIn() && (resource.data.customerId == request.auth.uid
+        || resource.data.workerId == request.auth.uid || hasModule('bookings'));
+      allow create: if contactVerified()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'booked'
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId == request.auth.uid;
+      allow update: if signedIn()
+        && (resource.data.customerId == request.auth.uid
+            || resource.data.workerId == request.auth.uid)
+        && unchanged(['requestId', 'customerId', 'workerId', 'agreedPrice', 'createdAt'])
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'reviewed']);
+      allow delete: if false;
+    }
+
+    // Reviews are public on approved worker profiles; only the booking's
+    // customer may write one, after completion.
+    match /reviews/{id} {
+      // Hidden (moderated) reviews leave public reads; only the author and
+      // moderation admins can still see them. Public list queries must
+      // filter hidden == false (and new reviews should write hidden: false).
+      allow read: if resource.data.get('hidden', false) == false
+        || (signedIn() && resource.data.customerId == request.auth.uid)
+        || hasModule('moderation');
+      allow create: if contactVerified()
+        && request.resource.data.get('hidden', false) == false
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status == 'completed';
+      allow update, delete: if false;
+    }
+
+    // Chat (v5.1.4) is participant-only: a 1-to-1 thread between one
+    // customer and one worker. The client writes `participants` (sorted,
+    // size 2, its query field) and the identical `participantIds`; reads
+    // accept either so pre-v5.1.4 documents still open, but new documents
+    // must carry both, identical and sorted. Support-module admins may
+    // read a chat and its messages (reported-chat moderation); they can
+    // never write. No chat or message is ever hard-deleted from a client.
+    //
+    // Chat doc: participants, participantIds, participantNames (map),
+    // participantPhotos (map), customerId, workerId, requestId?,
+    // bookingId?, lastMessage, lastMessageAt, lastSenderId,
+    // unreadCounts (map uid->count), typing (map uid->timestamp),
+    // pinnedBy, mutedBy, archivedBy, blockedBy (lists of uids),
+    // createdAt, updatedAt.
+    // Message doc: senderId, type, text, mediaUrl, mediaPath, mediaName,
+    // mediaSize, mediaMime, durationMs, lat, lng, locationLabel,
+    // replyToId, replyToText, replyToSenderId, reactions (map uid->emoji),
+    // starredBy, deletedFor, deliveredTo, readBy (lists of uids),
+    // deletedForEveryone (bool), editedAt, forwarded (bool),
+    // createdAt (server timestamp), clientId.
+    match /chats/{id} {
+      function isParticipant(data) {
+        return signedIn() && (request.auth.uid in data.get('participants', [])
+          || request.auth.uid in data.get('participantIds', []));
+      }
+      // Optional-field type checks shared by create and update. Absent
+      // fields take a correctly-typed default, so old documents that
+      // predate a field still pass when a participant updates them.
+      function chatFieldTypesOk(d) {
+        return d.get('participantNames', {}) is map
+          && d.get('participantPhotos', {}) is map
+          && d.get('unreadCounts', {}) is map
+          && d.get('typing', {}) is map
+          && d.get('pinnedBy', []) is list
+          && d.get('mutedBy', []) is list
+          && d.get('archivedBy', []) is list
+          && d.get('blockedBy', []) is list
+          && d.get('lastMessage', '') is string
+          && d.get('lastMessage', '').size() <= 4000;
+      }
+      // Per-user list/map fields may only ever name the two participants.
+      function chatMembersOnly(d) {
+        return d.get('pinnedBy', []).hasOnly(d.get('participants', []))
+          && d.get('mutedBy', []).hasOnly(d.get('participants', []))
+          && d.get('archivedBy', []).hasOnly(d.get('participants', []))
+          && d.get('blockedBy', []).hasOnly(d.get('participants', []))
+          && d.get('unreadCounts', {}).keys()
+               .hasOnly(d.get('participants', []))
+          && d.get('typing', {}).keys().hasOnly(d.get('participants', []));
+      }
+      allow read: if isParticipant(resource.data) || hasModule('support');
+      allow create: if contactVerified()
+        && request.resource.data.keys().hasOnly([
+             'participants', 'participantIds', 'participantNames',
+             'participantPhotos', 'customerId', 'workerId', 'requestId',
+             'bookingId', 'lastMessage', 'lastMessageAt', 'lastSenderId',
+             'unreadCounts', 'typing', 'pinnedBy', 'mutedBy', 'archivedBy',
+             'blockedBy', 'createdAt', 'updatedAt'])
+        && request.resource.data.get('participants', []) is list
+        && request.resource.data.participants.size() == 2
+        && request.resource.data.participants[0] is string
+        && request.resource.data.participants[1] is string
+        // Sorted pair, so both sides derive the same thread identity.
+        && request.resource.data.participants[0]
+             < request.resource.data.participants[1]
+        && request.resource.data.get('participantIds', [])
+             == request.resource.data.participants
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.get('customerId', '')
+             in request.resource.data.participants
+        && request.resource.data.get('workerId', '')
+             in request.resource.data.participants
+        && request.resource.data.customerId != request.resource.data.workerId
+        && chatFieldTypesOk(request.resource.data)
+        && chatMembersOnly(request.resource.data);
+      // Participants may move only the live thread state. Identity fields
+      // (participants, participantIds, customerId, workerId, createdAt)
+      // are immutable because they are absent from this whitelist.
+      allow update: if isParticipant(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['lastMessage', 'lastMessageAt', 'lastSenderId',
+                       'unreadCounts', 'typing', 'pinnedBy', 'mutedBy',
+                       'archivedBy', 'blockedBy', 'participantNames',
+                       'participantPhotos', 'updatedAt', 'bookingId',
+                       'requestId'])
+        && chatFieldTypesOk(request.resource.data)
+        && chatMembersOnly(request.resource.data)
+        // Nobody may attribute the last message to the other side.
+        && (!('lastSenderId' in request.resource.data.diff(resource.data)
+                .affectedKeys())
+            || request.resource.data.get('lastSenderId', '')
+                 == request.auth.uid);
+      allow delete: if false;
+      match /messages/{mid} {
+        function parentChat() {
+          return get(/databases/$(db)/documents/chats/$(id)).data;
+        }
+        function metaTypesOk(d) {
+          return d.get('reactions', {}) is map
+            && d.get('starredBy', []) is list
+            && d.get('deletedFor', []) is list
+            && d.get('deliveredTo', []) is list
+            && d.get('readBy', []) is list;
+        }
+        // Participants, plus support admins moderating a reported chat.
+        allow read: if isParticipant(parentChat()) || hasModule('support');
+        allow create: if contactVerified()
+          && isParticipant(parentChat())
+          && request.resource.data.keys().hasOnly([
+               'senderId', 'type', 'text', 'mediaUrl', 'mediaPath',
+               'mediaName', 'mediaSize', 'mediaMime', 'durationMs', 'lat',
+               'lng', 'locationLabel', 'replyToId', 'replyToText',
+               'replyToSenderId', 'reactions', 'starredBy', 'deletedFor',
+               'deletedForEveryone', 'deliveredTo', 'readBy', 'editedAt',
+               'forwarded', 'createdAt', 'clientId'])
+          && request.resource.data.get('senderId', '') == request.auth.uid
+          && request.resource.data.get('type', '') in [
+               'text', 'image', 'video', 'document', 'voice', 'location',
+               'live_location', 'contact', 'system']
+          // Text is always present; it may be empty only for media etc.
+          && request.resource.data.get('text', null) is string
+          && request.resource.data.text.size() <= 4000
+          && (request.resource.data.type != 'text'
+              || request.resource.data.text.size() > 0)
+          // Server timestamp only, so edit/delete windows cannot be forged.
+          && request.resource.data.get('createdAt', null) == request.time
+          && request.resource.data.get('deletedForEveryone', false) == false
+          && request.resource.data.get('forwarded', false) is bool
+          && request.resource.data.get('mediaSize', 0) is number
+          && request.resource.data.get('mediaSize', 0) >= 0
+          && request.resource.data.get('durationMs', 0) is number
+          && request.resource.data.get('durationMs', 0) >= 0
+          && (!('lat' in request.resource.data)
+              || (request.resource.data.lat is number
+                  && request.resource.data.lat >= -90
+                  && request.resource.data.lat <= 90))
+          && (!('lng' in request.resource.data)
+              || (request.resource.data.lng is number
+                  && request.resource.data.lng >= -180
+                  && request.resource.data.lng <= 180))
+          && metaTypesOk(request.resource.data);
+        // Any participant may react, star, delete-for-me, and move the
+        // delivered/read receipts — nothing else.
+        allow update: if isParticipant(parentChat())
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['reactions', 'starredBy', 'deletedFor',
+                         'deliveredTo', 'readBy'])
+          && metaTypesOk(request.resource.data);
+        // The sender may edit their own text within 5 minutes.
+        allow update: if isParticipant(parentChat())
+          && resource.data.get('senderId', '') == request.auth.uid
+          && resource.data.get('deletedForEveryone', false) == false
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['text', 'editedAt'])
+          && request.resource.data.get('text', null) is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000
+          && resource.data.get('createdAt', request.time) is timestamp
+          && request.time
+               < resource.data.createdAt + duration.value(5, 'm');
+        // The sender may delete for everyone within 60 minutes: the flag
+        // goes true and the text (and any media pointer) is cleared.
+        allow update: if isParticipant(parentChat())
+          && resource.data.get('senderId', '') == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['deletedForEveryone', 'text', 'mediaUrl',
+                         'mediaPath', 'mediaName'])
+          && request.resource.data.get('deletedForEveryone', false) == true
+          && request.resource.data.get('text', null) == ''
+          && request.resource.data.get('mediaUrl', '') == ''
+          && request.resource.data.get('mediaPath', '') == ''
+          && request.resource.data.get('mediaName', '') == ''
+          && resource.data.get('createdAt', request.time) is timestamp
+          && request.time
+               < resource.data.createdAt + duration.value(60, 'm');
+        allow delete: if false; // soft delete only (deletedFor / Everyone)
+      }
+    }
+
     match /feePayments/{id} {
-      allow create: if signedIn() && request.resource.data.workerId == request.auth.uid && request.resource.data.status == 'pending';
-      allow read: if signedIn() && resource.data.workerId == request.auth.uid;
+      allow create: if contactVerified()
+        && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+      allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
       allow update, delete: if false; // only Cloud Functions verify or reject
     }
-    match /adminDevices/{uid} { allow read, write: if false; }
-    match /adminDeviceTransfers/{uid} { allow read, write: if false; }
-    match /auditLog/{id} { allow read, write: if false; }
+
+    // Notifications are written by Cloud Functions; a user reads their own
+    // and may only mark them read.
+    match /notifications/{id} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid
+        || hasModule('support'));
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
+      allow create, delete: if false;
+    }
+
+    match /auditLog/{id} {
+      allow read: if isSuper();
+      allow create: if isAdmin()
+        && request.resource.data.get('actorId', '') == request.auth.uid;
+      allow update, delete: if false;
+    }
+    // Announcements are written only by adminSendAnnouncement (Cloud
+    // Function); recipients receive notification documents. Support admins
+    // (and the SuperAdmin) can read the announcement history.
+    match /announcements/{id} {
+      allow read: if hasModule('support');
+      allow write: if false;
+    }
+
+    // Managed location lists for the map/admin dashboard.
+    match /locations/{id} {
+      allow read: if true;
+      allow create, update: if hasModule('locations');
+      allow delete: if false; // soft-disable via active=false
+    }
+    match /popularAreas/{id} {
+      allow read: if true;
+      allow create, update: if hasModule('locations');
+      allow delete: if false;
+    }
+
+    // Server-only collections: TOTP secrets/backup-code hashes, step-up
+    // sessions and the owner-claim record. No client may read or write
+    // these under any role; only Cloud Functions (Admin SDK, which bypasses
+    // rules) touch them.
+    match /adminSecrets/{uid} { allow read, write: if false; }
+    match /adminSessions/{id} { allow read, write: if false; }
+    match /platform/{id} { allow read, write: if false; }
+    match /platform/{id}/{document=**} { allow read, write: if false; }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

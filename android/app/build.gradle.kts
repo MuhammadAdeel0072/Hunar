@@ -2,6 +2,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
     id("com.google.gms.google-services")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
@@ -13,7 +14,6 @@ val localProperties = Properties().apply {
         propertiesFile.inputStream().use { load(it) }
     }
 }
-val mapsApiKey = localProperties.getProperty("MAPS_API_KEY", "")
 
 android {
     namespace = "pk.hunarnearme.hunar_near_me"
@@ -28,7 +28,6 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "pk.hunarnearme.hunar_near_me"
-        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -39,6 +38,31 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Fallback label; each flavour below overrides it.
+        manifestPlaceholders["appLabel"] = "Hunar Near Me"
+    }
+
+    // v5.1.2: one codebase, two APKs.
+    //   public — for everyone:  flutter build apk --flavor public
+    //   admin  — owner only:    flutter build apk --flavor admin \
+    //                               --dart-define=ADMIN_BUILD=true
+    // Both flavours keep the SAME applicationId so the one
+    // google-services.json / Firebase project / SHA fingerprints serve
+    // both; only the launcher label differs. Installing the admin APK
+    // over the public one (or the reverse) replaces it — that is
+    // expected, they are the same app with/without the admin code.
+    flavorDimensions += "app"
+    productFlavors {
+        create("public") {
+            dimension = "app"
+            applicationId = "pk.hunarnearme.hunar_near_me"
+            manifestPlaceholders["appLabel"] = "Hunar Near Me"
+        }
+        create("admin") {
+            dimension = "app"
+            applicationId = "pk.hunarnearme.hunar_near_me"
+            manifestPlaceholders["appLabel"] = "Hunar Admin"
+        }
     }
 
     buildTypes {

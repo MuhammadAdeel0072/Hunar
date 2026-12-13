@@ -1,691 +1,1943 @@
-import 'dart:convert';
+// WhatsApp-style customer ↔ worker chat (SRS 6.11, FR-CHAT-01..25).
+//
+// Real rooms live in Firestore `chats/{pairId}/messages` with media in
+// Firebase Storage. Every entry point opens a working thread: when the
+// backend is not set up yet (rules not deployed, permission denied) the
+// clearly-labelled Demo thread opens instead of an error dead end, and
+// real rooms replace demo as soon as Firestore answers. Demo and real
+// rows are never mixed in one list.
+import 'dart:async';
+import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
-import '../../core/models/models.dart';
+import '../../core/data/providers.dart';
+import '../../core/demo/demo_store.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../home/home_screens.dart' show CustomerNav;
+import 'chat_models.dart';
 
-final chatRepositoryProvider =
-    Provider<ChatRepository>((ref) => ChatRepository());
-final chatUserIdProvider =
-    Provider<String?>((ref) => FirebaseAuth.instance.currentUser?.uid);
+FirebaseFirestore get _db => FirebaseFirestore.instance;
+String? get _uid =>
+    firebaseReady ? FirebaseAuth.instance.currentUser?.uid : null;
 
-class ChatException implements Exception {
-  const ChatException(this.message);
+void _snack(BuildContext c, String m) =>
+    ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
 
-  final String message;
-
-  @override
-  String toString() => message;
-}
-
-class ChatConversation {
-  const ChatConversation({
-    required this.id,
-    required this.customerId,
-    required this.workerId,
-    required this.customerName,
-    required this.workerName,
-    required this.participantIds,
-    required this.lastMessage,
-    this.lastMessageAt,
-  });
-
-  final String id;
-  final String customerId;
-  final String workerId;
-  final String customerName;
-  final String workerName;
-  final List<String> participantIds;
-  final String lastMessage;
-  final DateTime? lastMessageAt;
-
-  String otherName(String userId) =>
-      userId == customerId ? workerName : customerName;
-
-  factory ChatConversation.fromSnapshot(
-    DocumentSnapshot<Map<String, dynamic>> snapshot,
-  ) {
-    final data = snapshot.data()!;
-    final timestamp = data['lastMessageAt'];
-    return ChatConversation(
-      id: snapshot.id,
-      customerId: data['customerId'] as String,
-      workerId: data['workerId'] as String,
-      customerName: data['customerName'] as String,
-      workerName: data['workerName'] as String,
-      participantIds: List<String>.from(data['participantIds'] as List),
-      lastMessage: data['lastMessage'] as String? ?? '',
-      lastMessageAt: timestamp is Timestamp ? timestamp.toDate() : null,
-    );
+/// Opens (or creates) the private 1-to-1 room between the signed-in user
+/// and [otherUid] (FR-CHAT-01). Deterministic id = no duplicate rooms.
+/// Demo workers and backend failures open the labelled Demo thread —
+/// tapping Chat must never dead-end on the phone.
+Future<void> openChat(BuildContext context, String otherUid,
+    {String otherName = '', String? bookingId, String? requestId}) async {
+  if (isDemoId(otherUid) || !firebaseReady) {
+    final id = DemoStore.instance.chatIdForWorker(
+        otherUid.isEmpty ? 'demo_w_bilal' : otherUid,
+        otherName.isEmpty ? 'Bilal Hussain' : otherName);
+    context.push('/chat/$id');
+    return;
   }
-}
-
-class ChatMessage {
-  const ChatMessage({
-    required this.id,
-    required this.senderId,
-    required this.text,
-    this.createdAt,
-  });
-
-  final String id;
-  final String senderId;
-  final String text;
-  final DateTime? createdAt;
-
-  factory ChatMessage.fromSnapshot(
-    DocumentSnapshot<Map<String, dynamic>> snapshot,
-  ) {
-    final data = snapshot.data()!;
-    final timestamp = data['createdAt'];
-    return ChatMessage(
-      id: snapshot.id,
-      senderId: data['senderId'] as String,
-      text: data['text'] as String,
-      createdAt: timestamp is Timestamp ? timestamp.toDate() : null,
-    );
-  }
-}
-
-class ChatRepository {
-  ChatRepository({
-    FirebaseAuth? auth,
-    FirebaseFirestore? firestore,
-  })  : _auth = auth,
-        _firestore = firestore;
-
-  final FirebaseAuth? _auth;
-  final FirebaseFirestore? _firestore;
-
-  FirebaseAuth get _firebaseAuth => _auth ?? FirebaseAuth.instance;
-  FirebaseFirestore get _database => _firestore ?? FirebaseFirestore.instance;
-
-  Future<String> openForWorker(String workerId) async {
-    final customer = _firebaseAuth.currentUser;
-    if (customer == null) {
-      throw const ChatException('Sign in as a customer to message a worker.');
-    }
-
-    final userSnapshot =
-        await _database.collection('users').doc(customer.uid).get();
-    final userData = userSnapshot.data();
-    final roles = userData?['roles'];
-    if (userData?['status'] != 'active' ||
-        roles is! List ||
-        !roles.contains('customer')) {
-      throw const ChatException(
-          'Only active customer accounts can start a worker chat.');
-    }
-
-    final workerSnapshot =
-        await _database.collection('workers').doc(workerId).get();
-    final workerData = workerSnapshot.data();
-    if (workerData == null ||
-        workerData['status'] != 'approved' ||
-        workerData['available'] != true ||
-        workerData['base'] is! GeoPoint) {
-      throw const ChatException(
-          'This worker is not currently available for chat.');
-    }
-
-    final customerName = userData?['name'] as String? ?? '';
-    final workerName = workerData['displayName'] as String? ?? '';
-    final chatId = base64Url
-        .encode(utf8.encode(jsonEncode([customer.uid, workerId])))
-        .replaceAll('=', '');
-    final chatRef = _database.collection('chats').doc(chatId);
-
-    await _database.runTransaction((transaction) async {
-      final existing = await transaction.get(chatRef);
-      if (existing.exists) {
-        final data = existing.data();
-        if (data?['customerId'] != customer.uid ||
-            data?['workerId'] != workerId) {
-          throw const ChatException('This chat could not be opened safely.');
-        }
-        return;
-      }
-
-      transaction.set(chatRef, {
-        'customerId': customer.uid,
-        'workerId': workerId,
-        'customerName': customerName,
-        'workerName': workerName,
-        'participantIds': [customer.uid, workerId],
-        'lastMessage': '',
-        'lastMessageAt': FieldValue.serverTimestamp(),
-        'lastSenderId': '',
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    });
-
-    return chatId;
-  }
-
-  Stream<List<ChatConversation>> watchInbox(String userId) => _database
-          .collection('chats')
-          .where('participantIds', arrayContains: userId)
-          .snapshots()
-          .map((snapshot) {
-        final conversations = snapshot.docs
-            .map(ChatConversation.fromSnapshot)
-            .toList()
-          ..sort((a, b) => (b.lastMessageAt ?? DateTime(0))
-              .compareTo(a.lastMessageAt ?? DateTime(0)));
-        return conversations;
-      });
-
-  Stream<ChatConversation?> watchConversation(String chatId) =>
-      _database.collection('chats').doc(chatId).snapshots().map(
-            (snapshot) => snapshot.exists
-                ? ChatConversation.fromSnapshot(snapshot)
-                : null,
-          );
-
-  Stream<List<ChatMessage>> watchMessages(String chatId) => _database
-      .collection('chats')
-      .doc(chatId)
-      .collection('messages')
-      .orderBy('createdAt', descending: true)
-      .snapshots()
-      .map((snapshot) => snapshot.docs.map(ChatMessage.fromSnapshot).toList());
-
-  Future<void> sendText(String chatId, String text) async {
-    final senderId = _firebaseAuth.currentUser?.uid;
-    final cleanText = text.trim();
-    if (senderId == null) {
-      throw const ChatException('Sign in again to send a message.');
-    }
-    if (cleanText.isEmpty || cleanText.length > 4000) {
-      throw const ChatException(
-          'Messages must contain between 1 and 4,000 characters.');
-    }
-
-    final chatRef = _database.collection('chats').doc(chatId);
-    final messageRef = chatRef.collection('messages').doc();
-    final batch = _database.batch();
-    batch.set(messageRef, {
-      'senderId': senderId,
-      'text': cleanText,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    batch.update(chatRef, {
-      'lastMessage': cleanText.length > 120
-          ? '${cleanText.substring(0, 117)}...'
-          : cleanText,
-      'lastMessageAt': FieldValue.serverTimestamp(),
-      'lastSenderId': senderId,
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
-    await batch.commit();
-  }
-}
-
-Future<void> openWorkerChat(
-  BuildContext context,
-  WidgetRef ref,
-  Worker worker,
-) async {
-  if (FirebaseAuth.instance.currentUser == null) {
+  final me = _uid;
+  if (me == null) {
     context.push('/login');
     return;
   }
-
+  if (otherUid.isEmpty) {
+    _snack(context, 'Could not load the worker details. Please try again.');
+    return;
+  }
+  if (me == otherUid) {
+    _snack(context, 'This is your own profile.');
+    return;
+  }
+  final chatId = chatIdForPair(me, otherUid);
   try {
-    final chatId =
-        await ref.read(chatRepositoryProvider).openForWorker(worker.id);
-    if (context.mounted) context.push('/chats/$chatId');
-  } on ChatException catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
+    final ref = _db.collection('chats').doc(chatId);
+    final snap = await ref.get();
+    if (!snap.exists) {
+      await ref.set({
+        ...chatDocShape(
+            me: me,
+            otherUid: otherUid,
+            otherName: otherName,
+            requestId: requestId,
+            bookingId: bookingId),
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        'lastMessageAt': FieldValue.serverTimestamp(),
+      });
     }
-  } on FirebaseException catch (error) {
-    debugPrint('Could not open worker chat: ${error.code} ${error.message}');
+    if (context.mounted) context.push('/chat/$chatId');
+  } catch (e) {
+    logLoadError('openChat', e);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Could not open this chat. Check your connection.')));
+      _snack(context, chatErrorMessage(e));
+      final id = DemoStore.instance
+          .chatIdForWorker(otherUid, otherName.isEmpty ? 'Worker' : otherName);
+      context.push('/chat/$id');
     }
   }
 }
 
-class ChatInboxScreen extends ConsumerWidget {
-  const ChatInboxScreen({super.key, this.workerMode = false});
+// ---------------------------------------------------------------- inbox
 
-  final bool workerMode;
+class _InboxRow {
+  _InboxRow({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.time,
+    required this.unread,
+    required this.pinned,
+    required this.muted,
+    required this.archived,
+    required this.isDemo,
+  });
+  final String id, title, subtitle;
+  final DateTime time;
+  final int unread;
+  final bool pinned, muted, archived, isDemo;
+}
 
+/// SCR-074 Chat inbox: search, pin/mute/archive, unread badges (FR-CHAT-20).
+class ChatInboxScreen extends StatefulWidget {
+  const ChatInboxScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final userId = ref.watch(chatUserIdProvider);
-    if (userId == null) {
-      return Scaffold(
-        appBar: AppBar(
-          leading: RouteBackButton(
-              fallbackLocation: workerMode ? '/worker' : '/home'),
-          title: const Text('Chats'),
-        ),
-        body: _EmptyChatState(
-          message: 'Sign in to chat with customers and workers.',
-          actionLabel: 'Sign in',
-          onPressed: () => context.go('/login'),
-        ),
-      );
-    }
+  State<ChatInboxScreen> createState() => _ChatInboxState();
+}
 
-    final repository = ref.watch(chatRepositoryProvider);
-    return Scaffold(
-      appBar: AppBar(
-        leading:
-            RouteBackButton(fallbackLocation: workerMode ? '/worker' : '/home'),
-        title: const Text('Chats'),
+class _ChatInboxState extends State<ChatInboxScreen> {
+  bool _showDemo = false;
+  bool _showArchived = false;
+  int _retry = 0;
+  String _query = '';
+
+  List<_InboxRow> _demoRows() {
+    final store = DemoStore.instance;
+    final rows = store
+        .chats()
+        .map((c) => _InboxRow(
+              id: c.id,
+              title: c.otherName,
+              subtitle: '${c.service} • ${c.lastMessage}',
+              time: c.messages.isEmpty ? DateTime.now() : c.messages.last.at,
+              unread: store.demoUnread(c.id),
+              pinned: store.isPinnedChat(c.id),
+              muted: store.isMutedChat(c.id),
+              archived: store.isArchivedChat(c.id),
+              isDemo: true,
+            ))
+        .toList();
+    return _sorted(rows);
+  }
+
+  List<_InboxRow> _sorted(List<_InboxRow> rows) {
+    final q = _query.trim().toLowerCase();
+    final filtered = rows
+        .where((r) =>
+            (_showArchived || !r.archived) &&
+            (q.isEmpty ||
+                r.title.toLowerCase().contains(q) ||
+                r.subtitle.toLowerCase().contains(q)))
+        .toList()
+      ..sort((a, b) {
+        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+        return b.time.compareTo(a.time);
+      });
+    return filtered;
+  }
+
+  Future<void> _rowActions(_InboxRow r) async {
+    final store = DemoStore.instance;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+              leading:
+                  Icon(r.pinned ? Icons.push_pin : Icons.push_pin_outlined),
+              title: Text(r.pinned ? 'Unpin chat' : 'Pin chat'),
+              onTap: () {
+                Navigator.pop(sheet);
+                if (r.isDemo) {
+                  store.togglePinChat(r.id);
+                } else {
+                  _toggleChatListField(r.id, 'pinnedBy');
+                }
+              }),
+          ListTile(
+              leading: Icon(
+                  r.muted ? Icons.volume_up : Icons.notifications_off_outlined),
+              title: Text(r.muted ? 'Unmute' : 'Mute notifications'),
+              onTap: () {
+                Navigator.pop(sheet);
+                if (r.isDemo) {
+                  store.toggleMuteChat(r.id);
+                } else {
+                  _toggleChatListField(r.id, 'mutedBy');
+                }
+              }),
+          ListTile(
+              leading: const Icon(Icons.archive_outlined),
+              title: Text(r.archived ? 'Unarchive chat' : 'Archive chat'),
+              onTap: () {
+                Navigator.pop(sheet);
+                if (r.isDemo) {
+                  store.toggleArchiveChat(r.id);
+                } else {
+                  _toggleChatListField(r.id, 'archivedBy');
+                }
+              }),
+        ]),
       ),
-      body: StreamBuilder<List<ChatConversation>>(
-        stream: repository.watchInbox(userId),
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const _ChatErrorState(
-                message: 'Could not load chats. Check your connection.');
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final conversations = snapshot.data!;
-          if (conversations.isEmpty) {
-            return _EmptyChatState(
-              message: workerMode
-                  ? 'Customer conversations will appear here when someone messages you.'
-                  : 'Your customer and worker conversations will appear here.',
-              actionLabel: workerMode ? null : 'Find a worker',
-              onPressed: workerMode ? null : () => context.go('/search'),
-            );
-          }
-          return ListView.separated(
-            padding: const EdgeInsets.all(12),
-            itemCount: conversations.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 4),
-            itemBuilder: (context, index) {
-              final conversation = conversations[index];
-              final name = conversation.otherName(userId);
-              return Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: AppColors.tint,
-                    child: Text(
-                      name.isEmpty ? '?' : name[0].toUpperCase(),
-                      style: const TextStyle(
-                        color: AppColors.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  title: Text(name,
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                    conversation.lastMessage.isEmpty
-                        ? 'Start the conversation'
-                        : conversation.lastMessage,
+    );
+  }
+
+  Future<void> _toggleChatListField(String chatId, String field) async {
+    final me = _uid;
+    if (me == null) return;
+    try {
+      final ref = _db.collection('chats').doc(chatId);
+      final snap = await ref.get();
+      final list = ((snap.data()?[field] as List?) ?? const []).cast<dynamic>();
+      await ref.update({
+        field: list.contains(me)
+            ? FieldValue.arrayRemove([me])
+            : FieldValue.arrayUnion([me]),
+      });
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  Widget _rowTile(_InboxRow r) => Card(
+        child: ListTile(
+          leading: CircleAvatar(
+              backgroundColor: AppColors.tint,
+              child: Text(r.title.isEmpty ? '?' : r.title[0],
+                  style: const TextStyle(
+                      color: AppColors.primaryPressed,
+                      fontWeight: FontWeight.w700))),
+          title: Row(children: [
+            Flexible(
+                child: Text(r.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700))),
+            if (r.isDemo)
+              const Padding(
+                  padding: EdgeInsets.only(left: 6), child: DemoBadge()),
+            if (r.pinned)
+              const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Icon(Icons.push_pin, size: 14)),
+            if (r.muted)
+              const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Icon(Icons.volume_off, size: 14)),
+          ]),
+          subtitle:
+              Text(r.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(formatChatTime(r.time, DateTime.now()),
+                    style: const TextStyle(
+                        fontSize: 11.5, color: AppColors.textSecondary)),
+                if (r.unread > 0)
+                  Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(10)),
+                    child: Text('${r.unread}',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700)),
                   ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/chats/${conversation.id}'),
-                ),
-              );
-            },
-          );
-        },
-      ),
+              ]),
+          onTap: () => context.push('/chat/${r.id}'),
+          onLongPress: () => _rowActions(r),
+        ),
+      );
+
+  Widget _list(List<_InboxRow> rows,
+      {VoidCallback? onRetry, bool demo = false}) {
+    if (rows.isEmpty) {
+      return FriendlyEmpty(
+        icon: Icons.chat_bubble_outline,
+        title: 'No chats yet',
+        subtitle: 'Open a worker profile and tap Chat; '
+            'your conversation will appear here.',
+        actionLabel: 'View workers',
+        onAction: () => context.go('/search'),
+        demoLabel: demo ? null : 'View demo chats',
+        onDemo: demo ? null : () => setState(() => _showDemo = true),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 16),
+      children: [
+        if (demo) DemoBanner(onRetry: onRetry),
+        const SizedBox(height: 8),
+        for (final r in rows)
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: _rowTile(r)),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = _uid;
+    return Scaffold(
+      appBar: AppBar(
+          leading: const AppBackButton(fallback: '/home'),
+          title: const Text('Chats'),
+          actions: [
+            IconButton(
+              icon: Icon(
+                  _showArchived ? Icons.unarchive : Icons.archive_outlined),
+              tooltip: _showArchived ? 'Hide archived' : 'Show archived',
+              onPressed: () => setState(() => _showArchived = !_showArchived),
+            ),
+          ]),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: TextField(
+            onChanged: (v) => setState(() => _query = v),
+            decoration: const InputDecoration(
+              hintText: 'Search chats',
+              prefixIcon: Icon(Icons.search),
+              isDense: true,
+            ),
+          ),
+        ),
+        Expanded(
+          child: _showDemo || !firebaseReady
+              ? ListenableBuilder(
+                  listenable: DemoStore.instance,
+                  builder: (_, __) => _list(_demoRows(),
+                      demo: true,
+                      onRetry: _showDemo
+                          ? () => setState(() {
+                                _showDemo = false;
+                                _retry++;
+                              })
+                          : null))
+              : me == null
+                  ? FriendlyEmpty(
+                      icon: Icons.chat_bubble_outline,
+                      title: 'Sign in to view chats',
+                      subtitle: 'Sign in to see your chats.',
+                      actionLabel: 'Login',
+                      onAction: () => context.go('/login'),
+                      demoLabel: 'View demo chats',
+                      onDemo: () => setState(() => _showDemo = true),
+                    )
+                  : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                      key: ValueKey(_retry),
+                      stream: _db
+                          .collection('chats')
+                          .where('participants', arrayContains: me)
+                          .snapshots(),
+                      builder: (context, snap) {
+                        if (snap.hasError) {
+                          logLoadError('chats', snap.error!);
+                          return ListenableBuilder(
+                              listenable: DemoStore.instance,
+                              builder: (_, __) => _list(_demoRows(),
+                                  demo: true,
+                                  onRetry: () => setState(() => _retry++)));
+                        }
+                        if (!snap.hasData) {
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        }
+                        final rows = snap.data!.docs.map((d) {
+                          final m = d.data();
+                          final names =
+                              (m['participantNames'] as Map?) ?? const {};
+                          final other =
+                              ((m['participants'] as List?) ?? const [])
+                                  .firstWhere((p) => p != me, orElse: () => '');
+                          final title =
+                              (names[other] as String?)?.isNotEmpty == true
+                                  ? names[other] as String
+                                  : 'Chat';
+                          final ts = m['lastMessageAt'] ?? m['updatedAt'];
+                          final unread =
+                              ((m['unreadCounts'] as Map?)?[me] as num?)
+                                      ?.toInt() ??
+                                  0;
+                          bool has(String f) =>
+                              ((m[f] as List?) ?? const []).contains(me);
+                          return _InboxRow(
+                            id: d.id,
+                            title: title,
+                            subtitle: m['lastMessage'] as String? ?? '',
+                            time:
+                                ts is Timestamp ? ts.toDate() : DateTime(2000),
+                            unread: unread,
+                            pinned: has('pinnedBy'),
+                            muted: has('mutedBy'),
+                            archived: has('archivedBy'),
+                            isDemo: false,
+                          );
+                        }).toList();
+                        if (rows.isEmpty) {
+                          // No real chats yet: labelled demo chats so
+                          // customer-worker chat can be tried now.
+                          return ListenableBuilder(
+                              listenable: DemoStore.instance,
+                              builder: (_, __) => _list(_demoRows(),
+                                  demo: true,
+                                  onRetry: () => setState(() => _retry++)));
+                        }
+                        return _list(_sorted(rows));
+                      },
+                    ),
+        ),
+      ]),
+      bottomNavigationBar: const CustomerNav(index: 3),
     );
   }
 }
 
-class ChatRoomScreen extends ConsumerStatefulWidget {
-  const ChatRoomScreen({super.key, required this.chatId});
+// ---------------------------------------------------------------- room
 
-  final String chatId;
-
-  @override
-  ConsumerState<ChatRoomScreen> createState() => _ChatRoomScreenState();
+/// One rendered message, real or demo, behind a single shape.
+class _Msg {
+  _Msg({
+    required this.id,
+    required this.mine,
+    required this.type,
+    required this.text,
+    required this.at,
+    this.mediaUrl,
+    this.mediaName,
+    this.durationMs,
+    this.lat,
+    this.lng,
+    this.locationLabel,
+    this.replyToText,
+    this.reactions = const {},
+    this.starred = false,
+    this.deletedForEveryone = false,
+    this.tick = TickState.sent,
+    this.raw,
+    this.demo,
+  });
+  final String id, type, text;
+  final bool mine;
+  final DateTime at;
+  final String? mediaUrl, mediaName, locationLabel, replyToText;
+  final String? localPath = null;
+  final int? durationMs;
+  final double? lat, lng;
+  final Map<String, String> reactions;
+  final bool starred, deletedForEveryone;
+  final TickState tick;
+  final Map<String, dynamic>? raw;
+  final DemoMessage? demo;
 }
 
-class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
-  final _messageController = TextEditingController();
-  bool _sending = false;
+class _QueuedMedia {
+  _QueuedMedia(this.file, this.type, this.name, this.mime, this.size,
+      {this.durationMs});
+  final File file;
+  final String type, name, mime;
+  final int size;
+  final int? durationMs;
+  double progress = 0;
+  UploadTask? task;
+  bool failed = false;
+  String? error;
+}
+
+/// SCR-075 Chat room: text/emoji, media, voice, location, reply, react,
+/// delete, ticks, typing, block/report (FR-CHAT-02..11, 14, 19).
+class ChatRoomScreen extends StatefulWidget {
+  const ChatRoomScreen({super.key, required this.chatId});
+  final String chatId;
+  @override
+  State<ChatRoomScreen> createState() => _ChatRoomState();
+}
+
+class _ChatRoomState extends State<ChatRoomScreen> {
+  final _ctrl = TextEditingController();
+  final _scroll = ScrollController();
+  AudioRecorder? _recorder;
+  AudioPlayer? _player;
+  AudioRecorder get _rec => _recorder ??= AudioRecorder();
+  AudioPlayer get _play => _player ??= AudioPlayer();
+  bool _forceDemo = false;
+  _Msg? _replyTo;
+  String _otherName = 'Chat';
+  String _otherUid = '';
+  bool _blocked = false;
+  bool _recording = false;
+  DateTime? _recordStart;
+  Timer? _recordTimer;
+  int _recordSecs = 0;
+  String? _playingId;
+  final List<_QueuedMedia> _uploads = [];
+  Timer? _typingTimer;
+  bool _typingSent = false;
+
+  bool get _isDemo => isDemoId(widget.chatId) || _forceDemo || !firebaseReady;
+  String get _demoChatId =>
+      isDemoId(widget.chatId) ? widget.chatId : 'demo_chat_bilal';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      DemoStore.instance.markDemoChatRead(_demoChatId);
+      if (!_isDemo) _markReadAndDelivered();
+    });
+  }
 
   @override
   void dispose() {
-    _messageController.dispose();
+    _ctrl.dispose();
+    _scroll.dispose();
+    _recordTimer?.cancel();
+    _typingTimer?.cancel();
+    _recorder?.dispose();
+    _player?.dispose();
     super.dispose();
   }
 
-  Future<void> _send(ChatRepository repository) async {
-    if (_sending) return;
-    final text = _messageController.text;
-    if (text.trim().isEmpty) return;
-    setState(() => _sending = true);
+  void _scrollDown() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  // ---- real backend helpers ----
+  DocumentReference<Map<String, dynamic>> get _chatRef =>
+      _db.collection('chats').doc(widget.chatId);
+
+  Future<void> _markReadAndDelivered() async {
+    final me = _uid;
+    if (me == null) return;
     try {
-      await repository.sendText(widget.chatId, text);
-      _messageController.clear();
-    } on ChatException catch (error) {
-      _showSendError(error.message);
-    } on FirebaseException catch (error) {
-      debugPrint('Could not send chat message: ${error.code} ${error.message}');
-      _showSendError('Message could not be sent. Please try again.');
-    } finally {
-      if (mounted) setState(() => _sending = false);
+      await _chatRef.update({'unreadCounts.$me': 0});
+      final msgs = await _chatRef
+          .collection('messages')
+          .orderBy('createdAt', descending: true)
+          .limit(50)
+          .get();
+      final batch = _db.batch();
+      var dirty = false;
+      for (final d in msgs.docs) {
+        final m = d.data();
+        if (m['senderId'] == me) continue;
+        final readBy = (m['readBy'] as List?) ?? const [];
+        final deliveredTo = (m['deliveredTo'] as List?) ?? const [];
+        if (!readBy.contains(me) || !deliveredTo.contains(me)) {
+          batch.update(d.reference, {
+            'readBy': FieldValue.arrayUnion([me]),
+            'deliveredTo': FieldValue.arrayUnion([me]),
+          });
+          dirty = true;
+        }
+      }
+      if (dirty) await batch.commit();
+    } catch (e) {
+      logLoadError('chat mark read', e);
     }
   }
 
-  void _showSendError(String message) {
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+  void _onTyping(String v) {
+    if (_isDemo || _uid == null) return;
+    if (!_typingSent && v.isNotEmpty) {
+      _typingSent = true;
+      _chatRef.update(
+          {'typing.$_uid': FieldValue.serverTimestamp()}).catchError((_) {});
     }
+    _typingTimer?.cancel();
+    _typingTimer = Timer(const Duration(seconds: 3), () {
+      _typingSent = false;
+      _chatRef.update({'typing.$_uid': null}).catchError((_) {});
+    });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final userId = ref.watch(chatUserIdProvider);
-    final repository = ref.watch(chatRepositoryProvider);
-    if (userId == null) {
-      return Scaffold(
-        appBar: AppBar(
-          leading: const RouteBackButton(fallbackLocation: '/chats'),
-          title: const Text('Chat'),
+  Future<void> _sendReal(Map<String, dynamic> shape, String preview) async {
+    final me = _uid!;
+    await _chatRef.collection('messages').add({
+      ...shape,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    await _chatRef.update({
+      'lastMessage': preview,
+      'lastSenderId': me,
+      'lastMessageAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+      if (_otherUid.isNotEmpty)
+        'unreadCounts.$_otherUid': FieldValue.increment(1),
+    });
+  }
+
+  Future<void> _sendText() async {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty) return;
+    if (_blocked) {
+      _snack(context,
+          'You have blocked this user. Unblock them to send a message.');
+      return;
+    }
+    _ctrl.clear();
+    final reply = _replyTo;
+    setState(() => _replyTo = null);
+    if (_isDemo) {
+      DemoStore.instance
+          .sendDemoMessage(_demoChatId, text, replyToText: reply?.text);
+      _scrollDown();
+      return;
+    }
+    try {
+      await _sendReal(
+        messageDocShape(
+          senderId: _uid!,
+          type: 'text',
+          text: text,
+          replyToId: reply?.id,
+          replyToText: reply?.text,
+          clientId: '${DateTime.now().microsecondsSinceEpoch}',
         ),
-        body: const _ChatErrorState(message: 'Sign in to view this chat.'),
+        text,
+      );
+      _scrollDown();
+    } catch (e) {
+      logLoadError('send message', e);
+      if (mounted) {
+        _snack(context, chatErrorMessage(e));
+        setState(() => _forceDemo = true);
+        DemoStore.instance
+            .sendDemoMessage(_demoChatId, text, replyToText: reply?.text);
+      }
+    }
+  }
+
+  // ---- media ----
+  Future<void> _pickImage(ImageSource source) async {
+    final picked = await ImagePicker()
+        .pickImage(source: source, imageQuality: 72, maxWidth: 1600);
+    if (picked == null) return;
+    final f = File(picked.path);
+    await _queueMedia(f, 'image', picked.name, 'image/jpeg');
+  }
+
+  Future<void> _pickVideo() async {
+    final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    if (picked == null) return;
+    await _queueMedia(File(picked.path), 'video', picked.name, 'video/mp4');
+  }
+
+  Future<void> _pickDocument() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'zip'],
+    );
+    final path = result?.files.single.path;
+    if (path == null) return;
+    final name = result!.files.single.name;
+    final ext = name.split('.').last.toLowerCase();
+    final mime = switch (ext) {
+      'pdf' => 'application/pdf',
+      'doc' => 'application/msword',
+      'docx' =>
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls' => 'application/vnd.ms-excel',
+      'xlsx' =>
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'zip' => 'application/zip',
+      _ => 'text/plain',
+    };
+    await _queueMedia(File(path), 'document', name, mime);
+  }
+
+  Future<void> _queueMedia(File file, String type, String name, String mime,
+      {int? durationMs}) async {
+    final size = await file.length();
+    if (size > mediaLimitBytes(type)) {
+      if (mounted) _snack(context, mediaTooLargeMessage(type));
+      return;
+    }
+    if (_isDemo) {
+      DemoStore.instance.sendDemoMessage(_demoChatId, '',
+          type: type, mediaName: name, durationMs: durationMs);
+      _scrollDown();
+      return;
+    }
+    final q =
+        _QueuedMedia(file, type, name, mime, size, durationMs: durationMs);
+    setState(() => _uploads.add(q));
+    await _upload(q);
+  }
+
+  Future<void> _upload(_QueuedMedia q) async {
+    setState(() {
+      q.failed = false;
+      q.error = null;
+      q.progress = 0;
+    });
+    try {
+      final path =
+          'chats/${widget.chatId}/$_uid/${DateTime.now().millisecondsSinceEpoch}_${q.name}';
+      final ref = FirebaseStorage.instance.ref(path);
+      q.task = ref.putFile(q.file, SettableMetadata(contentType: q.mime));
+      q.task!.snapshotEvents.listen((s) {
+        if (mounted && s.totalBytes > 0) {
+          setState(() => q.progress = s.bytesTransferred / s.totalBytes);
+        }
+      });
+      await q.task;
+      final url = await ref.getDownloadURL();
+      final shape = messageDocShape(
+        senderId: _uid!,
+        type: q.type,
+        mediaUrl: url,
+        mediaPath: path,
+        mediaName: q.name,
+        mediaSize: q.size,
+        mediaMime: q.mime,
+        durationMs: q.durationMs,
+        clientId: '${DateTime.now().microsecondsSinceEpoch}',
+      );
+      await _sendReal(shape, messagePreview(shape));
+      if (mounted) setState(() => _uploads.remove(q));
+      _scrollDown();
+    } catch (e) {
+      logLoadError('chat media upload', e);
+      if (mounted) {
+        setState(() {
+          q.failed = true;
+          q.error = chatErrorMessage(e);
+        });
+      }
+    }
+  }
+
+  // ---- voice notes ----
+  Future<void> _toggleRecord() async {
+    if (_recording) {
+      final path = await _rec.stop();
+      _recordTimer?.cancel();
+      final secs = _recordSecs;
+      setState(() {
+        _recording = false;
+        _recordSecs = 0;
+      });
+      if (path != null && secs >= 1) {
+        await _queueMedia(File(path), 'voice',
+            'voice_${DateTime.now().millisecondsSinceEpoch}.m4a', 'audio/mp4',
+            durationMs: secs * 1000);
+      }
+      return;
+    }
+    if (!await _rec.hasPermission()) {
+      if (mounted) {
+        _snack(context, 'Microphone permission is needed for voice notes.');
+      }
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    final path =
+        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc),
+        path: path);
+    setState(() {
+      _recording = true;
+      _recordStart = DateTime.now();
+      _recordSecs = 0;
+    });
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() =>
+          _recordSecs = DateTime.now().difference(_recordStart!).inSeconds);
+      if (_recordSecs >= 300) _toggleRecord(); // 5 min cap (FR-CHAT-06)
+    });
+  }
+
+  Future<void> _playVoice(_Msg m) async {
+    if (_playingId == m.id) {
+      await _play.pause();
+      setState(() => _playingId = null);
+      return;
+    }
+    setState(() => _playingId = m.id);
+    try {
+      if (m.mediaUrl != null) {
+        await _play.play(UrlSource(m.mediaUrl!));
+      } else if (m.localPath != null) {
+        await _play.play(DeviceFileSource(m.localPath!));
+      } else {
+        _snack(context,
+            'This is a demo voice note; real audio will work after server setup.');
+        setState(() => _playingId = null);
+        return;
+      }
+      _play.onPlayerComplete.first.then((_) {
+        if (mounted) setState(() => _playingId = null);
+      });
+    } catch (e) {
+      if (mounted) {
+        _snack(context, chatErrorMessage(e));
+        setState(() => _playingId = null);
+      }
+    }
+  }
+
+  // ---- location ----
+  Future<void> _shareLocation({bool live = false}) async {
+    double lat = 31.4697, lng = 74.2728;
+    String label = 'Johar Town, Lahore (Demo)';
+    if (!_isDemo) {
+      // Real pin: the user's actual GPS position, never a canned point.
+      try {
+        var perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.denied) {
+          perm = await Geolocator.requestPermission();
+        }
+        if (perm == LocationPermission.denied ||
+            perm == LocationPermission.deniedForever) {
+          if (mounted) {
+            _snack(context, 'Location permission is needed to share a pin.');
+          }
+          return;
+        }
+        final pos = await Geolocator.getCurrentPosition(
+            locationSettings:
+                const LocationSettings(accuracy: LocationAccuracy.high));
+        lat = pos.latitude;
+        lng = pos.longitude;
+        label = live ? 'Live location' : 'My location';
+      } catch (e) {
+        if (mounted) _snack(context, chatErrorMessage(e));
+        return;
+      }
+    }
+    if (_isDemo) {
+      DemoStore.instance.sendDemoMessage(_demoChatId, '',
+          type: live ? 'live_location' : 'location',
+          lat: lat,
+          lng: lng,
+          locationLabel: label);
+      _scrollDown();
+      return;
+    }
+    try {
+      final shape = messageDocShape(
+        senderId: _uid!,
+        type: live ? 'live_location' : 'location',
+        lat: lat,
+        lng: lng,
+        locationLabel: label,
+        clientId: '${DateTime.now().microsecondsSinceEpoch}',
+      );
+      await _sendReal(shape, messagePreview(shape));
+      _scrollDown();
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  void _openMapCard(_Msg m) {
+    if (m.lat == null || m.lng == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.62,
+        child: Column(children: [
+          ListTile(
+            leading: const Icon(Icons.location_on, color: AppColors.primary),
+            title: Text(m.locationLabel ?? 'Location'),
+            subtitle: Text(m.type == 'live_location'
+                ? 'Live location (booking tracking)'
+                : 'Shared location pin'),
+          ),
+          Expanded(
+            child: FlutterMap(
+              options: MapOptions(
+                  initialCenter: LatLng(m.lat!, m.lng!), initialZoom: 15),
+              children: [
+                TileLayer(
+                  urlTemplate:
+                      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                  subdomains: const ['a', 'b', 'c', 'd'],
+                  userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
+                ),
+                MarkerLayer(markers: [
+                  Marker(
+                      point: LatLng(m.lat!, m.lng!),
+                      width: 44,
+                      height: 44,
+                      child: const Icon(Icons.location_on,
+                          color: AppColors.danger, size: 40)),
+                ]),
+                const RichAttributionWidget(attributions: [
+                  TextSourceAttribution('© OpenStreetMap contributors © CARTO')
+                ]),
+              ],
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // ---- calls (honest: media needs TURN + two devices) ----
+  void _openCall({required bool video}) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => _CallScreen(name: _otherName, video: video),
+    ));
+  }
+
+  // ---- block / report ----
+  Future<void> _toggleBlock() async {
+    if (_isDemo) {
+      DemoStore.instance.toggleBlockChat(_demoChatId);
+      setState(() => _blocked = DemoStore.instance.isBlockedChat(_demoChatId));
+      return;
+    }
+    try {
+      await _chatRef.update({
+        'blockedBy': _blocked
+            ? FieldValue.arrayRemove([_uid])
+            : FieldValue.arrayUnion([_uid]),
+      });
+      setState(() => _blocked = !_blocked);
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  Future<void> _report() async {
+    final reasonCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Report'),
+        content: TextField(
+          controller: reasonCtrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+              hintText: 'Enter a reason (spam, abuse, fraud…)'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Send report')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (_isDemo) {
+      _snack(context,
+          'Demo report noted. A real report will reach the admin after server setup.');
+      return;
+    }
+    try {
+      await _db.collection('reports').add({
+        'type': 'chat',
+        'chatId': widget.chatId,
+        'reportedUserId': _otherUid,
+        'reporterId': _uid,
+        'reason': reasonCtrl.text.trim(),
+        'status': 'open',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      if (mounted)
+        _snack(context, 'Report sent. The admin team will review it.');
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  // ---- message actions (FR-CHAT-19) ----
+  Future<void> _messageActions(_Msg m) async {
+    final now = DateTime.now();
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final e in ['❤️', '👍', '😂', '😮', '😢', '🙏'])
+                  InkWell(
+                    onTap: () {
+                      Navigator.pop(sheet);
+                      _react(m, e);
+                    },
+                    child: Text(e, style: const TextStyle(fontSize: 27)),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          ListTile(
+              leading: const Icon(Icons.reply),
+              title: const Text('Reply'),
+              onTap: () {
+                Navigator.pop(sheet);
+                setState(() => _replyTo = m);
+              }),
+          if (m.type == 'text' && m.text.isNotEmpty)
+            ListTile(
+                leading: const Icon(Icons.copy),
+                title: const Text('Copy'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  Clipboard.setData(ClipboardData(text: m.text));
+                  _snack(context, 'Copied.');
+                }),
+          ListTile(
+              leading: Icon(m.starred ? Icons.star : Icons.star_border),
+              title: Text(m.starred ? 'Unstar' : 'Star'),
+              onTap: () {
+                Navigator.pop(sheet);
+                _toggleStar(m);
+              }),
+          ListTile(
+              leading: const Icon(Icons.forward),
+              title: const Text('Forward'),
+              onTap: () {
+                Navigator.pop(sheet);
+                _forward(m);
+              }),
+          if (m.mine && m.type == 'text' && canEditMessage(m.at, now))
+            ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit (within 5 minutes)'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _editMessage(m);
+                }),
+          ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Delete for me'),
+              onTap: () {
+                Navigator.pop(sheet);
+                _deleteForMe(m);
+              }),
+          if (m.mine && canDeleteForEveryone(m.at, now))
+            ListTile(
+                leading: const Icon(Icons.delete_forever_outlined,
+                    color: AppColors.danger),
+                title: const Text('Delete for everyone (within 60 minutes)'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _deleteForEveryone(m);
+                }),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _react(_Msg m, String emoji) async {
+    if (_isDemo && m.demo != null) {
+      DemoStore.instance.mutateDemoMessage(_demoChatId, m.demo!, (d) {
+        d.reactions['me'] == emoji
+            ? d.reactions.remove('me')
+            : d.reactions['me'] = emoji;
+      });
+      return;
+    }
+    try {
+      final current = m.reactions[_uid];
+      await _chatRef.collection('messages').doc(m.id).update({
+        'reactions.$_uid': current == emoji ? FieldValue.delete() : emoji,
+      });
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  Future<void> _toggleStar(_Msg m) async {
+    if (_isDemo && m.demo != null) {
+      DemoStore.instance.mutateDemoMessage(
+          _demoChatId, m.demo!, (d) => d.starred = !d.starred);
+      return;
+    }
+    try {
+      await _chatRef.collection('messages').doc(m.id).update({
+        'starredBy': m.starred
+            ? FieldValue.arrayRemove([_uid])
+            : FieldValue.arrayUnion([_uid]),
+      });
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  Future<void> _deleteForMe(_Msg m) async {
+    if (_isDemo && m.demo != null) {
+      DemoStore.instance.mutateDemoMessage(
+          _demoChatId, m.demo!, (d) => d.deletedForMe = true);
+      return;
+    }
+    try {
+      await _chatRef.collection('messages').doc(m.id).update({
+        'deletedFor': FieldValue.arrayUnion([_uid]),
+      });
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  Future<void> _deleteForEveryone(_Msg m) async {
+    if (_isDemo && m.demo != null) {
+      DemoStore.instance.mutateDemoMessage(_demoChatId, m.demo!, (d) {
+        d.deletedForEveryone = true;
+        d.text = '';
+      });
+      return;
+    }
+    try {
+      await _chatRef.collection('messages').doc(m.id).update({
+        'deletedForEveryone': true,
+        'text': '',
+        'mediaUrl': FieldValue.delete(),
+      });
+      await _chatRef.update({'lastMessage': 'This message was deleted'});
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  Future<void> _editMessage(_Msg m) async {
+    final ctrl = TextEditingController(text: m.text);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Edit message'),
+        content: TextField(controller: ctrl, maxLines: 3),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || ctrl.text.trim().isEmpty) return;
+    if (_isDemo && m.demo != null) {
+      DemoStore.instance.mutateDemoMessage(
+          _demoChatId, m.demo!, (d) => d.text = ctrl.text.trim());
+      return;
+    }
+    try {
+      await _chatRef.collection('messages').doc(m.id).update({
+        'text': ctrl.text.trim(),
+        'editedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      if (mounted) _snack(context, chatErrorMessage(e));
+    }
+  }
+
+  Future<void> _forward(_Msg m) async {
+    // Forward into another demo chat locally, or copy text for real chats
+    // until the target picker lands; never silently drop the action.
+    if (_isDemo) {
+      final targets =
+          DemoStore.instance.chats().where((c) => c.id != _demoChatId).toList();
+      final picked = await showModalBottomSheet<String>(
+        context: context,
+        builder: (sheet) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(title: Text('Forward to')),
+            for (final c in targets)
+              ListTile(
+                leading: const CircleAvatar(child: Icon(Icons.person)),
+                title: Text(c.otherName),
+                subtitle: Text(c.service),
+                onTap: () => Navigator.pop(sheet, c.id),
+              ),
+          ]),
+        ),
+      );
+      if (picked != null) {
+        DemoStore.instance.sendDemoMessage(picked, m.text,
+            type: m.type, mediaName: m.mediaName);
+        if (mounted) _snack(context, 'Message forwarded.');
+      }
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: m.text));
+    if (mounted) {
+      _snack(context, 'Message copied. Paste it in another chat.');
+    }
+  }
+
+  // ---- rendering ----
+  Widget _ticks(_Msg m) {
+    if (!m.mine) return const SizedBox.shrink();
+    final (icon, color) = switch (m.tick) {
+      TickState.queued => (Icons.schedule, Colors.white70),
+      TickState.sent => (Icons.done, Colors.white70),
+      TickState.delivered => (Icons.done_all, Colors.white70),
+      TickState.read => (Icons.done_all, const Color(0xFF7DD3FC)),
+    };
+    return Icon(icon, size: 15, color: color);
+  }
+
+  Widget _bubbleContent(_Msg m) {
+    if (m.deletedForEveryone) {
+      return const Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.block, size: 15),
+        SizedBox(width: 5),
+        Text('This message was deleted',
+            style: TextStyle(fontStyle: FontStyle.italic)),
+      ]);
+    }
+    switch (m.type) {
+      case 'image':
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (m.mediaUrl != null)
+            InkWell(
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => Scaffold(
+                        backgroundColor: Colors.black,
+                        appBar: AppBar(
+                            leading: const AppBackButton(fallback: '/chats'),
+                            backgroundColor: Colors.black),
+                        body: Center(
+                            child: InteractiveViewer(
+                                child: Image.network(m.mediaUrl!))),
+                      ))),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(m.mediaUrl!,
+                    width: 220,
+                    height: 160,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox(
+                        width: 220,
+                        height: 120,
+                        child: Icon(Icons.broken_image, size: 40))),
+              ),
+            )
+          else
+            const Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.photo, size: 34),
+              SizedBox(width: 8),
+              Text('Photo (Demo)'),
+            ]),
+          if (m.text.isNotEmpty) Text(m.text),
+        ]);
+      case 'video':
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.play_circle_fill, size: 38),
+          const SizedBox(width: 8),
+          Flexible(child: Text(m.mediaName ?? 'Video')),
+        ]);
+      case 'document':
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.description, size: 34),
+          const SizedBox(width: 8),
+          Flexible(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(m.mediaName ?? 'Document',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                const Text('Document', style: TextStyle(fontSize: 11.5)),
+              ])),
+        ]);
+      case 'voice':
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _playVoice(m),
+            icon: Icon(_playingId == m.id
+                ? Icons.pause_circle_filled
+                : Icons.play_circle_filled),
+          ),
+          // waveform-ish bars
+          Row(children: [
+            for (final h in [8.0, 14.0, 20.0, 12.0, 18.0, 9.0, 15.0, 11.0])
+              Container(
+                width: 3,
+                height: h,
+                margin: const EdgeInsets.symmetric(horizontal: 1.2),
+                decoration: BoxDecoration(
+                    color: m.mine ? Colors.white70 : AppColors.primary,
+                    borderRadius: BorderRadius.circular(2)),
+              ),
+          ]),
+          const SizedBox(width: 8),
+          Text(formatDurationMs(m.durationMs ?? 0)),
+        ]);
+      case 'location':
+      case 'live_location':
+        return InkWell(
+          onTap: () => _openMapCard(m),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 220,
+              height: 110,
+              decoration: BoxDecoration(
+                  color: AppColors.tint,
+                  borderRadius: BorderRadius.circular(10)),
+              child: const Icon(Icons.map, size: 44, color: AppColors.primary),
+            ),
+            const SizedBox(height: 5),
+            Text(
+                '${m.type == 'live_location' ? 'Live location' : 'Location'}: ${m.locationLabel ?? ''}',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ]),
+        );
+      default:
+        return Text(m.text,
+            style: TextStyle(color: m.mine ? Colors.white : Colors.black87));
+    }
+  }
+
+  Widget _bubble(_Msg m) {
+    final fg = m.mine ? Colors.white : Colors.black87;
+    return Align(
+      alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: GestureDetector(
+        onLongPress: () => _messageActions(m),
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: BoxConstraints(
+              maxWidth: MediaQuery.of(context).size.width * 0.78),
+          decoration: BoxDecoration(
+            color: m.mine ? AppColors.primary : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: m.mine ? null : Border.all(color: AppColors.border),
+          ),
+          child: DefaultTextStyle(
+            style: TextStyle(color: fg, fontSize: 14.5),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (m.replyToText != null && m.replyToText!.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                      color: m.mine ? Colors.white24 : AppColors.surface,
+                      borderRadius: BorderRadius.circular(8)),
+                  child: Text(m.replyToText!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          color:
+                              m.mine ? Colors.white : AppColors.textSecondary)),
+                ),
+                const SizedBox(height: 5),
+              ],
+              _bubbleContent(m),
+              const SizedBox(height: 3),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                if (m.starred)
+                  Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Icon(Icons.star,
+                          size: 12,
+                          color:
+                              m.mine ? Colors.amberAccent : AppColors.accent)),
+                Text(formatChatTime(m.at, DateTime.now()),
+                    style: TextStyle(
+                        fontSize: 10.5,
+                        color:
+                            m.mine ? Colors.white70 : AppColors.textSecondary)),
+                const SizedBox(width: 4),
+                _ticks(m),
+              ]),
+              if (m.reactions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Wrap(spacing: 4, children: [
+                    for (final e in m.reactions.values.toSet())
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                            color: m.mine ? Colors.white24 : AppColors.surface,
+                            borderRadius: BorderRadius.circular(9)),
+                        child: Text(e, style: const TextStyle(fontSize: 12)),
+                      ),
+                  ]),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<_Msg> _demoMsgs() {
+    final chat = DemoStore.instance.chatById(_demoChatId) ??
+        DemoStore.instance.chats().first;
+    _otherName = chat.otherName;
+    _blocked = DemoStore.instance.isBlockedChat(_demoChatId);
+    return chat.messages
+        .where((d) => !d.deletedForMe)
+        .map((d) => _Msg(
+              id: d.id.isEmpty
+                  ? 'seed_${d.at.microsecondsSinceEpoch}_${d.text.hashCode}'
+                  : d.id,
+              mine: d.mine,
+              type: d.type,
+              text: d.deletedForEveryone ? '' : d.text,
+              at: d.at,
+              mediaName: d.mediaName,
+              durationMs: d.durationMs,
+              lat: d.lat,
+              lng: d.lng,
+              locationLabel: d.locationLabel,
+              replyToText: d.replyToText,
+              reactions: d.reactions,
+              starred: d.starred,
+              deletedForEveryone: d.deletedForEveryone,
+              tick: d.mine
+                  ? (d.read ? TickState.read : TickState.delivered)
+                  : TickState.sent,
+              demo: d,
+            ))
+        .toList();
+  }
+
+  Widget _thread(List<_Msg> msgs) {
+    if (msgs.isEmpty) {
+      return const FriendlyEmpty(
+        icon: Icons.chat_bubble_outline,
+        title: 'Start the conversation',
+        subtitle: 'Send a message to get started.',
       );
     }
+    _scrollDown();
+    return ListView.builder(
+      controller: _scroll,
+      padding: const EdgeInsets.all(14),
+      itemCount: msgs.length,
+      itemBuilder: (_, i) => _bubble(msgs[i]),
+    );
+  }
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: const RouteBackButton(fallbackLocation: '/chats'),
-        title: const Text('Chat'),
-      ),
-      body: StreamBuilder<ChatConversation?>(
-        stream: repository.watchConversation(widget.chatId),
-        builder: (context, conversationSnapshot) {
-          if (conversationSnapshot.hasError) {
-            return const _ChatErrorState(
-                message: 'This chat is unavailable or you do not have access.');
-          }
-          if (!conversationSnapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final conversation = conversationSnapshot.data;
-          if (conversation == null ||
-              !conversation.participantIds.contains(userId)) {
-            return const _ChatErrorState(
-                message: 'This conversation could not be found.');
-          }
+  Widget _demoThread() => ListenableBuilder(
+        listenable: DemoStore.instance,
+        builder: (_, __) => Column(children: [
+          const DemoBanner(),
+          Expanded(child: _thread(_demoMsgs())),
+        ]),
+      );
 
-          return Column(
-            children: [
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                color: AppColors.tint,
-                child: Text(
-                  'Chat with ${conversation.otherName(userId)}',
-                  style: const TextStyle(
-                      color: AppColors.primaryPressed,
-                      fontWeight: FontWeight.w600),
-                ),
+  Widget _realThread() {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _chatRef.snapshots(),
+      builder: (context, chatSnap) {
+        if (chatSnap.hasError) {
+          logLoadError('chat room', chatSnap.error!);
+          return Column(children: [
+            MaterialBanner(
+              content: Text(chatErrorMessage(chatSnap.error!)),
+              actions: [
+                TextButton(
+                    onPressed: () => setState(() {}),
+                    child: const Text('Retry')),
+              ],
+            ),
+            Expanded(child: _demoThread()),
+          ]);
+        }
+        final cm = chatSnap.data?.data();
+        if (cm != null) {
+          final me = _uid;
+          _otherUid = ((cm['participants'] as List?) ?? const [])
+              .firstWhere((p) => p != me, orElse: () => '') as String;
+          final names = (cm['participantNames'] as Map?) ?? const {};
+          final n = names[_otherUid] as String?;
+          if (n != null && n.isNotEmpty) _otherName = n;
+          _blocked = ((cm['blockedBy'] as List?) ?? const []).contains(me);
+          final typing = (cm['typing'] as Map?) ?? const {};
+          final otherTyping = typing[_otherUid] is Timestamp &&
+              DateTime.now()
+                      .difference((typing[_otherUid] as Timestamp).toDate())
+                      .inSeconds <
+                  8;
+          return Column(children: [
+            if (otherTyping)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('typing…',
+                    style: TextStyle(
+                        color: AppColors.primary,
+                        fontStyle: FontStyle.italic,
+                        fontSize: 12.5)),
               ),
-              Expanded(
-                child: StreamBuilder<List<ChatMessage>>(
-                  stream: repository.watchMessages(widget.chatId),
-                  builder: (context, messageSnapshot) {
-                    if (messageSnapshot.hasError) {
-                      return const _ChatErrorState(
-                          message: 'Could not load messages.');
-                    }
-                    if (!messageSnapshot.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    final messages = messageSnapshot.data!;
-                    if (messages.isEmpty) {
-                      return const Center(
-                          child: Text('Send a message to start the chat.'));
-                    }
-                    return ListView.builder(
-                      reverse: true,
-                      padding: const EdgeInsets.all(16),
-                      itemCount: messages.length,
-                      itemBuilder: (context, index) {
-                        final message = messages[index];
-                        final isMine = message.senderId == userId;
-                        return _MessageBubble(message: message, isMine: isMine);
-                      },
-                    );
-                  },
-                ),
-              ),
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _messageController,
-                          minLines: 1,
-                          maxLines: 4,
-                          maxLength: 4000,
-                          textCapitalization: TextCapitalization.sentences,
-                          onSubmitted: (_) => _send(repository),
-                          decoration: InputDecoration(
-                            hintText: 'Message...',
-                            counterText: '',
-                            filled: true,
-                            fillColor: const Color(0xFFF3F5F4),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(24),
-                              borderSide: BorderSide.none,
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 12),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton.filled(
-                        tooltip: 'Send message',
-                        onPressed: _sending ? null : () => _send(repository),
-                        icon: _sending
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.send),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+            Expanded(child: _messagesStream()),
+          ]);
+        }
+        return _messagesStream();
+      },
+    );
+  }
+
+  Widget _messagesStream() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _chatRef
+          .collection('messages')
+          .orderBy('createdAt')
+          .limitToLast(300)
+          .snapshots(),
+      builder: (context, snap) {
+        if (snap.hasError) {
+          logLoadError('chat messages', snap.error!);
+          return Column(children: [
+            MaterialBanner(
+              content: Text(chatErrorMessage(snap.error!)),
+              actions: [
+                TextButton(
+                    onPressed: () => setState(() {}),
+                    child: const Text('Retry')),
+              ],
+            ),
+            Expanded(child: _demoThread()),
+          ]);
+        }
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final me = _uid;
+        final msgs = snap.data!.docs
+            .where((d) =>
+                !(((d.data()['deletedFor'] as List?) ?? const []).contains(me)))
+            .map((d) {
+          final m = d.data();
+          final ts = m['createdAt'];
+          return _Msg(
+            id: d.id,
+            mine: m['senderId'] == me,
+            type: m['type'] as String? ?? 'text',
+            text: m['text'] as String? ?? '',
+            at: ts is Timestamp ? ts.toDate() : DateTime.now(),
+            mediaUrl: m['mediaUrl'] as String?,
+            mediaName: m['mediaName'] as String?,
+            durationMs: (m['durationMs'] as num?)?.toInt(),
+            lat: (m['lat'] as num?)?.toDouble(),
+            lng: (m['lng'] as num?)?.toDouble(),
+            locationLabel: m['locationLabel'] as String?,
+            replyToText: m['replyToText'] as String?,
+            reactions: ((m['reactions'] as Map?) ?? const {})
+                .map((k, v) => MapEntry('$k', '$v')),
+            starred: ((m['starredBy'] as List?) ?? const []).contains(me),
+            deletedForEveryone: m['deletedForEveryone'] == true,
+            tick: tickStateFor(
+              hasServerTimestamp: ts is Timestamp,
+              deliveredTo: (m['deliveredTo'] as List?) ?? const [],
+              readBy: (m['readBy'] as List?) ?? const [],
+              otherUid: _otherUid,
+            ),
+            raw: m,
           );
-        },
+        }).toList();
+        // Mark newly arrived messages read while the room is open.
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => _markReadAndDelivered());
+        return _thread(msgs);
+      },
+    );
+  }
+
+  void _attachSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Wrap(children: [
+          for (final (icon, label, action)
+              in <(IconData, String, VoidCallback)>[
+            (
+              Icons.photo_library,
+              'Gallery photo',
+              () => _pickImage(ImageSource.gallery)
+            ),
+            (
+              Icons.camera_alt,
+              'Camera photo',
+              () => _pickImage(ImageSource.camera)
+            ),
+            (Icons.videocam, 'Video', _pickVideo),
+            (Icons.description, 'Document', _pickDocument),
+            (Icons.location_on, 'Location pin', () => _shareLocation()),
+            (
+              Icons.my_location,
+              'Live location',
+              () => _shareLocation(live: true)
+            ),
+          ])
+            SizedBox(
+              width: MediaQuery.of(sheet).size.width / 3,
+              child: InkWell(
+                onTap: () {
+                  Navigator.pop(sheet);
+                  action();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Column(children: [
+                    CircleAvatar(
+                        radius: 26,
+                        backgroundColor: AppColors.tint,
+                        child: Icon(icon, color: AppColors.primary)),
+                    const SizedBox(height: 6),
+                    Text(label,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12.5)),
+                  ]),
+                ),
+              ),
+            ),
+        ]),
       ),
     );
   }
-}
 
-class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, required this.isMine});
+  void _emojiSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final e in [
+              '😀',
+              '😂',
+              '😊',
+              '😍',
+              '🙏',
+              '👍',
+              '👏',
+              '❤️',
+              '🔥',
+              '🎉',
+              '😢',
+              '😮',
+              '🤝',
+              '✅',
+              '⏰',
+              '📍',
+              '🛠️',
+              '💡',
+              '⭐',
+              '🙂'
+            ])
+              InkWell(
+                onTap: () {
+                  _ctrl.text = '${_ctrl.text}$e';
+                  _ctrl.selection = TextSelection.fromPosition(
+                      TextPosition(offset: _ctrl.text.length));
+                  Navigator.pop(sheet);
+                },
+                child: Text(e, style: const TextStyle(fontSize: 28)),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
 
-  final ChatMessage message;
-  final bool isMine;
+  Widget _composer() {
+    return SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_uploads.isNotEmpty)
+          for (final q in _uploads)
+            ListTile(
+              dense: true,
+              leading: Icon(q.type == 'image'
+                  ? Icons.photo
+                  : q.type == 'voice'
+                      ? Icons.mic
+                      : Icons.description),
+              title: Text(q.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: q.failed
+                  ? Text(q.error ?? 'Upload failed',
+                      style: const TextStyle(color: AppColors.danger))
+                  : LinearProgressIndicator(value: q.progress),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (q.failed)
+                  IconButton(
+                      icon: const Icon(Icons.refresh),
+                      tooltip: 'Retry upload',
+                      onPressed: () => _upload(q)),
+                IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: 'Cancel',
+                    onPressed: () {
+                      q.task?.cancel();
+                      setState(() => _uploads.remove(q));
+                    }),
+              ]),
+            ),
+        if (_replyTo != null)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.border)),
+            child: Row(children: [
+              const Icon(Icons.reply, size: 17, color: AppColors.primary),
+              const SizedBox(width: 7),
+              Expanded(
+                  child: Text(
+                      _replyTo!.text.isEmpty
+                          ? messagePreview({'type': _replyTo!.type})
+                          : _replyTo!.text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis)),
+              IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close, size: 17),
+                  onPressed: () => setState(() => _replyTo = null)),
+            ]),
+          ),
+        if (_blocked)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+                color: const Color(0xFFFDECEA),
+                borderRadius: BorderRadius.circular(10)),
+            child: Row(children: [
+              const Expanded(child: Text('You have blocked this user.')),
+              TextButton(onPressed: _toggleBlock, child: const Text('Unblock')),
+            ]),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+          child: Row(children: [
+            IconButton(
+                icon: const Icon(Icons.emoji_emotions_outlined),
+                tooltip: 'Emoji',
+                onPressed: _emojiSheet),
+            IconButton(
+                icon: const Icon(Icons.attach_file),
+                tooltip: 'Photo, video, document, location',
+                onPressed: _attachSheet),
+            Expanded(
+              child: TextField(
+                controller: _ctrl,
+                minLines: 1,
+                maxLines: 4,
+                textInputAction: TextInputAction.send,
+                onChanged: (v) {
+                  _onTyping(v);
+                  setState(() {});
+                },
+                onSubmitted: (_) => _sendText(),
+                decoration: InputDecoration(
+                  hintText: _recording
+                      ? 'Recording… ${_recordSecs}s'
+                      : 'Type a message',
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (_ctrl.text.trim().isEmpty)
+              FilledButton(
+                onPressed: _toggleRecord,
+                style: FilledButton.styleFrom(
+                    backgroundColor:
+                        _recording ? AppColors.danger : AppColors.primary,
+                    shape: const CircleBorder(),
+                    padding: const EdgeInsets.all(14)),
+                child: Icon(_recording ? Icons.stop : Icons.mic, size: 19),
+              )
+            else
+              FilledButton(
+                onPressed: _sendText,
+                style: FilledButton.styleFrom(
+                    shape: const CircleBorder(),
+                    padding: const EdgeInsets.all(14)),
+                child: const Icon(Icons.send, size: 19),
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final time = message.createdAt;
-    final timeLabel = time == null
-        ? ''
-        : '${time.toLocal().hour.toString().padLeft(2, '0')}:${time.toLocal().minute.toString().padLeft(2, '0')}';
-    return Align(
-      alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints:
-            BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: isMine ? AppColors.tint : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: isMine ? null : Border.all(color: AppColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(message.text),
-            if (timeLabel.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                timeLabel,
-                style: const TextStyle(
-                    fontSize: 11, color: AppColors.textSecondary),
-              ),
+    final title = _isDemo
+        ? (DemoStore.instance.chatById(_demoChatId)?.otherName ?? 'Chat')
+        : _otherName;
+    return Scaffold(
+      appBar: AppBar(
+        leading: const AppBackButton(fallback: '/chats'),
+        title: Row(children: [
+          CircleAvatar(
+              radius: 17,
+              backgroundColor: AppColors.tint,
+              child: Text(title.isEmpty ? '?' : title[0],
+                  style: const TextStyle(
+                      color: AppColors.primaryPressed,
+                      fontWeight: FontWeight.w700))),
+          const SizedBox(width: 9),
+          Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
+          if (_isDemo)
+            const Padding(
+                padding: EdgeInsets.only(left: 8), child: DemoBadge()),
+        ]),
+        actions: [
+          IconButton(
+              icon: const Icon(Icons.call_outlined),
+              tooltip: 'Voice call',
+              onPressed: () => _openCall(video: false)),
+          IconButton(
+              icon: const Icon(Icons.videocam_outlined),
+              tooltip: 'Video call',
+              onPressed: () => _openCall(video: true)),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'block') _toggleBlock();
+              if (v == 'report') _report();
+              if (v == 'media') {
+                _snack(context,
+                    'Shared media appears in this chat as photos and documents.');
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'media', child: Text('Shared media')),
+              PopupMenuItem(
+                  value: 'block', child: Text(_blocked ? 'Unblock' : 'Block')),
+              const PopupMenuItem(value: 'report', child: Text('Report')),
             ],
-          ],
-        ),
+          ),
+        ],
       ),
+      body: Column(children: [
+        Expanded(child: _isDemo ? _demoThread() : _realThread()),
+        _composer(),
+      ]),
     );
   }
 }
 
-class WorkerChatHomeScreen extends StatelessWidget {
-  const WorkerChatHomeScreen({super.key});
+/// Call screen. Honest state: WebRTC media needs a TURN server + two
+/// devices (SRS FR-CHAT-16); until that is deployed this screen says so
+/// plainly instead of faking a connected call.
+class _CallScreen extends StatefulWidget {
+  const _CallScreen({required this.name, required this.video});
+  final String name;
+  final bool video;
+  @override
+  State<_CallScreen> createState() => _CallScreenState();
+}
+
+class _CallScreenState extends State<_CallScreen> {
+  bool _muted = false;
+  bool _speaker = false;
+  bool _cameraOff = false;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          leading: const RouteBackButton(fallbackLocation: '/'),
-          title: const Text('Worker workspace'),
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(
-                color: AppColors.primary,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.handyman_outlined, color: Colors.white, size: 32),
-                  SizedBox(height: 14),
-                  Text(
-                    'Stay connected with your customers',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700),
-                  ),
-                  SizedBox(height: 8),
-                  Text(
-                    'Reply to customer messages and discuss their service needs here.',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            Card(
-              child: ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: AppColors.tint,
-                  child:
-                      Icon(Icons.chat_bubble_outline, color: AppColors.primary),
-                ),
-                title: const Text('Customer chats',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: const Text('Open your conversations'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/chats?mode=worker'),
-              ),
-            ),
+        backgroundColor: const Color(0xFF0B3D24),
+        body: SafeArea(
+          child: Column(children: [
+            const Spacer(),
+            CircleAvatar(
+                radius: 52,
+                backgroundColor: AppColors.tint,
+                child: Text(widget.name.isEmpty ? '?' : widget.name[0],
+                    style: const TextStyle(
+                        fontSize: 40,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primaryPressed))),
+            const SizedBox(height: 16),
+            Text(widget.name,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: AppColors.tint,
-                  child: Icon(Icons.person_outline, color: AppColors.primary),
-                ),
-                title: const Text('My profile',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                subtitle:
-                    const Text('Set your service location and availability'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/screen/37'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 34),
+              child: Text(
+                widget.video
+                    ? 'Video calling setup (TURN server) is still pending, '
+                        'so the call cannot connect. Please use chat '
+                        'or a voice note for now.'
+                    : 'Voice calling setup (TURN server) is still pending, '
+                        'so the call cannot connect. Please use chat '
+                        'or a voice note for now.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, height: 1.4),
               ),
             ),
-          ],
+            const Spacer(),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              _callBtn(_muted ? Icons.mic_off : Icons.mic, 'Mute',
+                  () => setState(() => _muted = !_muted)),
+              _callBtn(Icons.call_end, 'End', () => Navigator.pop(context),
+                  danger: true),
+              _callBtn(_speaker ? Icons.volume_up : Icons.volume_down,
+                  'Speaker', () => setState(() => _speaker = !_speaker)),
+              if (widget.video)
+                _callBtn(_cameraOff ? Icons.videocam_off : Icons.videocam,
+                    'Camera', () => setState(() => _cameraOff = !_cameraOff)),
+            ]),
+            const SizedBox(height: 34),
+          ]),
         ),
       );
-}
 
-class _EmptyChatState extends StatelessWidget {
-  const _EmptyChatState({
-    required this.message,
-    this.actionLabel,
-    this.onPressed,
-  });
-
-  final String message;
-  final String? actionLabel;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.chat_bubble_outline,
-                  size: 52, color: AppColors.primary),
-              const SizedBox(height: 14),
-              Text(message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.textSecondary)),
-              if (actionLabel != null) ...[
-                const SizedBox(height: 18),
-                OutlinedButton(onPressed: onPressed, child: Text(actionLabel!)),
-              ],
-            ],
-          ),
+  Widget _callBtn(IconData icon, String label, VoidCallback onTap,
+          {bool danger = false}) =>
+      Column(children: [
+        FilledButton(
+          onPressed: onTap,
+          style: FilledButton.styleFrom(
+              backgroundColor: danger ? AppColors.danger : Colors.white24,
+              shape: const CircleBorder(),
+              padding: const EdgeInsets.all(17)),
+          child: Icon(icon, color: Colors.white),
         ),
-      );
-}
-
-class _ChatErrorState extends StatelessWidget {
-  const _ChatErrorState({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.textSecondary)),
-        ),
-      );
+        const SizedBox(height: 5),
+        Text(label,
+            style: const TextStyle(color: Colors.white70, fontSize: 12)),
+      ]);
 }

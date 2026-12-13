@@ -1,241 +1,453 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/models.dart';
+import 'email_verification.dart';
+import 'phone_auth.dart';
+import 'profile_sync.dart';
+
+final authRepoProvider = Provider((ref) => AuthRepository());
 
 enum SignupResult { created, alreadyRegistered }
 
-enum EmailSignupResult { verificationSent, created, alreadyRegistered }
+/// Outcome of mobile sign-up. When the user also gave an e-mail, the
+/// verification mail is sent after the profile is created; a failure
+/// there never fails registration — [emailErrorCode] carries the reason
+/// so the verify screen can offer a different address.
+class SignupOutcome {
+  const SignupOutcome(this.result,
+      {this.emailSent = false,
+      this.emailErrorCode,
+      this.profileQueued = false,
+      this.profileErrorCode});
+  final SignupResult result;
+  final bool emailSent;
+  final String? emailErrorCode;
 
-class AuthProfileException implements Exception {
-  const AuthProfileException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => message;
+  /// Profile could not be written to Firestore yet (e.g. rules not
+  /// deployed) and is queued on the phone; the user still enters.
+  final bool profileQueued;
+  final String? profileErrorCode;
 }
 
-/// Phone OTP verifies the number (SRS FR-AUTH-03). A password is then linked to the same account
-/// through a synthetic e-mail, so users can log in with "mobile + password" (FR-AUTH-04).
+enum ProfileCreateOutcome { created, alreadyExists, queued }
+
+/// Seam for profile-document writes, so tests can assert the exact
+/// fields (authMethods, verified flags) without Firestore.
+abstract class ProfileStore {
+  Future<Map<String, dynamic>?> fetchUser(String uid);
+  Future<void> createUser(String uid, Map<String, dynamic> fields);
+  Future<void> createWorkerIfAbsent(String uid, Map<String, dynamic> fields);
+}
+
+class FirestoreProfileStore implements ProfileStore {
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
+
+  @override
+  Future<Map<String, dynamic>?> fetchUser(String uid) async =>
+      (await _db.collection('users').doc(uid).get()).data();
+
+  @override
+  Future<void> createUser(String uid, Map<String, dynamic> fields) =>
+      _db.collection('users').doc(uid).set(fields, SetOptions(merge: true));
+
+  @override
+  Future<void> createWorkerIfAbsent(
+      String uid, Map<String, dynamic> fields) async {
+    final ref = _db.collection('workers').doc(uid);
+    if (!(await ref.get()).exists) await ref.set(fields);
+  }
+}
+
+/// Dual verification (user change request, 12 Dec 2026): register, log
+/// in and verify by e-mail link OR mobile-number SMS OTP, both linkable
+/// on one account.
+///
+/// Mobile path: OTP verifies the number (any valid Pakistani mobile,
+/// real SMS via Firebase), then the password is linked through a
+/// synthetic e-mail so "mobile + password" login works. Adding a real
+/// e-mail later swaps the synthetic address for the real one after the
+/// verification link is tapped (see email_verification.dart); from then
+/// on the same password logs in with the e-mail, and the mobile stays a
+/// verified contact for OTP flows. E-mail path: account created with
+/// e-mail + password, verification mail sent, and the Firestore profile
+/// is created only once the e-mail is verified; a mobile number can be
+/// linked later from Profile.
 class AuthRepository {
-  final _auth = FirebaseAuth.instance;
-  final _db = FirebaseFirestore.instance;
+  AuthRepository({
+    PhoneAuthGateway? gateway,
+    EmailVerificationService? emailService,
+    ProfileStore? profileStore,
+    PendingProfileStore? pendingStore,
+  })  : _gateway = gateway ?? FirebasePhoneAuthGateway(),
+        _emailService = emailService ?? EmailVerificationService(),
+        _profiles = profileStore ?? FirestoreProfileStore(),
+        _pending = pendingStore ?? SharedPrefsPendingProfileStore();
+
+  final PhoneAuthGateway _gateway;
+  final EmailVerificationService _emailService;
+  final ProfileStore _profiles;
+  final PendingProfileStore _pending;
   String? _verificationId;
   int? _resendToken;
+  bool _autoVerified = false;
 
-  static String normalize(String phone) {
-    var d = phone.replaceAll(RegExp(r'\D'), '');
-    if (d.startsWith('0')) d = '92${d.substring(1)}';
-    if (!d.startsWith('92')) d = '92$d';
-    return d;
-  }
+  EmailVerificationService get emailService => _emailService;
 
+  static String normalize(String phone) => PhoneNumbers.digits(phone);
   static String emailFor(String phone) =>
-      '${normalize(phone)}@users.hunarnearme.app';
+      '${PhoneNumbers.digits(phone)}@users.hunarnearme.app';
 
-  Future<void> sendOtp(String phone,
-      {required void Function() onSent,
-      required void Function(String) onError}) async {
-    await _auth.verifyPhoneNumber(
-      phoneNumber: '+${normalize(phone)}',
-      timeout: const Duration(seconds: 60),
-      forceResendingToken: _resendToken,
-      verificationCompleted: (cred) async => _auth.signInWithCredential(cred),
-      verificationFailed: (e) {
-        final details = e.message ?? '';
-        final message = details.toUpperCase().contains('BILLING_NOT_ENABLED')
-            ? 'Firebase billing is not enabled. Real SMS requires a billing account; for free testing, add a test phone number in Firebase Console.'
-            : e.code == 'operation-not-allowed'
-                ? 'Phone sign-in is disabled for this Firebase project. Enable Phone in Firebase Console under Authentication > Sign-in method.'
-                : details.isEmpty
-                    ? 'Could not send the code'
-                    : details;
-        onError(message);
-      },
-      codeSent: (id, token) {
-        _verificationId = id;
-        _resendToken = token;
-        onSent();
-      },
-      codeAutoRetrievalTimeout: (id) => _verificationId = id,
-    );
+  bool get hasPendingVerification => _verificationId != null;
+
+  // ---------------------------------------------------------------- OTP
+
+  /// Sends the SMS code to [phone] (any valid Pakistani mobile, any
+  /// format). [onAutoVerified] fires when Android auto-retrieval /
+  /// instant verification completes without the user typing a code; the
+  /// caller then finishes sign-up with [completeSignupAfterAutoVerify].
+  Future<void> sendOtp(
+    String phone, {
+    required void Function() onSent,
+    required void Function(String message) onError,
+    void Function()? onAutoVerified,
+  }) =>
+      _sendOtp(phone, onSent: onSent, onError: onError,
+          onAutoCredential: (credential) async {
+        try {
+          await _gateway.signInWithAutoCredential(credential);
+          _autoVerified = true;
+          if (onAutoVerified != null) {
+            onAutoVerified();
+          } else {
+            onSent();
+          }
+        } on FirebaseAuthException catch (e) {
+          onError('${mapAuthError(e.code, e.message)}\nCode: ${e.code}');
+        } catch (e) {
+          onError(describeProfileError(e));
+        }
+      });
+
+  /// Sends the SMS code for linking this number to the signed-in
+  /// (e-mail) account. Auto-verified credentials are handed to
+  /// [onAutoCredential] for linking — no sign-in happens, so the
+  /// current account is never switched.
+  Future<void> sendOtpForLink(
+    String phone, {
+    required void Function() onSent,
+    required void Function(String message) onError,
+    required void Function(Object credential) onAutoCredential,
+  }) =>
+      _sendOtp(phone,
+          onSent: onSent, onError: onError, onAutoCredential: onAutoCredential);
+
+  Future<void> _sendOtp(
+    String phone, {
+    required void Function() onSent,
+    required void Function(String message) onError,
+    required void Function(Object credential) onAutoCredential,
+  }) async {
+    final String e164;
+    try {
+      e164 = PhoneNumbers.toE164(phone);
+    } on FormatException catch (e) {
+      onError(e.message);
+      return;
+    }
+    _autoVerified = false;
+    try {
+      await _gateway.verifyPhoneNumber(
+        e164: e164,
+        forceResendingToken: _resendToken,
+        onCodeSent: (id, token) {
+          _verificationId = id;
+          _resendToken = token;
+          onSent();
+        },
+        onAutoVerified: onAutoCredential,
+        onFailed: (code, message) => onError(mapAuthError(code, message)),
+        onAutoRetrievalTimeout: (id) => _verificationId = id,
+      );
+    } on FirebaseAuthException catch (e) {
+      onError('${mapAuthError(e.code, e.message)}\nCode: ${e.code}');
+    } catch (e) {
+      onError(describeProfileError(e));
+    }
   }
 
-  Future<SignupResult> verifyAndCreate(String code, SignupData d) async {
-    final cred = PhoneAuthProvider.credential(
-        verificationId: _verificationId!, smsCode: code);
-    final phoneNumber = '+${normalize(d.phone)}';
-    final currentUser = _auth.currentUser;
-    final user = currentUser?.phoneNumber == phoneNumber
-        ? currentUser!
-        : (await _auth.signInWithCredential(cred)).user!;
-    final userRef = _db.collection('users').doc(user.uid);
-    final existingUser = await userRef.get();
-    if (existingUser.exists) {
-      await _auth.signOut();
-      _verificationId = null;
-      _resendToken = null;
-      return SignupResult.alreadyRegistered;
-    }
+  // ------------------------------------------------------- registration
 
+  /// E-mail-first registration: create the account and mail the
+  /// verification link. Profile creation waits for verification.
+  Future<void> registerWithEmail(SignupData d) =>
+      _emailService.registerWithEmail(d.email ?? '', d.password);
+
+  /// Verifies the typed 6-digit code and creates the profile
+  /// (mobile-first registration).
+  Future<SignupOutcome> verifyAndCreate(String code, SignupData d) async {
+    if (_autoVerified && _emailService.uid != null) {
+      return _completeProfile(d);
+    }
+    if (_verificationId == null) {
+      throw FirebaseAuthException(code: 'session-expired');
+    }
+    await _gateway.signInWithSmsCode(_verificationId!, code.trim());
+    return _completeProfile(d);
+  }
+
+  /// Finishes mobile sign-up after auto-retrieval/instant verification.
+  Future<SignupOutcome> completeSignupAfterAutoVerify(SignupData d) =>
+      _completeProfile(d);
+
+  Future<SignupOutcome> _completeProfile(SignupData d) async {
+    final uid = _emailService.uid!;
+    if (await _profiles.fetchUser(uid) != null) {
+      await _emailService.signOut();
+      _clear();
+      return const SignupOutcome(SignupResult.alreadyRegistered);
+    }
     try {
-      await user.linkWithCredential(EmailAuthProvider.credential(
-          email: emailFor(d.phone), password: d.password));
+      await _emailService.linkEmailCredential(emailFor(d.phone), d.password);
     } on FirebaseAuthException catch (e) {
-      if (e.code == 'credential-already-in-use') {
-        await _auth.signOut();
-        _verificationId = null;
-        _resendToken = null;
-        return SignupResult.alreadyRegistered;
+      if (e.code == 'credential-already-in-use' ||
+          e.code == 'email-already-in-use') {
+        await _emailService.signOut();
+        _clear();
+        return const SignupOutcome(SignupResult.alreadyRegistered);
       }
       if (e.code != 'provider-already-linked') rethrow;
     }
-    await _createProfile(user, d, mobile: phoneNumber);
-    _verificationId = null;
-    _resendToken = null;
-    return SignupResult.created;
-  }
-
-  Future<EmailSignupResult> beginEmailSignup(SignupData d) async {
-    final email = d.email.trim().toLowerCase();
-    User user;
-    try {
-      user = (await _auth.createUserWithEmailAndPassword(
-        email: email,
-        password: d.password,
-      ))
-          .user!;
-    } on FirebaseAuthException catch (e) {
-      if (e.code != 'email-already-in-use') rethrow;
-
-      user = (await _auth.signInWithEmailAndPassword(
-        email: email,
-        password: d.password,
-      ))
-          .user!;
-      await user.reload();
-      user = _auth.currentUser!;
-
-      final existingProfile = await _db.collection('users').doc(user.uid).get();
-      if (existingProfile.exists) {
-        await _auth.signOut();
-        return EmailSignupResult.alreadyRegistered;
-      }
-      if (user.emailVerified) {
-        await _createProfile(user, d, email: email);
-        return EmailSignupResult.created;
+    final profileOutcome = await createOrQueueProfile(
+        name: d.name, role: d.role, trade: d.trade);
+    // Optional e-mail on the mobile path: mail the verification link
+    // now that the account and profile exist. Any failure is reported,
+    // never fatal — the account works fully with the mobile number.
+    var emailSent = false;
+    String? emailErrorCode;
+    final email = (d.email ?? '').trim();
+    if (email.isNotEmpty) {
+      try {
+        await _emailService.addOrChangeEmail(email);
+        emailSent = true;
+      } on FirebaseAuthException catch (e) {
+        emailErrorCode = e.code;
+      } catch (_) {
+        emailErrorCode = 'unknown';
       }
     }
-
-    await user.updateDisplayName(d.name);
-    await user.sendEmailVerification();
-    return EmailSignupResult.verificationSent;
+    _clear();
+    return SignupOutcome(SignupResult.created,
+        emailSent: emailSent,
+        emailErrorCode: emailErrorCode,
+        profileQueued: profileOutcome == ProfileCreateOutcome.queued,
+        profileErrorCode: lastProfileErrorCode);
   }
 
-  Future<SignupResult> completeEmailSignup(SignupData d) async {
-    final email = d.email.trim().toLowerCase();
-    final signedInUser = _auth.currentUser;
-    if (signedInUser == null || signedInUser.email?.toLowerCase() != email) {
-      throw FirebaseAuthException(
-        code: 'email-signup-session-missing',
-        message: 'Restart email sign-up with the same address.',
-      );
-    }
+  /// Creates the Firestore profile for the signed-in account from
+  /// whatever is verified on it right now: `authMethods` lists the
+  /// verified methods ('email' and/or 'phone'), with matching
+  /// `emailVerified` / `phoneVerified` flags, `email`, and `mobile`
+  /// (E.164, empty until a number is linked). Returns false when a
+  /// profile already exists.
+  ///
+  /// NOTE (rules): profile creation for an e-mail-verified account with
+  /// no phone claim needs the coordinator's firestore.rules update —
+  /// allow create when the phone claim matches `mobile` OR the
+  /// email_verified claim is true and `email` matches the token e-mail.
+  /// Last profile-write error code (support line in the UI).
+  String? lastProfileErrorCode;
 
-    await signedInUser.reload();
-    final user = _auth.currentUser!;
-    await user.getIdToken(true);
-    if (!user.emailVerified) {
-      throw FirebaseAuthException(
-        code: 'email-not-verified',
-        message: 'Verify the link in your email, then return to the app.',
-      );
-    }
-
-    final existingProfile = await _db.collection('users').doc(user.uid).get();
-    if (existingProfile.exists) {
-      await _auth.signOut();
-      return SignupResult.alreadyRegistered;
-    }
-
-    await _createProfile(user, d, email: email);
-    return SignupResult.created;
-  }
-
-  Future<void> resendEmailVerification(String email) async {
-    final user = _auth.currentUser;
-    if (user == null || user.email?.toLowerCase() != email.toLowerCase()) {
-      throw FirebaseAuthException(
-        code: 'email-signup-session-missing',
-        message: 'Restart email sign-up to request another link.',
-      );
-    }
-    await user.sendEmailVerification();
-  }
-
-  Future<UserCredential> loginWithEmail(String email, String password) =>
-      _auth.signInWithEmailAndPassword(
-        email: email.trim().toLowerCase(),
-        password: password,
-      );
-
-  Future<bool> hasProfile(String uid) async =>
-      (await _db.collection('users').doc(uid).get()).exists;
-
-  Future<String> destinationForRole(String uid) async {
-    final snapshot = await _db.collection('users').doc(uid).get();
-    if (!snapshot.exists) {
-      throw const AuthProfileException(
-          'Your account profile is missing. Please contact support.');
-    }
-
-    final roles = snapshot.data()?['roles'];
-    if (roles is! List || roles.any((role) => role is! String)) {
-      throw const AuthProfileException(
-          'Your account role could not be loaded. Please contact support.');
-    }
-    if (roles.contains('worker')) return '/worker';
-    if (roles.contains('customer')) return '/home';
-    throw const AuthProfileException(
-        'This account does not have a customer or worker role.');
-  }
-
-  Future<void> _createProfile(
-    User user,
-    SignupData d, {
-    String? email,
-    String? mobile,
+  Future<bool> createProfileForCurrentUser({
+    required String name,
+    required String role,
+    String? trade,
   }) async {
-    final phone =
-        mobile ?? (d.phone.trim().isEmpty ? null : '+${normalize(d.phone)}');
-    final userData = <String, dynamic>{
-      'name': d.name,
+    final outcome =
+        await _createProfileOnce(name: name, role: role, trade: trade);
+    return outcome == ProfileCreateOutcome.created;
+  }
+
+  /// Creates the profile, or queues it on the phone when Firestore
+  /// refuses (rules not deployed, stale token, offline). A verified
+  /// user ALWAYS proceeds into the app; [retryPendingProfile] syncs
+  /// later. Never throws for a profile-write failure.
+  Future<ProfileCreateOutcome> createOrQueueProfile({
+    required String name,
+    required String role,
+    String? trade,
+  }) async {
+    try {
+      final outcome =
+          await _createProfileOnce(name: name, role: role, trade: trade);
+      lastProfileErrorCode = null;
+      if (outcome != ProfileCreateOutcome.queued) {
+        await _pending.clear();
+      }
+      return outcome;
+    } catch (e) {
+      lastProfileErrorCode = errorCodeOf(e);
+      final uid = _emailService.uid;
+      if (uid != null) {
+        await _pending.save(PendingProfile(
+            uid: uid,
+            name: name,
+            role: role,
+            trade: trade,
+            errorCode: lastProfileErrorCode));
+      }
+      return ProfileCreateOutcome.queued;
+    }
+  }
+
+  Future<PendingProfile?> pendingProfile() => _pending.load();
+
+  /// Retries a queued profile for the signed-in user. Returns true
+  /// when nothing is pending anymore (synced or already existed).
+  Future<bool> retryPendingProfile() async {
+    final pending = await _pending.load();
+    if (pending == null) return true;
+    if (_emailService.uid == null || _emailService.uid != pending.uid) {
+      return false;
+    }
+    final outcome = await createOrQueueProfile(
+        name: pending.name, role: pending.role, trade: pending.trade);
+    return outcome != ProfileCreateOutcome.queued;
+  }
+
+  Future<ProfileCreateOutcome> _createProfileOnce({
+    required String name,
+    required String role,
+    String? trade,
+  }) async {
+    final uid = _emailService.uid!;
+    // Fresh token first: rules read email_verified / phone_number
+    // claims, which are stale right after a verification link tap.
+    await _emailService.refreshIdToken();
+    try {
+      return await _writeProfile(uid, name: name, role: role, trade: trade);
+    } catch (e) {
+      if (errorCodeOf(e) != 'permission-denied') rethrow;
+      await _emailService.refreshIdToken();
+      return _writeProfile(uid, name: name, role: role, trade: trade);
+    }
+  }
+
+  Future<ProfileCreateOutcome> _writeProfile(
+    String uid, {
+    required String name,
+    required String role,
+    String? trade,
+  }) async {
+    if (await _profiles.fetchUser(uid) != null) {
+      if (role == 'worker') await _ensureWorker(uid, name, trade);
+      return ProfileCreateOutcome.alreadyExists;
+    }
+    final email = _emailService.realAccountEmail;
+    final emailVerified = email != null && _emailService.accountEmailVerified;
+    final phone = _emailService.accountPhone;
+    await _profiles.createUser(uid, {
+      'name': name,
+      'mobile': phone ?? '',
+      if (email != null && emailVerified) 'email': email,
+      if (email != null && !emailVerified) 'pendingEmail': email,
+      'emailVerified': emailVerified,
+      'phoneVerified': phone != null,
+      'authMethods': [
+        if (emailVerified) 'email',
+        if (phone != null) 'phone',
+      ],
       'language': 'en',
+      'roles': [role],
+      'status': 'active',
       'termsAcceptedAt': FieldValue.serverTimestamp(),
       'termsVersion': '1.2',
-      'roles': [d.role],
-      'status': 'active',
       'createdAt': FieldValue.serverTimestamp(),
-      if (email != null) 'email': email,
-      if (phone != null) 'mobile': phone,
-    };
-    await _db.collection('users').doc(user.uid).set(userData);
+    });
+    if (role == 'worker') await _ensureWorker(uid, name, trade);
+    return ProfileCreateOutcome.created;
+  }
 
-    if (d.role == 'worker') {
-      await _db.collection('workers').doc(user.uid).set({
-        'displayName': d.name,
-        'mainTrade': d.trade ?? '',
+  Future<void> _ensureWorker(String uid, String name, String? trade) =>
+      _profiles.createWorkerIfAbsent(uid, {
+        'displayName': name,
+        'mainTrade': trade ?? '',
         'status': 'draft',
         'available': false,
         'ratingAvg': 0,
         'reviewCount': 0,
+        'baseFee': 0,
+        'radiusKm': 10,
+        'areaLabel': '',
+        'bio': '',
+        'feeStatus': 'unpaid',
         'createdAt': FieldValue.serverTimestamp(),
       });
-    }
+
+  /// The signed-in user's profile document, or null when registration
+  /// has not finished (e.g. e-mail not verified yet).
+  Future<Map<String, dynamic>?> fetchMyProfile() async {
+    final uid = _emailService.uid;
+    if (uid == null) return null;
+    return _profiles.fetchUser(uid);
   }
 
-  Future<void> login(String phone, String password) => _auth
-      .signInWithEmailAndPassword(email: emailFor(phone), password: password);
+  // ------------------------------------------------------------ linking
 
-  Future<void> logout() => _auth.signOut();
+  /// Links the OTP-verified number to the signed-in account using the
+  /// typed SMS code.
+  Future<void> linkPhoneWithCode(String code, String phone) async {
+    if (_verificationId == null) {
+      throw FirebaseAuthException(code: 'session-expired');
+    }
+    final credential = _gateway.smsCredential(_verificationId!, code.trim());
+    await linkPhoneWithCredential(credential, phone);
+  }
+
+  Future<void> linkPhoneWithCredential(Object credential, String phone) async {
+    await _emailService.linkPhone(credential, PhoneNumbers.toE164(phone));
+    _clear();
+  }
+
+  void _clear() {
+    _verificationId = null;
+    _resendToken = null;
+    _autoVerified = false;
+  }
+
+  // ------------------------------------------------------ login / reset
+
+  /// Login option 1: e-mail + password (e-mail-first accounts, and
+  /// mobile accounts whose verified e-mail replaced the synthetic one).
+  Future<void> loginWithEmail(String email, String password) =>
+      _emailService.signInWithEmail(email, password);
+
+  /// Login option 2: mobile number + password, via the synthetic login
+  /// e-mail linked at mobile sign-up.
+  Future<void> loginWithMobile(String phone, String password) =>
+      _emailService.signInWithEmail(emailFor(phone), password);
+
+  /// Forgot password by SMS: verify the code, then set a new password.
+  Future<void> resetPasswordWithCode(String code, String newPassword) async {
+    if (_verificationId == null && !_autoVerified) {
+      throw FirebaseAuthException(code: 'session-expired');
+    }
+    if (!_autoVerified) {
+      await _gateway.signInWithSmsCode(_verificationId!, code.trim());
+    }
+    try {
+      await _emailService.updatePassword(newPassword);
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'requires-recent-login') rethrow;
+      final phone = _emailService.accountPhone;
+      if (phone == null) rethrow;
+      await _emailService.linkEmailCredential(emailFor(phone), newPassword);
+    }
+    _clear();
+  }
+
+  Future<void> logout() async {
+    _clear();
+    await _emailService.signOut();
+  }
 }

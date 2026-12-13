@@ -1,3 +1,5 @@
+> **Legacy document (pre-v5.1 architecture).** This describes the older NestJS backend / Next.js web admin / `flutter_app/` bundle, which is out of scope for v5.1 (SRS CR-02). The v5.1 app is the Flutter app at the repo root with Firebase; see the root `README.md`, `docs/TRACEABILITY.md` and `docs/OTP-SETUP-ROMAN-URDU.md`.
+
 # Manual Acceptance Scenarios
 
 Run these after `npm install`, Docker DB startup and Flutter Android initialization. None of the end-to-end device cases could be executed in the artifact creation environment (no Flutter SDK, Docker or npm network access).
@@ -17,11 +19,10 @@ Run these after `npm install`, Docker DB startup and Flutter Android initializat
 13. Enable customer GPS and worker GPS; confirm geodesic kilometers appear and nearby results are filtered by radius. Assert it is straight-line, not driving distance.
 14. Customer requests service with description and optional quote; worker sends quote, customer accepts, worker marks in progress/completed.
 15. Verify only completed booking customer can submit a single review; second review rejected. Confirm aggregate updates if admin hides review.
-16. Sign in as a customer and an approved worker. Start a chat from the worker card, exchange messages, and confirm both inboxes update live. Verify an unrelated account cannot read the conversation or its messages. Deploy the updated Firestore rules before testing.
-17. Sign in with customer and worker accounts. Open each profile, change profile details, upload a small image, restart the app and confirm the saved values and photo persist. Deploy the updated Storage rules before testing photo upload.
-18. Add announcement from admin, verify targeted customer/worker notification histories.
-19. Confirm phone verification guards and role checks block unauthorized endpoints, image proof inaccessible without admin session, and oversized/corrupted image rejected.
-20. Perform Flutter `flutter analyze`, `flutter test`, Android emulator smoke test, release APK build and multiple display sizes.
-21. Test backend npm build, admin npm build, DB recovery, TLS, mobile permissions and security checks before commercial launch.
+16. Exchange booking chat messages; receive in-app notifications on the opposite account (refresh view).
+17. Add announcement from admin, verify targeted customer/worker notification histories.
+18. Confirm phone verification guards and role checks block unauthorized endpoints, image proof inaccessible without admin session, and oversized/corrupted image rejected.
+19. Perform Flutter `flutter analyze`, `flutter test`, Android emulator smoke test, release APK build and multiple display sizes.
+20. Test backend npm build, admin npm build, DB recovery, TLS, mobile permissions and security checks before commercial launch.
 
 For production, create integration tests using an isolated PostGIS instance and a fake SMS adapter; no real payment transfers should be used as test traffic.

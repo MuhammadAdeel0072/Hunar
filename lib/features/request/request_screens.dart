@@ -6,8 +6,10 @@ import 'package:go_router/go_router.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/widgets/customer_nav.dart';
+import '../../core/demo/demo_store.dart';
+import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../home/home_screens.dart' show CustomerNav;
 
 class RequestRepository {
   /// Creates the request. A Cloud Function (onRequestCreated) finds eligible workers,
@@ -24,6 +26,7 @@ class RequestRepository {
       'proposedPrice': d.price,
       'scheduledAt': d.scheduledAt,
       'status': 'open',
+      if (d.targetWorkerId != null) 'targetWorkerId': d.targetWorkerId,
       'offerCount': 0,
       'expiresAt':
           Timestamp.fromDate(DateTime.now().add(const Duration(minutes: 15))),
@@ -53,13 +56,23 @@ class CreateRequestScreen extends ConsumerStatefulWidget {
 
 class _CreateState extends ConsumerState<CreateRequestScreen> {
   final _desc = TextEditingController();
-  String _sub = 'Fan repair';
+  String _sub = 'General work';
+  DateTime? _when;
+  static const _subs = [
+    'General work',
+    'Repair',
+    'Installation',
+    'Maintenance',
+    'Urgent / today'
+  ];
   @override
   Widget build(BuildContext context) {
-    final cat = ref.watch(selectedCategoryProvider);
+    final rawCat = ref.watch(selectedCategoryProvider);
+    final cat = rawCat == 'All' ? 'Electrician' : rawCat;
     final loc = ref.watch(selectedLocationProvider);
     return Scaffold(
       appBar: AppBar(
+          leading: const AppBackButton(fallback: '/requests'),
           title: const Text('New request',
               style: TextStyle(fontWeight: FontWeight.w700))),
       body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
@@ -79,7 +92,8 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
                     trailing: const Text('Change',
                         style: TextStyle(
                             color: AppColors.primary,
-                            fontWeight: FontWeight.w600))))),
+                            fontWeight: FontWeight.w600)),
+                    onTap: () => context.push('/categories')))),
         const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: Text('What do you need?',
@@ -87,12 +101,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
         Padding(
             padding: const EdgeInsets.all(16),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final s in [
-                'Fan repair',
-                'Wiring',
-                'Breaker',
-                'UPS and generator'
-              ])
+              for (final s in _subs)
                 SelectChip(
                     label: s,
                     selected: _sub == s,
@@ -122,6 +131,31 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
                   color: AppColors.primary, fontWeight: FontWeight.w600)),
           onTap: () => context.push('/location-picker?returnTo=/request/new'),
         ),
+        ListTile(
+          leading:
+              const Icon(Icons.schedule_outlined, color: AppColors.primary),
+          title: Text(
+              _when == null
+                  ? 'When do you need it? (optional)'
+                  : 'Scheduled: ${_when!.day}/${_when!.month}/${_when!.year} ${_when!.hour}:${_when!.minute.toString().padLeft(2, '0')}',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          trailing: const Text('Choose',
+              style: TextStyle(
+                  color: AppColors.primary, fontWeight: FontWeight.w600)),
+          onTap: () async {
+            final date = await showDatePicker(
+                context: context,
+                firstDate: DateTime.now(),
+                lastDate: DateTime.now().add(const Duration(days: 30)),
+                initialDate: DateTime.now());
+            if (date == null || !context.mounted) return;
+            final time = await showTimePicker(
+                context: context, initialTime: TimeOfDay.now());
+            if (time == null) return;
+            setState(() => _when = DateTime(
+                date.year, date.month, date.day, time.hour, time.minute));
+          },
+        ),
       ]),
       bottomNavigationBar: BottomBarButton(
           child: PrimaryButton(
@@ -140,7 +174,8 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
                         category: cat,
                         subService: _sub,
                         description: _desc.text.trim(),
-                        location: loc);
+                        location: loc,
+                        scheduledAt: _when);
                 context.push('/request/price');
               })),
     );
@@ -165,9 +200,21 @@ class _PriceState extends ConsumerState<PriceScreen> {
       final id = await RequestRepository().create(draft, min);
       if (mounted) context.go('/request/waiting/$id');
     } catch (e) {
-      if (mounted)
+      logLoadError('create request', e);
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Could not send the request. Please try again.')));
+            content: Text(
+                'Could not connect to the server, so a demo request is running. '
+                'A real request will go through after setup.')));
+        final draft = ref.read(requestDraftProvider);
+        DemoStore.instance.addUserRequest(
+            category: draft.category,
+            description: draft.description,
+            price: _price,
+            areaLabel: draft.location?.areaLabel ?? '');
+        final id = DemoStore.instance.requests().first.id;
+        context.go('/request/waiting/$id');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -176,6 +223,7 @@ class _PriceState extends ConsumerState<PriceScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
+            leading: const AppBackButton(fallback: '/requests'),
             title: const Text('New request',
                 style: TextStyle(fontWeight: FontWeight.w700))),
         body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -247,6 +295,9 @@ class WaitingScreen extends StatelessWidget {
   final String requestId;
   @override
   Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+            leading: const AppBackButton(fallback: '/requests'),
+            title: const Text('Request')),
         body: SafeArea(
           child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
             stream: FirebaseFirestore.instance
@@ -254,9 +305,24 @@ class WaitingScreen extends StatelessWidget {
                 .doc(requestId)
                 .snapshots(),
             builder: (context, snap) {
-              final m = snap.data?.data() ?? {};
-              final offers = (m['offerCount'] ?? 0) as int;
-              final notified = (m['notifiedCount'] ?? 0) as int;
+              if (snap.hasError) logLoadError('waiting', snap.error!);
+              final isDemo = isDemoId(requestId) || snap.hasError;
+              final demoReq = DemoStore.instance
+                  .requests()
+                  .where((r) => r.id == requestId)
+                  .firstOrNull;
+              final m = isDemo
+                  ? <String, dynamic>{
+                      'category': demoReq?.category ?? 'Electrician',
+                      'proposedPrice': demoReq?.price ?? 500,
+                      'description': demoReq?.description ??
+                          'Ceiling fan repair and switch board check',
+                      'offerCount': demoReq?.offerCount ?? 3,
+                      'notifiedCount': 12,
+                    }
+                  : (snap.data?.data() ?? {});
+              final offers = ((m['offerCount'] as num?) ?? 0).toInt();
+              final notified = ((m['notifiedCount'] as num?) ?? 0).toInt();
               final exp = (m['expiresAt'] as Timestamp?)?.toDate();
               final left =
                   exp == null ? Duration.zero : exp.difference(DateTime.now());
@@ -269,7 +335,7 @@ class WaitingScreen extends StatelessWidget {
                         height: 150,
                         decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: AppColors.primary.withOpacity(.14)),
+                            color: AppColors.primary.withValues(alpha: .14)),
                         child: Center(
                             child: Container(
                                 width: 96,
@@ -287,6 +353,8 @@ class WaitingScreen extends StatelessWidget {
                                             fontSize: 22,
                                             fontWeight: FontWeight.w700)))))),
                     const SizedBox(height: 20),
+                    if (isDemo) const DemoBadge(),
+                    const SizedBox(height: 8),
                     const Text('Looking for workers',
                         style: TextStyle(
                             fontSize: 22, fontWeight: FontWeight.w700)),
@@ -313,15 +381,22 @@ class WaitingScreen extends StatelessWidget {
                     const Spacer(),
                     PrimaryButton(
                         label: 'View offers',
-                        onPressed: () => context.push('/screen/54')),
+                        onPressed: () =>
+                            context.push('/request/$requestId/offers')),
                     const SizedBox(height: 10),
                     OutlineButtonX(
                         label: 'Cancel request',
                         onPressed: () async {
-                          await FirebaseFirestore.instance
-                              .collection('requests')
-                              .doc(requestId)
-                              .update({'status': 'cancelled'});
+                          if (!isDemo) {
+                            try {
+                              await FirebaseFirestore.instance
+                                  .collection('requests')
+                                  .doc(requestId)
+                                  .update({'status': 'cancelled'});
+                            } catch (e) {
+                              logLoadError('cancel request', e);
+                            }
+                          }
                           if (context.mounted) context.go('/home');
                         }),
                   ]));
@@ -341,13 +416,98 @@ class MyRequestsScreen extends StatefulWidget {
 class _MyRequestsScreenState extends State<MyRequestsScreen> {
   static const _tabs = ['Open', 'Offers', 'Booked', 'Done'];
   int _selectedTab = 0;
+  bool _showDemo = false;
+  int _retry = 0;
+
+  Widget _demoRequests({VoidCallback? onRetry}) => ListenableBuilder(
+        listenable: DemoStore.instance,
+        builder: (context, _) {
+          // Demo rows follow the same tabs as real ones, so a booked
+          // demo request leaves Open/Offers instead of reappearing.
+          final showRequests = _selectedTab == 0 || _selectedTab == 1;
+          final demoBookings = DemoStore.instance.bookings().where((b) =>
+              _selectedTab == 2
+                  ? const {'booked', 'on_the_way', 'in_progress'}
+                      .contains(b.status)
+                  : _selectedTab == 3
+                      ? const {'completed', 'cancelled'}.contains(b.status)
+                      : false);
+          final requests = showRequests
+              ? DemoStore.instance
+                  .requests()
+                  .where((r) => r.status == 'open')
+                  .toList()
+              : const <DemoRequest>[];
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 16),
+            children: [
+              DemoBanner(onRetry: onRetry),
+              const SizedBox(height: 8),
+              if (requests.isEmpty && demoBookings.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                      'No ${_tabs[_selectedTab].toLowerCase()} demo requests yet.',
+                      textAlign: TextAlign.center),
+                ),
+              for (final r in requests)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Card(
+                    child: ListTile(
+                      title: Row(children: [
+                        Flexible(
+                            child: Text(r.category,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700))),
+                        const Padding(
+                            padding: EdgeInsets.only(left: 6),
+                            child: DemoBadge()),
+                      ]),
+                      subtitle: Text(
+                          '${r.description}\n${pkr(r.price)} • ${r.offerCount} offers • ${r.areaLabel}'),
+                      isThreeLine: true,
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/request/${r.id}/offers'),
+                    ),
+                  ),
+                ),
+              for (final b in demoBookings)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Card(
+                    child: ListTile(
+                      title: Row(children: [
+                        Flexible(
+                            child: Text('${b.category} booking',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700))),
+                        const Padding(
+                            padding: EdgeInsets.only(left: 6),
+                            child: DemoBadge()),
+                      ]),
+                      subtitle: Text(
+                          '${b.workerName} • ${b.status} • ${pkr(b.price)}'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/booking/${b.id}'),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
 
   bool _matchesTab(Map<String, dynamic> request) {
     final status = (request['status'] as String? ?? 'open').toLowerCase();
     final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
     switch (_selectedTab) {
       case 1:
-        return offers > 0 || status == 'offered' || status == 'offers';
+        // Only still-open requests with offers: once booked/done, a
+        // request leaves the Offers tab for good (v5.1.7).
+        return const {'open', 'offered', 'offers', 'pending', 'waiting'}
+                .contains(status) &&
+            (offers > 0 || status == 'offered' || status == 'offers');
       case 2:
         return const {'booked', 'accepted', 'confirmed', 'in_progress'}
             .contains(status);
@@ -362,12 +522,11 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = firebaseReady ? FirebaseAuth.instance.currentUser?.uid : null;
     return Scaffold(
       appBar: AppBar(
-        leading: const RouteBackButton(fallbackLocation: '/home'),
-        title: const Text('My requests'),
-      ),
+          leading: const AppBackButton(fallback: '/requests'),
+          title: const Text('My requests')),
       body: Column(
         children: [
           SingleChildScrollView(
@@ -387,161 +546,172 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
             ),
           ),
           Expanded(
-            child: uid == null
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Sign in to view your requests.'),
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: () => context.go('/login'),
-                          child: const Text('Sign in'),
-                        ),
-                      ],
-                    ),
-                  )
-                : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                    stream: FirebaseFirestore.instance
-                        .collection('requests')
-                        .where('customerId', isEqualTo: uid)
-                        .snapshots(),
-                    builder: (context, snapshot) {
-                      if (snapshot.hasError) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Text(
-                              'Could not load your requests: ${snapshot.error}',
-                              textAlign: TextAlign.center,
+            child: _showDemo
+                ? _demoRequests(
+                    onRetry: () => setState(() {
+                          _showDemo = false;
+                          _retry++;
+                        }))
+                : uid == null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Sign in to view your requests.'),
+                            const SizedBox(height: 12),
+                            OutlinedButton(
+                              onPressed: () => context.go('/login'),
+                              child: const Text('Sign in'),
                             ),
-                          ),
-                        );
-                      }
-                      if (!snapshot.hasData) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-
-                      final requests = snapshot.data!.docs
-                          .where((doc) => _matchesTab(doc.data()))
-                          .toList()
-                        ..sort((a, b) {
-                          DateTime createdAt(
-                            QueryDocumentSnapshot<Map<String, dynamic>> doc,
-                          ) {
-                            final value = doc.data()['createdAt'];
-                            return value is Timestamp
-                                ? value.toDate()
-                                : DateTime.fromMillisecondsSinceEpoch(0);
+                          ],
+                        ),
+                      )
+                    : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        key: ValueKey(_retry),
+                        stream: FirebaseFirestore.instance
+                            .collection('requests')
+                            .where('customerId', isEqualTo: uid)
+                            .snapshots(),
+                        builder: (context, snapshot) {
+                          if (snapshot.hasError) {
+                            logLoadError('my requests', snapshot.error!);
+                            return _demoRequests(
+                                onRetry: () => setState(() => _retry++));
+                          }
+                          if (!snapshot.hasData) {
+                            return const Center(
+                                child: CircularProgressIndicator());
                           }
 
-                          return createdAt(b).compareTo(createdAt(a));
-                        });
+                          final requests = snapshot.data!.docs
+                              .where((doc) => _matchesTab(doc.data()))
+                              .toList()
+                            ..sort((a, b) {
+                              DateTime createdAt(
+                                QueryDocumentSnapshot<Map<String, dynamic>> doc,
+                              ) {
+                                final value = doc.data()['createdAt'];
+                                return value is Timestamp
+                                    ? value.toDate()
+                                    : DateTime.fromMillisecondsSinceEpoch(0);
+                              }
 
-                      if (requests.isEmpty) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.inbox_outlined,
-                                  size: 52,
-                                  color: AppColors.textSecondary,
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  'No ${_tabs[_selectedTab].toLowerCase()} requests yet.',
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                                if (_selectedTab == 0) ...[
-                                  const SizedBox(height: 12),
-                                  OutlinedButton.icon(
-                                    onPressed: () =>
-                                        context.push('/request/new'),
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('Create a request'),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        );
-                      }
+                              return createdAt(b).compareTo(createdAt(a));
+                            });
 
-                      return ListView.separated(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: requests.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          final doc = requests[index];
-                          final request = doc.data();
-                          final status =
-                              (request['status'] as String? ?? 'open')
-                                  .toLowerCase();
-                          final category = request['category'] as String? ??
-                              request['subService'] as String? ??
-                              'Service request';
-                          final description =
-                              request['description'] as String? ?? '';
-                          final price =
-                              (request['proposedPrice'] as num?)?.toInt() ?? 0;
-                          final offers =
-                              (request['offerCount'] as num?)?.toInt() ?? 0;
-                          final canOpen = const {
-                            'open',
-                            'pending',
-                            'waiting',
-                            'offered'
-                          }.contains(status);
-
-                          return Card(
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 8,
-                              ),
-                              title: Text(
-                                category,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (description.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      description,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
-                                    style: const TextStyle(
+                          if (requests.isEmpty) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.inbox_outlined,
+                                      size: 52,
                                       color: AppColors.textSecondary,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      'No ${_tabs[_selectedTab].toLowerCase()} requests yet.',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    if (_selectedTab == 0) ...[
+                                      const SizedBox(height: 12),
+                                      OutlinedButton.icon(
+                                        onPressed: () =>
+                                            context.push('/request/new'),
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('Create a request'),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 10),
+                                    OutlinedButton.icon(
+                                      onPressed: () =>
+                                          setState(() => _showDemo = true),
+                                      icon:
+                                          const Icon(Icons.play_circle_outline),
+                                      label: const Text('View demo requests'),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: canOpen
-                                  ? () =>
-                                      context.push('/request/waiting/${doc.id}')
-                                  : null,
-                            ),
+                            );
+                          }
+
+                          return ListView.separated(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: requests.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final doc = requests[index];
+                              final request = doc.data();
+                              final category = request['category'] as String? ??
+                                  request['subService'] as String? ??
+                                  'Service request';
+                              final description =
+                                  request['description'] as String? ?? '';
+                              final price =
+                                  (request['proposedPrice'] as num?)?.toInt() ??
+                                      0;
+                              final offers =
+                                  (request['offerCount'] as num?)?.toInt() ?? 0;
+                              final bookingId = request['bookingId'] as String?;
+
+                              return Card(
+                                child: ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 8,
+                                  ),
+                                  title: Text(
+                                    category,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (description.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          description,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
+                                        style: const TextStyle(
+                                          color: AppColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () {
+                                    if (bookingId != null) {
+                                      context.push('/booking/$bookingId');
+                                    } else if (offers > 0) {
+                                      context.push('/request/${doc.id}/offers');
+                                    } else {
+                                      context
+                                          .push('/request/waiting/${doc.id}');
+                                    }
+                                  },
+                                ),
+                              );
+                            },
                           );
                         },
-                      );
-                    },
-                  ),
+                      ),
           ),
         ],
       ),

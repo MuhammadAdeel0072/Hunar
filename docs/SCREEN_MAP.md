@@ -41,7 +41,7 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 034 | Filters | yes | todo |
 | 035 | Sort Options | yes | todo |
 | 036 | Map Picker (reusable) | yes | todo |
-| 037 | Worker Profile | yes | yes |
+| 037 | Worker Profile | yes | todo |
 | 038 | Worker Portfolio | yes | todo |
 | 039 | Worker Reviews | yes | todo |
 | 040 | Worker Services and Prices | yes | todo |
@@ -73,13 +73,13 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 066 | Write Review | yes | todo |
 | 067 | Review Submitted | yes | todo |
 | 068 | Job Receipt | yes | todo |
-| 069 | Customer Profile | yes | yes |
-| 070 | Edit Profile | yes | yes |
+| 069 | Customer Profile | yes | todo |
+| 070 | Edit Profile | yes | todo |
 | 071 | Settings | yes | todo |
 | 072 | Help and Support | yes | todo |
 | 073 | Role Switcher | yes | todo |
-| 074 | Chat Inbox | yes | yes |
-| 075 | Chat Room | yes | yes |
+| 074 | Chat Inbox | yes | todo |
+| 075 | Chat Room | yes | todo |
 | 076 | Attachment Sheet | yes | todo |
 | 077 | Media Preview | yes | todo |
 | 078 | Document Message | yes | todo |
@@ -126,12 +126,12 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 119 | Earnings | yes | todo |
 | 120 | Worker Reviews | yes | todo |
 | 121 | Profile Views | yes | todo |
-| 122 | Admin Sign-in | yes | yes |
+| 122 | Admin Sign-in with TOTP | yes | todo |
 | 123 | Admin Dashboard | yes | yes |
 | 124 | Live Map (Admin) | yes | todo |
 | 125 | Worker Approvals (Admin) | yes | yes |
-| 126 | Worker Review (Admin) | yes | yes |
-| 127 | Customers (Admin) | yes | yes |
+| 126 | Worker Review (Admin) | yes | todo |
+| 127 | Customers (Admin) | yes | todo |
 | 128 | Customer Detail (Admin) | yes | todo |
 | 129 | Categories (Admin) | yes | todo |
 | 130 | Category Editor (Admin) | yes | todo |
@@ -143,10 +143,10 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 136 | Fee Settings (Admin) | yes | todo |
 | 137 | Payment Review (Admin) | yes | yes |
 | 138 | Content and Branding (Admin) | yes | todo |
-| 139 | Requests and Bookings (Admin) | yes | yes |
+| 139 | Requests and Bookings (Admin) | yes | todo |
 | 140 | Review Moderation (Admin) | yes | todo |
 | 141 | Chat Moderation (Admin) | yes | todo |
-| 142 | Analytics (Admin) | yes | yes |
+| 142 | Analytics (Admin) | yes | todo |
 | 143 | Analytics Screens (Admin) | yes | todo |
 | 144 | Analytics Geography (Admin) | yes | todo |
 | 145 | Funnel (Admin) | yes | todo |
@@ -159,7 +159,7 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 152 | Export Center (Admin) | yes | todo |
 | 153 | Roles (Admin) | yes | todo |
 | 154 | Admin Accounts (Admin) | yes | todo |
-| 155 | Audit Log (Admin) | yes | yes |
+| 155 | Audit Log (Admin) | yes | todo |
 | 156 | System Settings (Admin) | yes | todo |
 | 157 | Provider Keys (Admin) | yes | todo |
 | 158 | App Versions (Admin) | yes | todo |

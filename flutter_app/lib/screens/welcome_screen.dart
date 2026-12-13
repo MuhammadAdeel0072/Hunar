@@ -117,7 +117,7 @@ class WelcomeScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           const Text(
-                            'Trusted workers near you',
+                            'ہنر آپ کے قریب',
                             style: TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.bold,
@@ -235,7 +235,7 @@ class WelcomeScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    const Text('English',
+                    const Text('English  |  اردو',
                         style: TextStyle(fontSize: 12, color: kMutedText)),
                     const SizedBox(height: 12),
                     const Text(

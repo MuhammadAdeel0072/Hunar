@@ -1,3 +1,5 @@
+> **Legacy document (pre-v5.1 architecture).** This describes the older NestJS backend / Next.js web admin / `flutter_app/` bundle, which is out of scope for v5.1 (SRS CR-02). The v5.1 app is the Flutter app at the repo root with Firebase; see the root `README.md`, `docs/TRACEABILITY.md` and `docs/OTP-SETUP-ROMAN-URDU.md`.
+
 # Android Studio setup / precise validation scope
 
 The Flutter/Dart UI widgets and layout parameters were not changed in this reorganization. `screens.dart` is now a Dart `part` library; related classes live in `lib/src/`.

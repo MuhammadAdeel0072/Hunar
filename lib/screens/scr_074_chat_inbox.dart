@@ -49,34 +49,28 @@ class Scr074ChatInbox extends StatelessWidget {
           pad: [12, 16, 12, 16],
           bdB: [1, 0xFFF0F1F3],
           child: Rw([
-            Nf(SizedBox(
-                width: 50,
-                height: 50,
-                child: St([
-                  Cl(
-                    [
-                      Bx(
-                          w: 50,
-                          h: 50,
-                          bg: 0xFFE8F5EE,
-                          r: [999],
-                          child: Rw([T('A', 14, 700, 0xFF0A5C35)],
-                              gap: 0, ax: 'center', mx: 'center'))
-                    ],
-                    ax: 'center',
-                  ),
-                  Ps(
-                      Bx(
-                          w: 12,
-                          h: 12,
-                          bg: 0xFF1FA45F,
-                          r: [999],
-                          bd: [2, 0xFFFFFFFF]),
-                      r: 0,
-                      b: 0,
+            Nf(St([
+              Cl([
+                Bx(
+                    w: 50,
+                    h: 50,
+                    bg: 0xFFE8F5EE,
+                    r: [999],
+                    child: Rw([T('A', 14, 700, 0xFF0A5C35)],
+                        gap: 0, ax: 'center', mx: 'center'))
+              ]),
+              Ps(
+                  Bx(
                       w: 12,
-                      h: 12)
-                ]))),
+                      h: 12,
+                      bg: 0xFF1FA45F,
+                      r: [999],
+                      bd: [2, 0xFFFFFFFF]),
+                  r: 0,
+                  b: 0,
+                  w: 12,
+                  h: 12)
+            ])),
             Fx(
                 100,
                 Cl([
@@ -103,18 +97,15 @@ class Scr074ChatInbox extends StatelessWidget {
           pad: [12, 16, 12, 16],
           bdB: [1, 0xFFF0F1F3],
           child: Rw([
-            Nf(SizedBox(
-                width: 50,
-                height: 50,
-                child: Cl([
-                  Bx(
-                      w: 50,
-                      h: 50,
-                      bg: 0xFFE8F5EE,
-                      r: [999],
-                      child: Rw([T('B', 14, 700, 0xFF0A5C35)],
-                          gap: 0, ax: 'center', mx: 'center'))
-                ]))),
+            Nf(Cl([
+              Bx(
+                  w: 50,
+                  h: 50,
+                  bg: 0xFFE8F5EE,
+                  r: [999],
+                  child: Rw([T('B', 14, 700, 0xFF0A5C35)],
+                      gap: 0, ax: 'center', mx: 'center'))
+            ])),
             Fx(
                 100,
                 Cl([
@@ -136,18 +127,15 @@ class Scr074ChatInbox extends StatelessWidget {
           pad: [12, 16, 12, 16],
           bdB: [1, 0xFFF0F1F3],
           child: Rw([
-            Nf(SizedBox(
-                width: 50,
-                height: 50,
-                child: Cl([
-                  Bx(
-                      w: 50,
-                      h: 50,
-                      bg: 0xFFE8F5EE,
-                      r: [999],
-                      child: Rw([T('K', 14, 700, 0xFF0A5C35)],
-                          gap: 0, ax: 'center', mx: 'center'))
-                ]))),
+            Nf(Cl([
+              Bx(
+                  w: 50,
+                  h: 50,
+                  bg: 0xFFE8F5EE,
+                  r: [999],
+                  child: Rw([T('K', 14, 700, 0xFF0A5C35)],
+                      gap: 0, ax: 'center', mx: 'center'))
+            ])),
             Fx(
                 100,
                 Cl([
@@ -166,18 +154,15 @@ class Scr074ChatInbox extends StatelessWidget {
           pad: [12, 16, 12, 16],
           bdB: [1, 0xFFF0F1F3],
           child: Rw([
-            Nf(SizedBox(
-                width: 50,
-                height: 50,
-                child: Cl([
-                  Bx(
-                      w: 50,
-                      h: 50,
-                      bg: 0xFFE8F5EE,
-                      r: [999],
-                      child: Rw([T('U', 14, 700, 0xFF0A5C35)],
-                          gap: 0, ax: 'center', mx: 'center'))
-                ]))),
+            Nf(Cl([
+              Bx(
+                  w: 50,
+                  h: 50,
+                  bg: 0xFFE8F5EE,
+                  r: [999],
+                  child: Rw([T('U', 14, 700, 0xFF0A5C35)],
+                      gap: 0, ax: 'center', mx: 'center'))
+            ])),
             Fx(
                 100,
                 Cl([

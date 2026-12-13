@@ -1,13 +1,113 @@
 rules_version = '2';
+// Hunar Near Me — Firebase Storage rules (v5.1.4 chat media).
+//
+// Path layout:
+//   chats/{chatId}/{uid}/{file}     chat media (image/video/voice/doc)
+//   profiles/{uid}/{file}           profile photo
+//   portfolio/{uid}/{file}          worker portfolio media
+//   branding/{file}                 app logo set by the SuperAdmin
+//                                   (public read: shown signed-out)
+//
+// Honest limit: Storage rules cannot look up the Firestore chat document
+// to check that the reader is one of its two participants (that needs a
+// custom-claims or signed-URL/Cloud-Function setup, which this project
+// does not have). So chat media reads are "any signed-in user who knows
+// the exact path" — the path carries the chatId + sender uid + a
+// client-generated file name, and download URLs additionally carry an
+// unguessable token. Writes are much tighter: a user may only write
+// inside their own uid folder, with per-type size caps and a contentType
+// whitelist, and may only delete their own uploads. Do not put anything
+// in Storage that must be participant-only secret; keep such data in
+// Firestore, where participant rules do apply.
+//
+// Profile/portfolio: no code uploaded to Storage before v5.1.4 (grep:
+// firebase_storage was a dependency with zero call sites), so nothing
+// existing needs public reads. Reads therefore require sign-in; if a
+// public worker listing later needs anonymous portfolio photos, flip
+// only the portfolio read rule to `if true` deliberately.
 service firebase.storage {
   match /b/{bucket}/o {
-    match /profilePhotos/{uid}/avatar {
-      allow read: if request.auth != null && request.auth.uid == uid;
-      allow create, update: if request.auth != null
+
+    function signedIn() { return request.auth != null; }
+
+    // Admin power lives only in custom claims (same pattern as
+    // firestore.rules isSuper()): the app logo is SuperAdmin-only.
+    function isSuper() {
+      return signedIn()
+        && 'adminRole' in request.auth.token
+        && request.auth.token.adminRole == 'superAdmin';
+    }
+
+    // Per-contentType size caps: image 10 MB, video 50 MB, audio
+    // (voice notes) 16 MB, documents 25 MB. Anything whose contentType
+    // is outside the whitelist is rejected outright.
+    function chatUploadOk() {
+      return request.resource != null
+        && (
+          (request.resource.contentType.matches('image/.*')
+            && request.resource.size < 10 * 1024 * 1024)
+          || (request.resource.contentType.matches('video/.*')
+            && request.resource.size < 50 * 1024 * 1024)
+          || (request.resource.contentType.matches('audio/.*')
+            && request.resource.size < 16 * 1024 * 1024)
+          || ((request.resource.contentType == 'application/pdf'
+              || request.resource.contentType == 'application/msword'
+              || request.resource.contentType.matches(
+                   'application/vnd\\.openxmlformats-officedocument\\..*')
+              || request.resource.contentType.matches('text/plain.*')
+              || request.resource.contentType == 'application/zip')
+            && request.resource.size < 25 * 1024 * 1024)
+        );
+    }
+
+    // Chat media: read = signed-in (see limit note above); create/update
+    // and delete only inside the uploader's own uid folder.
+    match /chats/{chatId}/{uid}/{file=**} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
         && request.auth.uid == uid
-        && request.resource.size <= 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|png|webp)');
-      allow delete: if request.auth != null && request.auth.uid == uid;
+        && chatUploadOk();
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Profile photo: own-uid writes, image only, 10 MB.
+    match /profiles/{uid}/{file=**} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.contentType.matches('image/.*')
+        && request.resource.size < 10 * 1024 * 1024;
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Worker portfolio: own-uid writes, image 10 MB / video 50 MB.
+    match /portfolio/{uid}/{file=**} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && ((request.resource.contentType.matches('image/.*')
+              && request.resource.size < 10 * 1024 * 1024)
+            || (request.resource.contentType.matches('video/.*')
+              && request.resource.size < 50 * 1024 * 1024));
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // App logo / branding (v5.1.7): branding/logo_<timestamp>.jpg,
+    // written by the SuperAdmin from the private Admin build. Public
+    // read because the logo shows on welcome/login before sign-in;
+    // image only, 5 MB. Old logo files are left in place (each save
+    // uses a new timestamped name, so cached URLs never break).
+    match /branding/{file=**} {
+      allow read: if true;
+      allow create, update: if isSuper()
+        && request.resource.contentType.matches('image/.*')
+        && request.resource.size < 5 * 1024 * 1024;
+      allow delete: if isSuper();
+    }
+
+    // Everything else: no client access at all.
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
   }
 }
