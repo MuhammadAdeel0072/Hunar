@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,8 +12,9 @@ import 'package:hunar_near_me/features/auth/auth_screens.dart';
 import 'package:hunar_near_me/features/admin/admin_login_screen.dart';
 import 'package:hunar_near_me/features/chat/chat_screens.dart';
 import 'package:hunar_near_me/features/home/home_screens.dart';
+import 'package:hunar_near_me/features/profile/profile_repository.dart';
 import 'package:hunar_near_me/screens/scr_173_video_call.dart';
-import 'package:hunar_near_me/screens/scr_069_customer_profile.dart';
+
 import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/router/app_router.dart';
 
@@ -111,14 +114,57 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Customer profile tab renders without a blank screen',
-      (WidgetTester tester) async {
+  testWidgets('Customer profile can be edited', (WidgetTester tester) async {
+    final repository = _FakeProfileRepository(_customerProfile());
+    appRouter.go('/screen/69');
     await tester.pumpWidget(
-      const MaterialApp(home: Scr069CustomerProfile()),
+      ProviderScope(
+        overrides: [profileRepositoryProvider.overrideWithValue(repository)],
+        child: const HunarApp(),
+      ),
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('Sana Malik'), findsOneWidget);
+    expect(find.text('+92 300 1234567'), findsNWidgets(2));
     expect(find.text('Edit profile'), findsOneWidget);
+
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('profile-name-field')), 'Sana Ahmed');
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    expect(repository.profile.name, 'Sana Ahmed');
+    expect(find.text('Sana Ahmed'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Worker profile can edit work details',
+      (WidgetTester tester) async {
+    final repository = _FakeProfileRepository(_workerProfile());
+    appRouter.go('/screen/37');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [profileRepositoryProvider.overrideWithValue(repository)],
+        child: const HunarApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Electrician'), findsNWidgets(2));
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('profile-name-field')), 'Ali Raza');
+    await tester.enterText(
+        find.byKey(const Key('profile-service-field')), 'Solar installer');
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    expect(repository.profile.name, 'Ali Raza');
+    expect(repository.profile.mainTrade, 'Solar installer');
     expect(tester.takeException(), isNull);
   });
 
@@ -156,6 +202,7 @@ void main() {
 
   testWidgets('Top-level chat back button returns to home',
       (WidgetTester tester) async {
+    appRouter.go('/chats');
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -165,7 +212,6 @@ void main() {
         child: const HunarApp(),
       ),
     );
-    appRouter.go('/chats');
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('Go back'), findsOneWidget);
@@ -429,6 +475,60 @@ class _FakeGeocodingPlatform extends GeocodingPlatform {
           locality: 'Islamabad',
         ),
       ];
+}
+
+ProfileData _customerProfile() => const ProfileData(
+      uid: 'customer-1',
+      name: 'Sana Malik',
+      phone: '+92 300 1234567',
+      email: '',
+      photoUrl: '',
+      language: 'en',
+      isWorker: false,
+      mainTrade: '',
+      areaLabel: '',
+      bio: '',
+      experienceYears: 0,
+    );
+
+ProfileData _workerProfile() => const ProfileData(
+      uid: 'worker-1',
+      name: 'Ali Raza',
+      phone: '+92 300 7654321',
+      email: '',
+      photoUrl: '',
+      language: 'ur',
+      isWorker: true,
+      mainTrade: 'Electrician',
+      areaLabel: 'Gulberg',
+      bio: 'Electrical repair specialist',
+      experienceYears: 5,
+    );
+
+class _FakeProfileRepository implements ProfileRepository {
+  _FakeProfileRepository(this.profile);
+
+  ProfileData profile;
+
+  @override
+  Future<ProfileData> loadCurrentProfile() async => profile;
+
+  @override
+  Future<ProfileData> saveProfile(ProfileData updated) async {
+    profile = updated;
+    return profile;
+  }
+
+  @override
+  Future<String> uploadPhoto(
+    ProfileData profile,
+    Uint8List imageBytes,
+    String contentType,
+  ) async {
+    final photoUrl = 'https://example.test/profile.jpg';
+    this.profile = this.profile.copyWith(photoUrl: photoUrl);
+    return photoUrl;
+  }
 }
 
 class _FakeChatRepository extends ChatRepository {

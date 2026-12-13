@@ -6,8 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/customer_nav.dart';
 import '../../core/widgets/widgets.dart';
-import '../home/home_screens.dart' show CustomerNav;
 
 class RequestRepository {
   /// Creates the request. A Cloud Function (onRequestCreated) finds eligible workers,

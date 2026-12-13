@@ -617,6 +617,20 @@ class WorkerChatHomeScreen extends StatelessWidget {
                 onTap: () => context.push('/chats?mode=worker'),
               ),
             ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.tint,
+                  child: Icon(Icons.person_outline, color: AppColors.primary),
+                ),
+                title: const Text('My profile',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Edit your photo and work details'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/screen/37'),
+              ),
+            ),
           ],
         ),
       );

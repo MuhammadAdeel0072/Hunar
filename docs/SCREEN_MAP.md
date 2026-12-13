@@ -41,7 +41,7 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 034 | Filters | yes | todo |
 | 035 | Sort Options | yes | todo |
 | 036 | Map Picker (reusable) | yes | todo |
-| 037 | Worker Profile | yes | todo |
+| 037 | Worker Profile | yes | yes |
 | 038 | Worker Portfolio | yes | todo |
 | 039 | Worker Reviews | yes | todo |
 | 040 | Worker Services and Prices | yes | todo |
@@ -73,8 +73,8 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 066 | Write Review | yes | todo |
 | 067 | Review Submitted | yes | todo |
 | 068 | Job Receipt | yes | todo |
-| 069 | Customer Profile | yes | todo |
-| 070 | Edit Profile | yes | todo |
+| 069 | Customer Profile | yes | yes |
+| 070 | Edit Profile | yes | yes |
 | 071 | Settings | yes | todo |
 | 072 | Help and Support | yes | todo |
 | 073 | Role Switcher | yes | todo |
