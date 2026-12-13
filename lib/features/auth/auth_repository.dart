@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/data/journey_logic.dart';
 import '../../core/models/models.dart';
 import 'email_verification.dart';
 import 'phone_auth.dart';
@@ -37,6 +38,7 @@ enum ProfileCreateOutcome { created, alreadyExists, queued }
 abstract class ProfileStore {
   Future<Map<String, dynamic>?> fetchUser(String uid);
   Future<void> createUser(String uid, Map<String, dynamic> fields);
+  Future<void> updateUser(String uid, Map<String, dynamic> fields);
   Future<void> createWorkerIfAbsent(String uid, Map<String, dynamic> fields);
 }
 
@@ -50,6 +52,10 @@ class FirestoreProfileStore implements ProfileStore {
   @override
   Future<void> createUser(String uid, Map<String, dynamic> fields) =>
       _db.collection('users').doc(uid).set(fields, SetOptions(merge: true));
+
+  @override
+  Future<void> updateUser(String uid, Map<String, dynamic> fields) =>
+      _db.collection('users').doc(uid).update(fields);
 
   @override
   Future<void> createWorkerIfAbsent(
@@ -218,8 +224,8 @@ class AuthRepository {
       }
       if (e.code != 'provider-already-linked') rethrow;
     }
-    final profileOutcome = await createOrQueueProfile(
-        name: d.name, role: d.role, trade: d.trade);
+    final profileOutcome =
+        await createOrQueueProfile(name: d.name, role: d.role, trade: d.trade);
     // Optional e-mail on the mobile path: mail the verification link
     // now that the account and profile exist. Any failure is reported,
     // never fatal — the account works fully with the mobile number.
@@ -339,7 +345,16 @@ class AuthRepository {
     required String role,
     String? trade,
   }) async {
-    if (await _profiles.fetchUser(uid) != null) {
+    final existing = await _profiles.fetchUser(uid);
+    if (existing != null) {
+      // Repair an incomplete document (e.g. a partial merge-write
+      // from an older build) instead of treating it as a finished
+      // profile: fill only the missing name/roles/status/createdAt.
+      if (profileNeedsRepair(existing)) {
+        final fields = profileRepairFields(existing,
+            name: name, role: role, createdAt: FieldValue.serverTimestamp());
+        if (fields.isNotEmpty) await _profiles.updateUser(uid, fields);
+      }
       if (role == 'worker') await _ensureWorker(uid, name, trade);
       return ProfileCreateOutcome.alreadyExists;
     }
@@ -390,6 +405,32 @@ class AuthRepository {
     final uid = _emailService.uid;
     if (uid == null) return null;
     return _profiles.fetchUser(uid);
+  }
+
+  /// Login-time profile repair: an existing but incomplete profile
+  /// (missing status/createdAt/language) is completed in place when
+  /// name + role already exist, so the account lands in the app
+  /// instead of a half-registered state. Returns the profile after
+  /// repair; a profile still missing name/role is returned as-is so
+  /// the caller routes to Complete Profile. Never throws.
+  Future<Map<String, dynamic>?> ensureProfileRepaired() async {
+    final uid = _emailService.uid;
+    if (uid == null) return null;
+    try {
+      final existing = await _profiles.fetchUser(uid);
+      if (existing == null || !profileNeedsRepair(existing)) return existing;
+      if (!profileRepairableWithoutInput(existing)) return existing;
+      final roles = (existing['roles'] as List).cast<String>();
+      final fields = profileRepairFields(existing,
+          name: existing['name'] as String,
+          role: roles.first,
+          createdAt: FieldValue.serverTimestamp());
+      if (fields.isNotEmpty) await _profiles.updateUser(uid, fields);
+      return {...existing, ...fields};
+    } catch (e) {
+      lastProfileErrorCode = errorCodeOf(e);
+      return fetchMyProfile().catchError((_) => null);
+    }
   }
 
   // ------------------------------------------------------------ linking

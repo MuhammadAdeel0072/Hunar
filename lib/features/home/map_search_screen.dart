@@ -25,9 +25,11 @@ import 'home_screens.dart' show CustomerNav, WorkerCard;
 /// pins with price labels, tap-a-pin bottom-sheet card, draggable nearby
 /// list synced with the markers, my-location button and zoom controls.
 ///
-/// Data: real approved workers from Firestore; when the backend is empty or
-/// cannot load, clearly-labelled demo workers are shown instead of an error
-/// screen, and real data replaces them automatically once it arrives.
+/// Data: real approved workers from Firestore are always primary. Only
+/// when there are zero real workers (live-but-empty, or the server cannot
+/// be reached) do demo workers appear, in their own labelled "Demo
+/// workers" section below the real empty/offline state — never mixed into
+/// the real list. Real data replaces them automatically once it arrives.
 class MapSearchScreen extends ConsumerStatefulWidget {
   const MapSearchScreen({super.key, this.debugWorkers, this.showTiles = true});
 
@@ -179,7 +181,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
             Row(children: [
               Expanded(
                   child: OutlineButtonX(
-                      label: 'Chat',
+                      label: w.isDemo ? 'Chat (Demo)' : 'Chat',
                       icon: Icons.chat_bubble_outline,
                       onPressed: () {
                         Navigator.pop(sheetContext);
@@ -270,15 +272,29 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
     });
     final async =
         widget.debugWorkers != null ? null : ref.watch(workersProvider('All'));
+    final connection = ref.watch(connectionStatusProvider);
     final real = widget.debugWorkers ?? async?.valueOrNull ?? const <Worker>[];
     final loading = async?.isLoading ?? false;
+    // Demo only when there are genuinely zero real workers. A search or
+    // category filter that matches no real worker shows "no match", never
+    // demo rows mixed into the real list.
     final usingDemo = !loading && real.isEmpty;
     if (async?.hasError == true) {
       logLoadError('map workers', async!.error!);
     }
-    final workers = _filter(usingDemo
-        ? demoWorkersNear(_centre.latitude, _centre.longitude)
-        : real);
+    final realWorkers = _filter(real);
+    final demoWorkers = usingDemo
+        ? _filter(demoWorkersNear(_centre.latitude, _centre.longitude))
+        : const <Worker>[];
+    final workers = usingDemo ? demoWorkers : realWorkers;
+    final connected = async?.hasError == true
+        ? false
+        : (connection.valueOrNull?.isConnected ?? false);
+    final loadErrorLabel = async?.hasError == true
+        ? describeLoadError(async!.error!)
+        : (!connected && (connection.valueOrNull?.detail.isNotEmpty ?? false)
+            ? 'Code: ${connection.valueOrNull!.detail}'
+            : null);
     final height = MediaQuery.of(context).size.height;
 
     return Scaffold(
@@ -670,29 +686,57 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                           color: AppColors.textSecondary,
                           fontWeight: FontWeight.w700)),
                 ]),
-                if (usingDemo)
-                  DemoBanner(
-                      onRetry: () => ref.invalidate(workersProvider('All'))),
                 const SizedBox(height: 10),
                 if (loading)
                   const Padding(
                       padding: EdgeInsets.all(24),
                       child: Center(child: CircularProgressIndicator()))
-                else if (workers.isEmpty)
+                else if (!usingDemo && realWorkers.isEmpty)
                   const Padding(
                     padding: EdgeInsets.all(16),
                     child: Text(
-                        'No workers match this search. Try another name or service.',
+                        'No live workers match this search. Try another name or service.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: AppColors.textSecondary)),
                   )
-                else
-                  for (final w in workers)
+                else if (!usingDemo)
+                  for (final w in realWorkers)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child:
                           WorkerCard(w: w, onRequest: () => _openWorkerCard(w)),
-                    ),
+                    )
+                else ...[
+                  // Real state first, demo section below it (v5.1.8).
+                  NoLiveWorkersCard(
+                    compact: true,
+                    connected: connected,
+                    category: _cat,
+                    errorLabel: loadErrorLabel,
+                    onPostRequest: () => context.push('/request/new'),
+                    onBecomeWorker: () => context.push('/worker/profile'),
+                    onRetry: () {
+                      ref.invalidate(connectionStatusProvider);
+                      ref.invalidate(workersProvider('All'));
+                    },
+                  ),
+                  const DemoSectionHeader(compact: true),
+                  if (demoWorkers.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                          'No demo workers match this search. Try another name or service.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: AppColors.textSecondary)),
+                    )
+                  else
+                    for (final w in demoWorkers)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: WorkerCard(
+                            w: w, onRequest: () => _openWorkerCard(w)),
+                      ),
+                ],
                 const SizedBox(height: 4),
                 PrimaryButton(
                     label: 'Post a request',

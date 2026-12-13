@@ -70,13 +70,30 @@ Future<void> openChat(BuildContext context, String otherUid,
     final ref = _db.collection('chats').doc(chatId);
     final snap = await ref.get();
     if (!snap.exists) {
+      // Roles: from the booking when there is one (a worker opening
+      // the chat first must not be recorded as the customer);
+      // otherwise the other side is the worker (profile/offer entry).
+      var customerId = me;
+      var workerId = otherUid;
+      if (bookingId != null) {
+        try {
+          final booking = await _db.collection('bookings').doc(bookingId).get();
+          final b = booking.data();
+          if (b?['customerId'] is String && b?['workerId'] is String) {
+            customerId = b!['customerId'] as String;
+            workerId = b['workerId'] as String;
+          }
+        } catch (_) {}
+      }
       await ref.set({
         ...chatDocShape(
             me: me,
             otherUid: otherUid,
             otherName: otherName,
             requestId: requestId,
-            bookingId: bookingId),
+            bookingId: bookingId,
+            customerId: customerId,
+            workerId: workerId),
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
         'lastMessageAt': FieldValue.serverTimestamp(),
@@ -977,6 +994,9 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         'status': 'open',
         'createdAt': FieldValue.serverTimestamp(),
       });
+      // Flag the thread so it appears in the admin reported-chats
+      // queue (rules allow participants to set `reported`).
+      await _chatRef.update({'reported': true}).catchError((_) {});
       if (mounted)
         _snack(context, 'Report sent. The admin team will review it.');
     } catch (e) {

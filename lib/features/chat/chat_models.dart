@@ -22,6 +22,8 @@ Map<String, dynamic> chatDocShape({
   String otherName = '',
   String? requestId,
   String? bookingId,
+  String? customerId,
+  String? workerId,
 }) {
   final pair = sortedPair(me, otherUid);
   return {
@@ -29,8 +31,8 @@ Map<String, dynamic> chatDocShape({
     'participantIds': pair,
     'participantNames': {me: myName, otherUid: otherName},
     'participantPhotos': <String, String>{},
-    'customerId': me,
-    'workerId': otherUid,
+    'customerId': customerId ?? me,
+    'workerId': workerId ?? otherUid,
     if (requestId != null) 'requestId': requestId,
     if (bookingId != null) 'bookingId': bookingId,
     'lastMessage': '',

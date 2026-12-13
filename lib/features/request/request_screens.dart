@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/data/journey_logic.dart';
+import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
@@ -12,27 +14,122 @@ import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
 
 class RequestRepository {
-  /// Creates the request. A Cloud Function (onRequestCreated) finds eligible workers,
-  /// writes notifications and sends FCM push (SRS 9.4, FR-NOT-01).
+  /// Approved + available workers this request should be shown to.
+  /// Spark plan: no onRequestCreated Cloud Function can run, so the
+  /// customer client computes the notified list itself (rules cap
+  /// and validate it). A failed lookup returns just the targeted
+  /// worker (if any) instead of blocking the request.
+  Future<List<String>> eligibleWorkerIds(
+      RequestDraft d, String customerId) async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('workers')
+          .where('status', isEqualTo: 'approved')
+          .limit(200)
+          .get()
+          .timeout(const Duration(seconds: 8));
+      return eligibleNotifiedWorkerIds(
+        workers: snap.docs.map((doc) {
+          final data = {...doc.data()};
+          final base = data['base'];
+          if (base is GeoPoint) {
+            data['base'] = {'lat': base.latitude, 'lng': base.longitude};
+          }
+          return (id: doc.id, data: data);
+        }),
+        category: d.category,
+        customerId: customerId,
+        targetWorkerId: d.targetWorkerId,
+        lat: d.location?.lat,
+        lng: d.location?.lng,
+      );
+    } catch (e) {
+      logLoadError('eligible workers', e);
+      final target = d.targetWorkerId;
+      return (target != null && target.isNotEmpty && target != customerId)
+          ? [target]
+          : const [];
+    }
+  }
+
+  /// Creates the request, notifies the eligible workers in-app and
+  /// returns the request id. Push (FCM) needs Cloud Functions/Blaze;
+  /// the worker's live Requests list + notification centre are the
+  /// Spark-plan channel (SRS 9.4, FR-NOT-01).
   Future<String> create(RequestDraft d, int minGuide) async {
     final u = FirebaseAuth.instance.currentUser!;
-    final ref = await FirebaseFirestore.instance.collection('requests').add({
-      'customerId': u.uid,
-      'category': d.category,
-      'subService': d.subService,
-      'description': d.description,
-      'location': d.location!.toMap(),
-      'geo': GeoPoint(d.location!.lat, d.location!.lng),
-      'proposedPrice': d.price,
-      'scheduledAt': d.scheduledAt,
-      'status': 'open',
-      if (d.targetWorkerId != null) 'targetWorkerId': d.targetWorkerId,
-      'offerCount': 0,
-      'expiresAt':
-          Timestamp.fromDate(DateTime.now().add(const Duration(minutes: 15))),
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    final notified = await eligibleWorkerIds(d, u.uid);
+    final ref = await FirebaseFirestore.instance.collection('requests').add(
+          requestDocShape(
+            customerId: u.uid,
+            category: d.category,
+            subService: d.subService,
+            description: d.description,
+            location: d.location!.toMap(),
+            geo: GeoPoint(d.location!.lat, d.location!.lng),
+            proposedPrice: d.price,
+            notifiedWorkerIds: notified,
+            targetWorkerId: d.targetWorkerId,
+            scheduledAt: d.scheduledAt,
+            expiresAt: Timestamp.fromDate(
+                DateTime.now().add(const Duration(minutes: 15))),
+            createdAt: FieldValue.serverTimestamp(),
+          ),
+        );
+    await sendNotifications(
+      notified,
+      type: 'new_request',
+      title: 'New ${d.category} request near you',
+      body: '${d.description} • ${pkr(d.price)}',
+      requestId: ref.id,
+    );
     return ref.id;
+  }
+
+  /// While the customer waits, add workers who became available
+  /// after the request was posted (rules allow additions only) and
+  /// notify just the newly added ones.
+  Future<void> refreshNotifiedWorkers(String requestId) async {
+    final u = FirebaseAuth.instance.currentUser;
+    if (u == null || isDemoId(requestId)) return;
+    try {
+      final db = FirebaseFirestore.instance;
+      final ref = db.collection('requests').doc(requestId);
+      final snap = await ref.get();
+      final r = snap.data();
+      if (r == null || r['status'] != 'open' || r['customerId'] != u.uid) {
+        return;
+      }
+      final existing = ((r['notifiedWorkerIds'] as List?) ?? const [])
+          .map((e) => '$e')
+          .toList();
+      final geo = r['geo'];
+      final draft = RequestDraft(
+        category: r['category'] as String? ?? '',
+        targetWorkerId: r['targetWorkerId'] as String?,
+        location: geo is GeoPoint
+            ? LocationPoint(lat: geo.latitude, lng: geo.longitude)
+            : null,
+      );
+      final eligible = await eligibleWorkerIds(draft, u.uid);
+      final added = eligible.where((id) => !existing.contains(id)).toList();
+      if (added.isEmpty) return;
+      final merged = [...existing, ...added].take(50).toList();
+      await ref.update({
+        'notifiedWorkerIds': merged,
+        'notifiedCount': merged.length,
+      });
+      await sendNotifications(
+        added,
+        type: 'new_request',
+        title: 'New ${draft.category} request near you',
+        body:
+            '${r['description'] ?? ''} • ${pkr((r['proposedPrice'] as num?) ?? 0)}',
+        requestId: requestId,
+      );
+    } catch (e) {
+      logLoadError('refresh notified workers', e);
+    }
   }
 }
 
@@ -290,9 +387,22 @@ class _PriceState extends ConsumerState<PriceScreen> {
 }
 
 /// SCR-049 Request sent: waiting for offers (live counter from Firestore)
-class WaitingScreen extends StatelessWidget {
+class WaitingScreen extends StatefulWidget {
   const WaitingScreen({super.key, required this.requestId});
   final String requestId;
+  @override
+  State<WaitingScreen> createState() => _WaitingState();
+}
+
+class _WaitingState extends State<WaitingScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Workers who switched Available on after posting join the
+    // notified list while the customer waits here.
+    RequestRepository().refreshNotifiedWorkers(widget.requestId);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -302,14 +412,14 @@ class WaitingScreen extends StatelessWidget {
           child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
             stream: FirebaseFirestore.instance
                 .collection('requests')
-                .doc(requestId)
+                .doc(widget.requestId)
                 .snapshots(),
             builder: (context, snap) {
               if (snap.hasError) logLoadError('waiting', snap.error!);
-              final isDemo = isDemoId(requestId) || snap.hasError;
+              final isDemo = isDemoId(widget.requestId) || snap.hasError;
               final demoReq = DemoStore.instance
                   .requests()
-                  .where((r) => r.id == requestId)
+                  .where((r) => r.id == widget.requestId)
                   .firstOrNull;
               final m = isDemo
                   ? <String, dynamic>{
@@ -361,8 +471,12 @@ class WaitingScreen extends StatelessWidget {
                     const SizedBox(height: 6),
                     Text(
                         notified > 0
-                            ? '$notified workers near you were notified. Offers appear here live.'
-                            : 'Notifying workers near you…',
+                            ? '$notified ${notified == 1 ? 'worker' : 'workers'} near you ${notified == 1 ? 'was' : 'were'} notified. Offers appear here live.'
+                            : isDemo
+                                ? 'Notifying workers near you…'
+                                : 'No available workers for this trade yet. '
+                                    'Your request stays open and workers who '
+                                    'come online will be notified.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: AppColors.textSecondary)),
                     const SizedBox(height: 18),
@@ -381,8 +495,8 @@ class WaitingScreen extends StatelessWidget {
                     const Spacer(),
                     PrimaryButton(
                         label: 'View offers',
-                        onPressed: () =>
-                            context.push('/request/$requestId/offers')),
+                        onPressed: () => context
+                            .push('/request/${widget.requestId}/offers')),
                     const SizedBox(height: 10),
                     OutlineButtonX(
                         label: 'Cancel request',
@@ -391,7 +505,7 @@ class WaitingScreen extends StatelessWidget {
                             try {
                               await FirebaseFirestore.instance
                                   .collection('requests')
-                                  .doc(requestId)
+                                  .doc(widget.requestId)
                                   .update({'status': 'cancelled'});
                             } catch (e) {
                               logLoadError('cancel request', e);

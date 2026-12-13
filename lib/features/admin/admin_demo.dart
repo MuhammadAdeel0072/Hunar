@@ -33,6 +33,7 @@ class AdminDashboardData {
     required this.requestsByCategory,
     required this.activity,
     this.isDemo = false,
+    this.partialNote = '',
   });
 
   final int totalUsers;
@@ -54,6 +55,11 @@ class AdminDashboardData {
   /// (title, subtitle) recent activity rows.
   final List<(String, String)> activity;
   final bool isDemo;
+
+  /// Set when some real counts could not be read (module not
+  /// granted / rules not deployed): shown plainly above the KPIs so
+  /// a partial real dashboard is never mistaken for complete data.
+  final String partialNote;
 
   static const demo = AdminDashboardData(
     totalUsers: 128,

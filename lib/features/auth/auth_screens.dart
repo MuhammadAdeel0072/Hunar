@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pinput/pinput.dart';
 import '../../core/data/categories.dart';
+import '../../core/data/journey_logic.dart' show profileNeedsRepair;
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
@@ -760,11 +761,19 @@ class _LoginState extends ConsumerState<LoginScreen> {
       Map<String, dynamic>? profile;
       var fetchFailed = false;
       try {
-        profile = await repo.fetchMyProfile();
+        // Repair an incomplete profile document in place when the
+        // missing pieces need no user input (v5.1.8).
+        profile = await repo.ensureProfileRepaired();
       } catch (_) {
         fetchFailed = true;
       }
       if (!mounted) return;
+      if (profile != null && profileNeedsRepair(profile)) {
+        // Name/role still missing: finish registration instead of
+        // landing in the app half-registered.
+        context.go('/complete-profile');
+        return;
+      }
       if (profile == null && !fetchFailed) {
         final service = ref.read(emailServiceProvider);
         if (service.realAccountEmail != null && !service.accountEmailVerified) {

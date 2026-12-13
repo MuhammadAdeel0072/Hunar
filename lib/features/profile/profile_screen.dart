@@ -9,6 +9,7 @@ import '../../core/app_config.dart';
 import '../../core/build_flags.dart';
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/connection_status.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../auth/auth_screens.dart' show authRepoProvider;
@@ -81,7 +82,8 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
   }
 
   Widget _body(Map<String, dynamic>? m, {bool loadFailed = false}) {
-    LocalProfile.instance.ensureLoaded();
+    // Addresses/favourites/preferences merge with Firestore on entry.
+    LocalProfile.instance.syncWithFirestore();
     // Admin entry exists only in the private Admin build; in the
     // public build this branch is const-false and tree-shakes out,
     // and the claims provider is not even watched (v5.1.2).
@@ -97,7 +99,18 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
       final roles = (m?['roles'] as List?)?.cast<dynamic>() ?? const [];
       return ListView(padding: const EdgeInsets.all(16), children: [
         if (loadFailed) ...[
-          DemoBanner(onRetry: () => ref.invalidate(myProfileProvider)),
+          // The signed-in account below is real, never demo: say plainly
+          // that the live profile document could not be loaded (v5.1.8).
+          InfoBanner(
+            margin: EdgeInsets.zero,
+            icon: Icons.cloud_off_outlined,
+            message: 'Your live profile could not be loaded from the '
+                'server. Your signed-in account details are shown below.',
+            onRetry: () {
+              ref.invalidate(connectionStatusProvider);
+              ref.invalidate(myProfileProvider);
+            },
+          ),
           const SizedBox(height: 12),
         ],
         // Header: the user's OWN name/photo (v5.1.5), never demo data.
@@ -132,16 +145,13 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white70)),
-                if (loadFailed)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 6),
-                    child: DemoBadge(),
-                  ),
               ]),
             );
           },
         ),
         const SizedBox(height: 14),
+        const ConnectionStatusCard(),
+        const SizedBox(height: 10),
         Card(
             child: ListTile(
           leading: const Icon(Icons.edit_outlined, color: AppColors.primary),

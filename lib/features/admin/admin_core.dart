@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/data/journey_logic.dart'
+    show notificationDocShape, workerApprovable;
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -152,7 +154,7 @@ Future<void> auditAdmin(String action,
       'action': action,
       'actorId': FirebaseAuth.instance.currentUser?.uid,
       'actorEmail': FirebaseAuth.instance.currentUser?.email,
-      'appVersion': '5.1.7',
+      'appVersion': '5.1.8',
       ...details,
       'createdAt': FieldValue.serverTimestamp(),
     });
@@ -237,15 +239,335 @@ Future<Map<String, dynamic>> adminCallable(
   }
 }
 
+/// Actions that can run as direct, rules-gated Firestore writes when
+/// Cloud Functions are not deployed (Spark plan: Functions cannot
+/// deploy without Blaze, so approval/fee/booking actions must not
+/// depend on them). Each mirrors its callable's gates; the rules
+/// enforce the module claim and the state transition.
+const adminDirectActions = {
+  'approveWorker',
+  'rejectWorker',
+  'verifyPayment',
+  'rejectPayment',
+  'adminSetUserStatus',
+  'adminBookingAction',
+  'adminModerateReview',
+  'adminSendAnnouncement',
+};
+
+/// Runs [fn] as a direct Firestore write. Returns a result map like
+/// the callable's, plus an optional plain-English `note` when the
+/// direct path cannot do everything the function would (for example
+/// disabling an Auth sign-in). Throws [AdminCallException] with a
+/// plain message on refusal. Only call this when the callable is
+/// missing/unreachable — never to bypass a permission or step-up
+/// refusal from a deployed function.
+Future<Map<String, dynamic>> adminDirectAction(
+    String fn, Map<String, dynamic> data) async {
+  final db = FirebaseFirestore.instance;
+  final me = FirebaseAuth.instance.currentUser?.uid;
+  if (me == null) {
+    throw AdminCallException(
+        'unauthenticated', plainCallableError('unauthenticated', null));
+  }
+  String need(String key) {
+    final v = data[key];
+    if (v is String && v.isNotEmpty) return v;
+    throw AdminCallException(
+        'invalid-argument', 'Missing $key.\nCode: invalid-argument');
+  }
+
+  try {
+    switch (fn) {
+      case 'approveWorker':
+        final ref = db.collection('workers').doc(need('workerId'));
+        final w = (await ref.get()).data();
+        if (w == null) {
+          throw AdminCallException(
+              'not-found', 'Worker not found.\nCode: not-found');
+        }
+        if (!workerApprovable(w)) {
+          throw AdminCallException(
+              'failed-precondition',
+              (w['status'] == 'under_review' || w['status'] == 'pending')
+                  ? 'Fee not verified yet. Verify the registration fee first, then approve.\nCode: failed-precondition'
+                  : 'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).\nCode: failed-precondition');
+        }
+        await ref.update({
+          'status': 'approved',
+          'approvedAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return {'ok': true};
+      case 'rejectWorker':
+        final ref = db.collection('workers').doc(need('workerId'));
+        final w = (await ref.get()).data();
+        if (w == null) {
+          throw AdminCallException(
+              'not-found', 'Worker not found.\nCode: not-found');
+        }
+        if (!['under_review', 'pending', 'draft'].contains(w['status'])) {
+          throw AdminCallException('failed-precondition',
+              'Worker cannot be rejected from status: ${w['status'] ?? 'unknown'}.\nCode: failed-precondition');
+        }
+        await ref.update({
+          'status': 'rejected',
+          'rejectReason': need('reason'),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return {'ok': true};
+      case 'verifyPayment':
+      case 'rejectPayment':
+        final ref = db.collection('feePayments').doc(need('paymentId'));
+        final p = (await ref.get()).data();
+        if (p == null) {
+          throw AdminCallException(
+              'not-found', 'Payment not found.\nCode: not-found');
+        }
+        if (p['status'] != 'pending') {
+          throw AdminCallException('failed-precondition',
+              'Payment already ${p['status'] ?? 'processed'}.\nCode: failed-precondition');
+        }
+        final workerRef = db.collection('workers').doc('${p['workerId']}');
+        final w = (await workerRef.get()).data();
+        if (w == null) {
+          throw AdminCallException(
+              'not-found', 'Worker not found.\nCode: not-found');
+        }
+        final batch = db.batch();
+        if (fn == 'verifyPayment') {
+          batch.update(ref, {
+            'status': 'verified',
+            'reviewerId': me,
+            'reviewedAt': FieldValue.serverTimestamp(),
+          });
+          batch.update(workerRef, {
+            'feeStatus': 'verified',
+            if (['draft', 'pending', 'rejected'].contains(w['status']))
+              'status': 'under_review',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        } else {
+          batch.update(ref, {
+            'status': 'rejected',
+            'reason': need('reason'),
+            'reviewerId': me,
+            'reviewedAt': FieldValue.serverTimestamp(),
+          });
+          batch.update(workerRef, {
+            'feeStatus': 'rejected',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+        await batch.commit();
+        return {'ok': true};
+      case 'adminSetUserStatus':
+        final uid = need('uid');
+        final status = need('status');
+        if (status != 'active' && status != 'suspended') {
+          throw AdminCallException('invalid-argument',
+              "status must be 'active' or 'suspended'.\nCode: invalid-argument");
+        }
+        if (uid == me) {
+          throw AdminCallException('failed-precondition',
+              'You cannot suspend your own account.\nCode: failed-precondition');
+        }
+        final batch = db.batch();
+        batch.update(db.collection('users').doc(uid), {
+          'status': status,
+          'statusReason': data['reason'] as String? ?? '',
+          'statusUpdatedAt': FieldValue.serverTimestamp(),
+        });
+        final workerRef = db.collection('workers').doc(uid);
+        final w = (await workerRef.get()).data();
+        if (w != null) {
+          if (status == 'suspended' && w['status'] == 'approved') {
+            batch.update(workerRef, {
+              'status': 'suspended',
+              'available': false,
+              'suspendedFrom': 'approved',
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+          } else if (status == 'active' && w['status'] == 'suspended') {
+            batch.update(workerRef, {
+              'status': 'approved',
+              'suspendedFrom': FieldValue.delete(),
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+        return {
+          'ok': true,
+          'note':
+              'Profile status updated. Blocking the sign-in itself needs Cloud Functions (Blaze plan).',
+        };
+      case 'adminBookingAction':
+        final bookingId = need('bookingId');
+        final action = need('action');
+        final reason = need('reason');
+        if (action != 'cancel' && action != 'forceComplete') {
+          throw AdminCallException('invalid-argument',
+              "action must be 'cancel' or 'forceComplete'.\nCode: invalid-argument");
+        }
+        final ref = db.collection('bookings').doc(bookingId);
+        final b = (await ref.get()).data();
+        if (b == null) {
+          throw AdminCallException(
+              'not-found', 'Booking not found.\nCode: not-found');
+        }
+        if (!['booked', 'on_the_way', 'in_progress'].contains(b['status'])) {
+          throw AdminCallException('failed-precondition',
+              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.\nCode: failed-precondition');
+        }
+        final newStatus = action == 'cancel' ? 'cancelled' : 'completed';
+        final batch = db.batch();
+        batch.update(ref, {
+          'status': newStatus,
+          'adminAction': action,
+          'adminReason': reason,
+          'adminActorId': me,
+          if (action == 'cancel')
+            'cancelledAt': FieldValue.serverTimestamp()
+          else ...{
+            'completedAt': FieldValue.serverTimestamp(),
+            'forcedComplete': true,
+          },
+        });
+        for (final userId in [b['customerId'], b['workerId']]) {
+          if (userId is String && userId.isNotEmpty && userId != me) {
+            batch.set(
+                db.collection('notifications').doc(),
+                notificationDocShape(
+                  userId: userId,
+                  senderId: me,
+                  type: 'booking_update',
+                  title: action == 'cancel'
+                      ? 'Booking cancelled by admin'
+                      : 'Booking completed by admin',
+                  body: reason,
+                  bookingId: bookingId,
+                  createdAt: FieldValue.serverTimestamp(),
+                ));
+          }
+        }
+        await batch.commit();
+        return {'ok': true, 'bookingId': bookingId, 'status': newStatus};
+      case 'adminModerateReview':
+        final hidden = data['hidden'];
+        if (hidden is! bool) {
+          throw AdminCallException('invalid-argument',
+              'hidden must be true or false.\nCode: invalid-argument');
+        }
+        await db.collection('reviews').doc(need('reviewId')).update({
+          'hidden': hidden,
+          'moderatedBy': me,
+          'moderatedAt': FieldValue.serverTimestamp(),
+        });
+        return {'ok': true, 'hidden': hidden};
+      case 'adminSendAnnouncement':
+        final segment = need('segment');
+        final title = need('title');
+        final body = need('body');
+        if (!['all', 'customers', 'workers'].contains(segment)) {
+          throw AdminCallException('invalid-argument',
+              'This segment needs Cloud Functions. Choose all, customers or workers.\nCode: invalid-argument');
+        }
+        Query<Map<String, dynamic>> q = db.collection('users').limit(500);
+        if (segment == 'customers') {
+          q = db
+              .collection('users')
+              .where('roles', arrayContains: 'customer')
+              .limit(500);
+        } else if (segment == 'workers') {
+          q = db
+              .collection('users')
+              .where('roles', arrayContains: 'worker')
+              .limit(500);
+        }
+        final snap = await q.get();
+        final recipients = snap.docs
+            .where((d) => d.data()['status'] != 'suspended' && d.id != me)
+            .map((d) => d.id)
+            .toList();
+        final announcementRef = db.collection('announcements').doc();
+        await announcementRef.set({
+          'segment': segment,
+          'segmentValue': null,
+          'title': title,
+          'body': body,
+          'sentBy': me,
+          'sentCount': recipients.length,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        for (var i = 0; i < recipients.length; i += 400) {
+          final batch = db.batch();
+          for (final userId in recipients.skip(i).take(400)) {
+            batch.set(
+                db.collection('notifications').doc(),
+                notificationDocShape(
+                  userId: userId,
+                  senderId: me,
+                  type: 'announcement',
+                  title: title,
+                  body: body,
+                  announcementId: announcementRef.id,
+                  createdAt: FieldValue.serverTimestamp(),
+                ));
+          }
+          await batch.commit();
+        }
+        return {
+          'ok': true,
+          'sent': recipients.length,
+          'announcementId': announcementRef.id,
+          'note':
+              'In-app notifications sent. Push notifications need Cloud Functions (Blaze plan).',
+        };
+      default:
+        throw AdminCallException('not-found',
+            'This action needs Cloud Functions, which are not deployed yet (Blaze plan).\nCode: not-found');
+    }
+  } on AdminCallException {
+    rethrow;
+  } on FirebaseException catch (e) {
+    throw AdminCallException(
+        e.code,
+        e.code == 'permission-denied'
+            ? 'Firestore rules refused this action. Deploy the latest firestore.rules, then try again.\nCode: permission-denied'
+            : 'Could not save to Firestore. Please try again.\nCode: ${e.code}');
+  }
+}
+
+/// Callable first; when the function is not deployed (Spark plan)
+/// the same action runs as a direct rules-gated Firestore write.
+/// A permission/step-up refusal from a deployed function is never
+/// bypassed.
+Future<Map<String, dynamic>> adminCallableOrDirect(
+    String fn, Map<String, dynamic> data) async {
+  try {
+    return await adminCallable(fn, data);
+  } on AdminCallException catch (e) {
+    if ((e.code == 'not-found' || e.code == 'unavailable') &&
+        adminDirectActions.contains(fn)) {
+      return adminDirectAction(fn, data);
+    }
+    rethrow;
+  }
+}
+
 /// Fire-and-report variant for module actions: shows Done / the plain
 /// error and returns whether it succeeded.
 Future<bool> adminCall(
     BuildContext context, String fn, Map<String, dynamic> data,
     {String doneMessage = 'Done'}) async {
   try {
-    await adminCallable(fn, data);
+    final res = await adminCallableOrDirect(fn, data);
     await auditAdmin(fn);
-    if (context.mounted) adminSnack(context, doneMessage);
+    if (context.mounted) {
+      final note = res['note'] as String?;
+      adminSnack(context, note == null ? doneMessage : '$doneMessage $note');
+    }
     return true;
   } on AdminCallException catch (e) {
     if (context.mounted) adminSnack(context, e.message);
@@ -1093,5 +1415,20 @@ bool adminCan(String module, {bool superOnly = false}) {
   if (!adminBackendReady) return true; // demo preview shows everything
   if (AdminSession.role == 'superAdmin') return true;
   if (superOnly) return false;
-  return AdminSession.modules.contains(module);
+  // Claim module names (set by Cloud Functions) and menu names for
+  // the same area are accepted interchangeably, as in the rules.
+  const aliases = {
+    'users': 'customers',
+    'customers': 'users',
+    'requests': 'bookings',
+    'bookings': 'requests',
+    'workers': 'approvals',
+    'approvals': 'workers',
+    'announcements': 'support',
+    'support': 'announcements',
+    'analytics': 'dashboard',
+    'dashboard': 'analytics',
+  };
+  return AdminSession.modules.contains(module) ||
+      AdminSession.modules.contains(aliases[module]);
 }

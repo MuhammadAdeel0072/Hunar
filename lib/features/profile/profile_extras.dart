@@ -12,10 +12,12 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_config.dart';
+import '../../core/data/journey_logic.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/connection_status.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show WorkerCard;
@@ -105,20 +107,96 @@ class LocalProfile extends ChangeNotifier {
 
   bool isFavourite(String workerId) => favourites.contains(workerId);
 
+  /// Writes profile-extra fields to users/{uid} with update() only:
+  /// a merge-set here could create a partial profile document that
+  /// then blocks real registration. When the profile document does
+  /// not exist yet the local cache keeps the data and
+  /// [syncWithFirestore] pushes it after registration completes.
+  Future<bool> _pushToFirestore(Map<String, dynamic> fields) async {
+    if (!firebaseReady) return false;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return false;
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .update(fields);
+      return true;
+    } catch (e) {
+      debugPrint('LocalProfile Firestore sync pending: $e');
+      return false;
+    }
+  }
+
   Future<void> toggleFavourite(String workerId) async {
     favourites.contains(workerId)
         ? favourites.remove(workerId)
         : favourites.add(workerId);
     await save();
-    // Best-effort server sync; local state is the phone truth.
+    await _pushToFirestore({'favouriteWorkerIds': favourites.toList()});
+  }
+
+  Future<void> syncAddresses() async {
+    await save();
+    await _pushToFirestore({'savedAddresses': addressesToFirestore(addresses)});
+  }
+
+  Future<void> syncNotificationPrefs() async {
+    await save();
+    await _pushToFirestore({
+      'notifyOffers': notifyOffers,
+      'notifyChat': notifyChat,
+      'notifyBookings': notifyBookings,
+    });
+  }
+
+  bool _syncing = false;
+  String? _syncedForUid;
+
+  /// Firestore is the source when signed in (v5.1.8): pull
+  /// favourites/addresses/preferences from users/{uid}, merge with
+  /// anything added locally (offline or before sign-in), then push
+  /// the merged result back so both sides agree.
+  Future<void> syncWithFirestore() async {
+    if (_syncing || !firebaseReady) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || _syncedForUid == uid) return;
+    _syncing = true;
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        await FirebaseFirestore.instance.collection('users').doc(uid).set({
-          'favouriteWorkerIds': favourites.toList(),
-        }, SetOptions(merge: true));
+      await ensureLoaded();
+      final doc =
+          await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final m = doc.data();
+      if (m == null) return; // profile not created yet; local cache holds
+      final mergedFavourites =
+          mergeFavourites(favourites, m['favouriteWorkerIds']);
+      final mergedAddresses = mergeAddresses(
+          addresses, addressesFromFirestore(m['savedAddresses']));
+      favourites
+        ..clear()
+        ..addAll(mergedFavourites);
+      addresses
+        ..clear()
+        ..addAll(mergedAddresses);
+      if (m['notifyOffers'] is bool) notifyOffers = m['notifyOffers'] as bool;
+      if (m['notifyChat'] is bool) notifyChat = m['notifyChat'] as bool;
+      if (m['notifyBookings'] is bool) {
+        notifyBookings = m['notifyBookings'] as bool;
       }
-    } catch (_) {}
+      await save();
+      await _pushToFirestore({
+        'favouriteWorkerIds': favourites.toList(),
+        'savedAddresses': addressesToFirestore(addresses),
+        'notifyOffers': notifyOffers,
+        'notifyChat': notifyChat,
+        'notifyBookings': notifyBookings,
+      });
+      _syncedForUid = uid;
+    } catch (e) {
+      debugPrint('LocalProfile syncWithFirestore pending: $e');
+    } finally {
+      _syncing = false;
+    }
   }
 
   Future<void> resetForTest() async {
@@ -309,12 +387,17 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
             // Storage not set up yet: photo stays on phone, shown locally.
           }
         }
-        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        // update() only: a merge-set could create a partial profile
+        // document and block real registration (v5.1.8).
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(user.uid)
+            .update({
           'name': lp.name,
           if (lp.bio.isNotEmpty) 'bio': lp.bio,
           if (lp.city.isNotEmpty) 'city': lp.city,
           if (url != null) 'photoUrl': url,
-        }, SetOptions(merge: true));
+        });
         synced = true;
         ref.invalidate(myProfileProvider);
       }
@@ -403,7 +486,7 @@ class _SavedAddressesState extends ConsumerState<SavedAddressesScreen> {
   @override
   void initState() {
     super.initState();
-    LocalProfile.instance.ensureLoaded();
+    LocalProfile.instance.syncWithFirestore();
   }
 
   Future<void> _addManual() async {
@@ -437,7 +520,7 @@ class _SavedAddressesState extends ConsumerState<SavedAddressesScreen> {
         'label': label.text.trim().isEmpty ? 'Home' : label.text.trim(),
         'address': address.text.trim(),
       });
-      await LocalProfile.instance.save();
+      await LocalProfile.instance.syncAddresses();
     }
   }
 
@@ -471,7 +554,7 @@ class _SavedAddressesState extends ConsumerState<SavedAddressesScreen> {
                         'lat': '${loc.lat}',
                         'lng': '${loc.lng}',
                       });
-                      await LocalProfile.instance.save();
+                      await LocalProfile.instance.syncAddresses();
                     },
                   ),
                 ),
@@ -505,7 +588,7 @@ class _SavedAddressesState extends ConsumerState<SavedAddressesScreen> {
                     tooltip: 'Delete',
                     onPressed: () async {
                       LocalProfile.instance.addresses.removeAt(i);
-                      await LocalProfile.instance.save();
+                      await LocalProfile.instance.syncAddresses();
                     },
                   ),
                   onTap: () {
@@ -548,57 +631,78 @@ class _SavedAddressesState extends ConsumerState<SavedAddressesScreen> {
 class FavouritesScreen extends ConsumerWidget {
   const FavouritesScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-        appBar: AppBar(
-            leading: const AppBackButton(fallback: '/profile'),
-            title: const Text('Favourite workers')),
-        body: ListenableBuilder(
-          listenable: LocalProfile.instance,
-          builder: (_, __) {
-            final real = ref.watch(workersProvider('All')).valueOrNull ??
-                const <Worker>[];
-            final byId = <String, Worker>{
-              for (final w in demoWorkers) w.id: w,
-              for (final w in real) w.id: w,
-            };
-            final favs = LocalProfile.instance.favourites
-                .map((id) => byId[id])
-                .whereType<Worker>()
-                .toList();
-            if (favs.isEmpty) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.favorite_border,
-                        size: 52, color: AppColors.textSecondary),
-                    const SizedBox(height: 12),
-                    const Text(
-                        'No favourite workers yet.\nTap the heart button on a '
-                        'worker profile to add one.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textSecondary)),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: 220,
-                      child: PrimaryButton(
-                          label: 'Browse workers',
-                          onPressed: () => context.go('/search')),
-                    ),
-                  ]),
-                ),
-              );
-            }
-            return ListView(padding: const EdgeInsets.all(16), children: [
-              for (final w in favs)
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Firestore favourites merge in on entry (guarded per account).
+    LocalProfile.instance.syncWithFirestore();
+    return Scaffold(
+      appBar: AppBar(
+          leading: const AppBackButton(fallback: '/profile'),
+          title: const Text('Favourite workers')),
+      body: ListenableBuilder(
+        listenable: LocalProfile.instance,
+        builder: (_, __) {
+          final real =
+              ref.watch(workersProvider('All')).valueOrNull ?? const <Worker>[];
+          final byId = <String, Worker>{
+            for (final w in demoWorkers) w.id: w,
+            for (final w in real) w.id: w,
+          };
+          final favs = LocalProfile.instance.favourites
+              .map((id) => byId[id])
+              .whereType<Worker>()
+              .toList();
+          if (favs.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.favorite_border,
+                      size: 52, color: AppColors.textSecondary),
+                  const SizedBox(height: 12),
+                  const Text(
+                      'No favourite workers yet.\nTap the heart button on a '
+                      'worker profile to add one.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.textSecondary)),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: 220,
+                    child: PrimaryButton(
+                        label: 'Browse workers',
+                        onPressed: () => context.go('/search')),
+                  ),
+                ]),
+              ),
+            );
+          }
+          // Real and demo favourites are never mixed in one list: live
+          // workers first, demo workers in their own labelled section.
+          final realFavs = favs.where((w) => !w.isDemo).toList();
+          final demoFavs = favs.where((w) => w.isDemo).toList();
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            if (realFavs.isNotEmpty) ...[
+              const Text('Live workers',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              for (final w in realFavs)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: WorkerCard(w: w),
                 ),
-            ]);
-          },
-        ),
-      );
+            ],
+            if (demoFavs.isNotEmpty) ...[
+              const DemoSectionHeader(compact: true),
+              for (final w in demoFavs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: WorkerCard(w: w),
+                ),
+            ],
+          ]);
+        },
+      ),
+    );
+  }
 }
 
 /// Settings.
@@ -615,6 +719,8 @@ class SettingsScreen extends ConsumerWidget {
         listenable: lp,
         builder: (_, __) =>
             ListView(padding: const EdgeInsets.all(16), children: [
+          const ConnectionStatusCard(),
+          const SizedBox(height: 10),
           const ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.language, color: AppColors.primary),
@@ -629,7 +735,7 @@ class SettingsScreen extends ConsumerWidget {
             value: lp.notifyOffers,
             onChanged: (v) async {
               lp.notifyOffers = v;
-              await lp.save();
+              await lp.syncNotificationPrefs();
             },
           ),
           SwitchListTile(
@@ -637,7 +743,7 @@ class SettingsScreen extends ConsumerWidget {
             value: lp.notifyChat,
             onChanged: (v) async {
               lp.notifyChat = v;
-              await lp.save();
+              await lp.syncNotificationPrefs();
             },
           ),
           SwitchListTile(
@@ -645,7 +751,7 @@ class SettingsScreen extends ConsumerWidget {
             value: lp.notifyBookings,
             onChanged: (v) async {
               lp.notifyBookings = v;
-              await lp.save();
+              await lp.syncNotificationPrefs();
             },
           ),
           const Divider(height: 32),
@@ -713,8 +819,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 24),
-          Center(
-              child: BrandingLogo(size: 64)),
+          Center(child: BrandingLogo(size: 64)),
           const SizedBox(height: 8),
           const Center(
               child: Text('Hunar Near Me · ${AppConfig.versionLabel}',

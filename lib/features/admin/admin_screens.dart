@@ -24,8 +24,31 @@ export 'admin_core.dart'
 
 Future<AdminDashboardData> _loadDashboard() async {
   final db = FirebaseFirestore.instance;
-  Future<int> count(Query<Map<String, dynamic>> q) async =>
-      (await q.count().get()).count ?? 0;
+  // Each count is read independently: one refused query (a module
+  // this admin was not granted, rules not deployed yet) must not
+  // throw the whole dashboard into demo data. Demo is shown only
+  // when Firestore is unreachable for every count.
+  var failures = 0;
+  Future<int> count(Query<Map<String, dynamic>> q) async {
+    try {
+      return (await q.count().get()).count ?? 0;
+    } catch (e) {
+      failures++;
+      logLoadError('admin dashboard count', e);
+      return 0;
+    }
+  }
+
+  Future<QuerySnapshot<Map<String, dynamic>>?> docs(
+      Query<Map<String, dynamic>> q) async {
+    try {
+      return await q.get();
+    } catch (e) {
+      failures++;
+      logLoadError('admin dashboard docs', e);
+      return null;
+    }
+  }
 
   final since = DateTime.now().subtract(const Duration(days: 6));
   final sinceDay = DateTime(since.year, since.month, since.day);
@@ -40,31 +63,32 @@ Future<AdminDashboardData> _loadDashboard() async {
         .collection('bookings')
         .where('status', whereIn: ['booked', 'on_the_way', 'in_progress'])),
     count(db.collection('bookings').where('status', isEqualTo: 'completed')),
-    db
+    docs(db
         .collection('feePayments')
-        .where('status', whereIn: ['verified', 'approved'])
-        .limit(500)
-        .get(),
-    db
+        .where('status', whereIn: ['verified', 'approved']).limit(500)),
+    docs(db
         .collection('requests')
         .where('createdAt',
             isGreaterThanOrEqualTo: Timestamp.fromDate(sinceDay))
         .orderBy('createdAt')
-        .limit(500)
-        .get(),
-    db
+        .limit(500)),
+    docs(db
         .collection('auditLog')
         .orderBy('createdAt', descending: true)
-        .limit(5)
-        .get()
-        .catchError((_) => db.collection('auditLog').limit(0).get()),
+        .limit(5)),
   ]);
+  const totalQueries = 11;
+  if (failures >= totalQueries) {
+    // Firestore unreachable / rules refusing everything: labelled
+    // demo with retry, never silent zeros.
+    throw StateError('dashboard unreachable');
+  }
 
-  final fees = (results[8] as QuerySnapshot<Map<String, dynamic>>)
-      .docs
-      .fold<num>(0, (total, d) => total + adminNum(d.data(), 'amount'));
+  final fees =
+      ((results[8] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [])
+          .fold<num>(0, (total, d) => total + adminNum(d.data(), 'amount'));
   final recentRequests =
-      (results[9] as QuerySnapshot<Map<String, dynamic>>).docs;
+      (results[9] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [];
 
   const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   final perDay = <(String, num)>[];
@@ -90,7 +114,8 @@ Future<AdminDashboardData> _loadDashboard() async {
       .map((e) => (e.key, e.value as num))
       .toList();
 
-  final auditDocs = (results[10] as QuerySnapshot<Map<String, dynamic>>).docs;
+  final auditDocs =
+      (results[10] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [];
   final activity = auditDocs.isNotEmpty
       ? auditDocs
           .map((d) => (
@@ -98,18 +123,20 @@ Future<AdminDashboardData> _loadDashboard() async {
                 [
                   adminStr(d.data(), 'actorEmail'),
                   fmtAdminDate(d.data()['createdAt']),
-                ].where((s) => s.isNotEmpty).join(' • ')
+                ].where((s) => s.isNotEmpty).join(' \u2022 ')
               ))
           .toList()
       : recentRequests.reversed
           .take(5)
           .map((d) => (
-                'New request — ${adminStr(d.data(), 'category')}',
+                'New request \u2014 ${adminStr(d.data(), 'category')}',
                 pkr(adminNum(d.data(), 'proposedPrice'))
               ))
           .toList();
 
-  final data = AdminDashboardData(
+  // An empty real backend shows real zeros and empty states, not
+  // demo numbers: demo is only for offline/unreachable (v5.1.8).
+  return AdminDashboardData(
     totalUsers: results[0] as int,
     customers: results[1] as int,
     workers: results[2] as int,
@@ -122,13 +149,12 @@ Future<AdminDashboardData> _loadDashboard() async {
     requestsLast7Days: perDay,
     requestsByCategory: byCategory,
     activity: activity,
+    partialNote: failures == 0
+        ? ''
+        : 'Some counts could not be read ($failures of $totalQueries). '
+            'Check the admin modules on this account and that the latest '
+            'Firestore rules are deployed.',
   );
-  // Empty backend (setup not done / nobody registered yet): show the
-  // labelled demo dashboard instead of a wall of zeros.
-  if (data.totalUsers == 0 && data.workers == 0 && recentRequests.isEmpty) {
-    return AdminDashboardData.demoLive;
-  }
-  return data;
 }
 
 /// Pure dashboard body (unit-testable at 360×740 without Firebase).
@@ -143,6 +169,22 @@ class AdminDashboardBody extends StatelessWidget {
         data.requestsByCategory.fold<num>(1, (m, r) => r.$2 > m ? r.$2 : m);
     return ListView(padding: const EdgeInsets.only(bottom: 20), children: [
       if (data.isDemo) DemoBanner(onRetry: onRetry),
+      if (data.partialNote.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Card(
+            color: const Color(0xFFFFF3D6),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(children: [
+                const Icon(Icons.warning_amber_outlined,
+                    color: Color(0xFF9A6B00)),
+                const SizedBox(width: 10),
+                Expanded(child: Text(data.partialNote)),
+              ]),
+            ),
+          ),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

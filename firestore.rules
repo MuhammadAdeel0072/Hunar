@@ -26,11 +26,31 @@ service cloud.firestore {
         && request.auth.token.adminRole is string;
     }
     function isSuper() { return signedIn() && request.auth.token.get('adminRole', '') == 'superAdmin'; }
+    // Module names in claims were set by Cloud Functions
+    // (approvals/payments/customers/bookings/categories/locations/
+    // support/moderation/reports) while the Admin app menus use
+    // users/workers/requests/announcements/analytics/settings for
+    // the same areas. Accept either spelling so a sub-admin claim
+    // works in both; the SuperAdmin claim passes every module.
+    function moduleAlias(m) {
+      return m == 'customers' ? 'users'
+        : m == 'users' ? 'customers'
+        : m == 'bookings' ? 'requests'
+        : m == 'requests' ? 'bookings'
+        : m == 'approvals' ? 'workers'
+        : m == 'workers' ? 'approvals'
+        : m == 'support' ? 'announcements'
+        : m == 'announcements' ? 'support'
+        : m == 'dashboard' ? 'analytics'
+        : m == 'analytics' ? 'dashboard'
+        : m;
+    }
     function hasModule(m) {
       return isSuper() || (isAdmin()
         && 'adminModules' in request.auth.token
         && request.auth.token.adminModules is list
-        && m in request.auth.token.adminModules);
+        && (m in request.auth.token.adminModules
+            || moduleAlias(m) in request.auth.token.adminModules));
     }
     function isApprovedWorker() {
       return signedIn()
@@ -57,17 +77,42 @@ service cloud.firestore {
         && request.resource.data.get('roles', []).hasOnly(['customer', 'worker'])
         && request.resource.data.get('status', 'active') == 'active'
         && !request.resource.data.keys().hasAny(['adminRole', 'adminModules', 'isAdmin']);
-      // Users can edit their own profile but never roles, status or any admin
-      // field. Linking the second contact method may set mobile/e-mail, but
-      // only to the value the token has actually verified.
+      // Users can edit their own profile. Roles may only ever GAIN a
+      // public role (customer becomes worker from Profile); a role
+      // can never be removed or invented here, and no admin field may
+      // appear. Status/createdAt may only be filled in when missing
+      // (repairing an incomplete profile document) — suspension and
+      // reactivation are admin-only below. Linking the second contact
+      // method may set mobile/e-mail, but only to the value the token
+      // has actually verified.
       allow update: if signedIn() && request.auth.uid == uid
-        && unchanged(['roles', 'status', 'adminRole', 'adminModules', 'isAdmin', 'createdAt'])
+        && !request.resource.data.keys()
+             .hasAny(['adminRole', 'adminModules', 'isAdmin'])
+        && request.resource.data.get('roles', [])
+             .hasOnly(['customer', 'worker'])
+        && resource.data.get('roles', [])
+             .hasOnly(request.resource.data.get('roles', []))
+        && (request.resource.data.get('status', '') == resource.data.get('status', '')
+            || (!('status' in resource.data)
+                && request.resource.data.get('status', '') == 'active'))
+        && (request.resource.data.get('createdAt', null)
+              == resource.data.get('createdAt', null)
+            || !('createdAt' in resource.data))
         && (request.resource.data.get('mobile', '') == resource.data.get('mobile', '')
             || (phoneVerified()
                 && request.resource.data.get('mobile', '') == request.auth.token.phone_number))
         && (request.resource.data.get('email', '') == resource.data.get('email', '')
             || (emailVerified()
                 && request.resource.data.get('email', '') == request.auth.token.email));
+      // Admin suspend/reactivate without Cloud Functions (Spark):
+      // only the status fields may move, never on your own account.
+      // Disabling the Auth sign-in itself still needs Functions; the
+      // app says so plainly when it uses this path.
+      allow update: if (hasModule('customers') || hasModule('approvals'))
+        && request.auth.uid != uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'statusReason', 'statusUpdatedAt'])
+        && request.resource.data.get('status', '') in ['active', 'suspended'];
       allow delete: if false; // account deletion is a server-side flow (FR-AUTH-09)
     }
 
@@ -109,12 +154,55 @@ service cloud.firestore {
             || (resource.data.status == 'rejected'
               && request.resource.data.status == 'draft'));
       // Worker may mark their own fee as submitted (pending) after paying;
-      // only Cloud Functions can verify/reject it (FR-FEE-06).
+      // verification is admin-only below (FR-FEE-06).
       allow update: if signedIn() && request.auth.uid == uid
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
                       'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
         && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
         && request.resource.data.get('feeStatus', '') == 'pending';
+      // Admin approval without Cloud Functions (Spark plan: Functions
+      // cannot deploy, so approval must not depend on them). Same
+      // gates the approveWorker/rejectWorker functions enforce:
+      // approvals module, application awaiting review, and the fee
+      // verified unless explicitly waived (FR-FEE-06).
+      allow update: if hasModule('approvals')
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'approvedAt', 'rejectReason', 'updatedAt'])
+        && ((resource.data.status in ['under_review', 'pending']
+              && request.resource.data.status == 'approved'
+              && (resource.data.get('feeRequired', true) == false
+                  || resource.data.get('feeStatus', '') == 'verified'))
+            || (resource.data.status in ['under_review', 'pending', 'draft']
+              && request.resource.data.status == 'rejected'
+              && request.resource.data.get('rejectReason', '') is string
+              && request.resource.data.get('rejectReason', '').size() > 0));
+      // Admin fee verification (payments module): feeStatus moves,
+      // and a verified fee queues a draft/rejected profile for
+      // approval review — never demoting an approved worker. This
+      // mirrors verifyPayment/rejectPayment exactly.
+      allow update: if hasModule('payments')
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['feeStatus', 'status', 'updatedAt'])
+        && ((request.resource.data.get('feeStatus', '') == 'verified'
+              && resource.data.get('feeStatus', '') == 'pending'
+              && (request.resource.data.status == resource.data.status
+                  || (resource.data.status in ['draft', 'pending', 'rejected']
+                      && request.resource.data.status == 'under_review')))
+            || (request.resource.data.get('feeStatus', '') == 'rejected'
+              && resource.data.get('feeStatus', '') == 'pending'
+              && request.resource.data.status == resource.data.status));
+      // Admin suspend/reactivate a worker (approvals module): an
+      // approved worker leaves public search at once; reactivating
+      // restores approval but not availability (worker switches it
+      // back on). Mirrors adminSetUserStatus.
+      allow update: if hasModule('approvals')
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'available', 'suspendedFrom', 'updatedAt'])
+        && ((resource.data.status == 'approved'
+              && request.resource.data.status == 'suspended'
+              && request.resource.data.get('available', true) == false)
+            || (resource.data.status == 'suspended'
+              && request.resource.data.status == 'approved'));
       allow delete: if false;
     }
 
@@ -126,7 +214,7 @@ service cloud.firestore {
     match /content/{id} { allow read: if true; allow write: if false; }
     match /settings/{id} {
       allow read: if signedIn(); // fee + merchant account shown to workers
-      allow write: if isSuper();
+      allow write: if isSuper() || hasModule('settings');
     }
     // App branding (v5.1.7): appConfig/branding {logoUrl, updatedAt,
     // updatedBy}. The logo URL is public (welcome/login show it
@@ -149,20 +237,41 @@ service cloud.firestore {
     match /appConfig/{id} { allow read, write: if false; }
     match /supportTickets/{id} {
       allow create: if contactVerified()
-        && request.resource.data.get('userId', request.auth.uid) == request.auth.uid;
+        && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
+        && request.resource.data.get('status', 'open') == 'open';
       allow read: if signedIn() && (resource.data.get('userId', '') == request.auth.uid
         || hasModule('support'));
-      allow update: if hasModule('support');
+      // Support resolves/replies; the ticket itself is never rewritten.
+      allow update: if hasModule('support')
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'reply', 'resolvedBy', 'resolvedAt', 'updatedAt'])
+        && request.resource.data.get('status', 'open')
+             in ['open', 'in_progress', 'resolved'];
       allow delete: if false;
     }
 
     match /requests/{id} {
+      // Spark plan: no onRequestCreated function can run, so the
+      // customer client computes notifiedWorkerIds itself (approved
+      // + available workers in the trade, or the targeted worker)
+      // and writes it at create. The customer is choosing who may
+      // read their own request, so this cannot expose anyone else's
+      // data; the list is capped and the count must match it.
       allow create: if contactVerified()
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.status == 'open'
         && request.resource.data.get('offerCount', 0) == 0
-        && request.resource.data.get('notifiedCount', 0) == 0
-        && !request.resource.data.keys().hasAny(['assignedWorkerId', 'notifiedWorkerIds']);
+        && request.resource.data.get('category', '') is string
+        && request.resource.data.get('category', '').size() > 0
+        && request.resource.data.get('proposedPrice', 0) is number
+        && request.resource.data.get('proposedPrice', 0) > 0
+        && request.resource.data.get('notifiedWorkerIds', []) is list
+        && request.resource.data.get('notifiedWorkerIds', []).size() <= 50
+        && !(request.auth.uid
+             in request.resource.data.get('notifiedWorkerIds', []))
+        && request.resource.data.get('notifiedCount', 0)
+             == request.resource.data.get('notifiedWorkerIds', []).size()
+        && !request.resource.data.keys().hasAny(['assignedWorkerId']);
       // Participant-only: the customer, a worker the system notified about
       // this request, the assigned worker, or an admin with the module.
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
@@ -182,7 +291,20 @@ service cloud.firestore {
         && resource.data.status in ['open', 'offered']
         && request.resource.data.status == 'booked'
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'bookingId']);
+             .hasOnly(['status', 'bookingId', 'assignedWorkerId']);
+      // While waiting, the customer may ADD newly-available workers
+      // to the notified list (never remove anyone, never edit the
+      // request itself).
+      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+        && resource.data.status == 'open'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['notifiedWorkerIds', 'notifiedCount'])
+        && request.resource.data.get('notifiedWorkerIds', []) is list
+        && request.resource.data.get('notifiedWorkerIds', []).size() <= 50
+        && resource.data.get('notifiedWorkerIds', [])
+             .hasOnly(request.resource.data.get('notifiedWorkerIds', []))
+        && request.resource.data.get('notifiedCount', 0)
+             == request.resource.data.get('notifiedWorkerIds', []).size();
       // Approved worker sends an offer: only the counter may move, by one.
       allow update: if isApprovedWorker()
         && resource.data.status == 'open'
@@ -229,7 +351,9 @@ service cloud.firestore {
         && ((resource.data.workerId == request.auth.uid
               && request.resource.data.status in ['pending', 'withdrawn'])
             || (get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
-              && request.resource.data.status in ['countered', 'accepted']
+              && resource.data.status in ['pending', 'countered']
+              && request.resource.data.status
+                   in ['countered', 'accepted', 'declined']
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['status', 'counterPrice'])));
       allow delete: if false;
@@ -249,7 +373,21 @@ service cloud.firestore {
             || resource.data.workerId == request.auth.uid)
         && unchanged(['requestId', 'customerId', 'workerId', 'agreedPrice', 'createdAt'])
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reviewed']);
+             .hasOnly(['status', 'reviewed'])
+        && request.resource.data.get('status', '')
+             in ['booked', 'on_the_way', 'in_progress', 'done_by_worker',
+                 'completed', 'cancelled'];
+      // Admin cancel / force-complete without Cloud Functions
+      // (bookings module), mirroring adminBookingAction.
+      allow update: if hasModule('bookings')
+        && resource.data.status in ['booked', 'on_the_way', 'in_progress']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'adminAction', 'adminReason',
+                       'adminActorId', 'cancelledAt', 'completedAt',
+                       'forcedComplete'])
+        && request.resource.data.get('status', '')
+             in ['cancelled', 'completed']
+        && request.resource.data.get('adminActorId', '') == request.auth.uid;
       allow delete: if false;
     }
 
@@ -270,7 +408,14 @@ service cloud.firestore {
         && request.resource.data.rating <= 5
         && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId == request.auth.uid
         && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status == 'completed';
-      allow update, delete: if false;
+      // Moderation hide/unhide without Cloud Functions: only the
+      // visibility fields may move (mirrors adminModerateReview).
+      allow update: if hasModule('moderation')
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['hidden', 'moderatedBy', 'moderatedAt'])
+        && request.resource.data.get('hidden', false) is bool
+        && request.resource.data.get('moderatedBy', '') == request.auth.uid;
+      allow delete: if false;
     }
 
     // Chat (v5.1.4) is participant-only: a 1-to-1 thread between one
@@ -357,7 +502,7 @@ service cloud.firestore {
                        'unreadCounts', 'typing', 'pinnedBy', 'mutedBy',
                        'archivedBy', 'blockedBy', 'participantNames',
                        'participantPhotos', 'updatedAt', 'bookingId',
-                       'requestId'])
+                       'requestId', 'reported'])
         && chatFieldTypesOk(request.resource.data)
         && chatMembersOnly(request.resource.data)
         // Nobody may attribute the last message to the other side.
@@ -459,17 +604,71 @@ service cloud.firestore {
         && request.resource.data.amount is number
         && request.resource.data.amount > 0;
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
-      allow update, delete: if false; // only Cloud Functions verify or reject
+      // Admin verify/reject without Cloud Functions (payments
+      // module), mirroring verifyPayment/rejectPayment. The worker
+      // document's feeStatus moves in the same batch under the
+      // workers payments rule above.
+      allow update: if hasModule('payments')
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'reviewerId', 'reviewedAt', 'reason'])
+        && request.resource.data.get('status', '') in ['verified', 'rejected']
+        && request.resource.data.get('reviewerId', '') == request.auth.uid;
+      allow delete: if false;
     }
 
-    // Notifications are written by Cloud Functions; a user reads their own
-    // and may only mark them read.
+    // In-app notifications. With Cloud Functions deployed they write
+    // these; on the Spark plan the other party's client writes them
+    // directly (new request/offer/booking, announcement fan-out), so
+    // create is allowed for a verified sender naming themselves,
+    // with a whitelisted shape and size caps. Push (FCM) still needs
+    // Functions/Blaze and degrades to this in-app list.
     match /notifications/{id} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid
         || hasModule('support'));
+      allow create: if contactVerified()
+        && request.resource.data.keys().hasOnly([
+             'userId', 'senderId', 'type', 'title', 'body', 'requestId',
+             'bookingId', 'chatId', 'announcementId', 'read', 'createdAt'])
+        && request.resource.data.get('senderId', '') == request.auth.uid
+        && request.resource.data.get('userId', '') is string
+        && request.resource.data.get('userId', '') != ''
+        && request.resource.data.get('userId', '') != request.auth.uid
+        && request.resource.data.get('type', '') in [
+             'new_request', 'new_offer', 'offer_countered',
+             'offer_accepted', 'booking_update', 'announcement']
+        && request.resource.data.get('title', '') is string
+        && request.resource.data.get('title', '').size() <= 120
+        && request.resource.data.get('body', '') is string
+        && request.resource.data.get('body', '').size() <= 1000
+        && request.resource.data.get('read', true) == false;
       allow update: if signedIn() && resource.data.userId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
-      allow create, delete: if false;
+      allow delete: if false;
+    }
+
+    // User reports (chat/worker). The reporter creates; moderation
+    // or support admins read the queue and resolve. Without this
+    // block every report was refused by the catch-all below.
+    match /reports/{id} {
+      allow create: if contactVerified()
+        && request.resource.data.keys().hasOnly([
+             'type', 'chatId', 'reportedUserId', 'reporterId', 'reason',
+             'status', 'createdAt'])
+        && request.resource.data.get('reporterId', '') == request.auth.uid
+        && request.resource.data.get('status', '') == 'open'
+        && request.resource.data.get('reason', '') is string
+        && request.resource.data.get('reason', '').size() <= 1000;
+      allow read: if signedIn()
+        && (resource.data.get('reporterId', '') == request.auth.uid
+            || hasModule('moderation') || hasModule('support')
+            || hasModule('reports'));
+      allow update: if (hasModule('moderation') || hasModule('support')
+            || hasModule('reports'))
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'resolvedBy', 'resolvedAt', 'updatedAt'])
+        && request.resource.data.get('status', '') in ['open', 'resolved'];
+      allow delete: if false;
     }
 
     match /auditLog/{id} {
@@ -478,12 +677,19 @@ service cloud.firestore {
         && request.resource.data.get('actorId', '') == request.auth.uid;
       allow update, delete: if false;
     }
-    // Announcements are written only by adminSendAnnouncement (Cloud
-    // Function); recipients receive notification documents. Support admins
-    // (and the SuperAdmin) can read the announcement history.
+    // Announcements: adminSendAnnouncement when Functions are
+    // deployed; on Spark the Admin app writes the announcement and
+    // fans out notification documents itself (support/announcements
+    // module). Recipients only ever see their notification.
     match /announcements/{id} {
       allow read: if hasModule('support');
-      allow write: if false;
+      allow create: if hasModule('support')
+        && request.resource.data.get('sentBy', '') == request.auth.uid
+        && request.resource.data.get('title', '') is string
+        && request.resource.data.get('title', '').size() <= 120
+        && request.resource.data.get('body', '') is string
+        && request.resource.data.get('body', '').size() <= 1000;
+      allow update, delete: if false;
     }
 
     // Managed location lists for the map/admin dashboard.

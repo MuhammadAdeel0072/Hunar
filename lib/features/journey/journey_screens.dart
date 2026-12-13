@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/data/journey_logic.dart' show bookingDocShape;
+import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/models/models.dart';
@@ -528,20 +530,33 @@ class _OffersState extends State<OffersScreen> {
     try {
       final bookingRef = _db.collection('bookings').doc();
       final batch = _db.batch();
-      batch.set(bookingRef, {
-        'requestId': widget.requestId,
-        'customerId': _uid,
-        'workerId': o['workerId'],
-        'workerName': o['workerName'] ?? '',
-        'category': o['category'] ?? '',
-        'agreedPrice': o['counterPrice'] ?? o['price'],
+      batch.set(
+          bookingRef,
+          bookingDocShape(
+            requestId: widget.requestId,
+            customerId: _uid!,
+            workerId: o['workerId'] as String? ?? '',
+            workerName: o['workerName'] as String? ?? '',
+            category: o['category'] as String? ?? '',
+            agreedPrice: (o['counterPrice'] ?? o['price']) as num? ?? 0,
+            createdAt: FieldValue.serverTimestamp(),
+          ));
+      batch.update(_db.collection('requests').doc(widget.requestId), {
         'status': 'booked',
-        'createdAt': FieldValue.serverTimestamp(),
+        'bookingId': bookingRef.id,
+        'assignedWorkerId': o['workerId'],
       });
-      batch.update(_db.collection('requests').doc(widget.requestId),
-          {'status': 'booked', 'bookingId': bookingRef.id});
       batch.update(offer.reference, {'status': 'accepted'});
       await batch.commit();
+      await sendNotification(
+        userId: o['workerId'] as String? ?? '',
+        type: 'offer_accepted',
+        title: 'Your offer was accepted',
+        body:
+            '${o['category'] ?? ''} • ${pkr((o['counterPrice'] ?? o['price']) as num? ?? 0)}',
+        requestId: widget.requestId,
+        bookingId: bookingRef.id,
+      );
       if (mounted) context.go('/booking/${bookingRef.id}');
     } on FirebaseException catch (e) {
       logLoadError('accept offer', e);
@@ -656,19 +671,17 @@ class _OffersState extends State<OffersScreen> {
             );
           }
           if (docs.isEmpty) {
-            // No real offers yet: say so, and show labelled demo
-            // offers right away so the loop can be tried (v5.1.5).
-            return Column(children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
-                child: Text(
-                    'No real offers yet. Demo offers are shown below — '
-                    'try accept, counter or chat on them.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textSecondary)),
-              ),
-              Expanded(child: _demoOffers()),
-            ]);
+            // No real offers yet: say so plainly. Demo offers are an
+            // explicit opt-in, never mixed into the real list, so a
+            // live request is never mistaken for demo data (v5.1.8).
+            return FriendlyEmpty(
+              icon: Icons.handshake_outlined,
+              title: 'No offers yet',
+              subtitle:
+                  'Workers near you were notified. Offers will appear here live as soon as they arrive.',
+              demoLabel: 'View demo offers',
+              onDemo: () => setState(() => _showDemo = true),
+            );
           }
           return ListView.separated(
             padding: const EdgeInsets.all(16),
@@ -692,6 +705,13 @@ class _OffersState extends State<OffersScreen> {
                   try {
                     await d.reference
                         .update({'counterPrice': price, 'status': 'countered'});
+                    await sendNotification(
+                      userId: o['workerId'] as String? ?? '',
+                      type: 'offer_countered',
+                      title: 'Customer sent a counter-offer',
+                      body: '${o['category'] ?? ''} • ${pkr(price)}',
+                      requestId: widget.requestId,
+                    );
                     if (context.mounted) _snack(context, 'Counter-offer sent.');
                   } catch (e) {
                     logLoadError('counter offer', e);
@@ -701,6 +721,17 @@ class _OffersState extends State<OffersScreen> {
                   }
                 },
                 onAccept: () => _acceptReal(d),
+                onDecline: () async {
+                  try {
+                    await d.reference.update({'status': 'declined'});
+                    if (context.mounted) _snack(context, 'Offer declined.');
+                  } catch (e) {
+                    logLoadError('decline offer', e);
+                    if (context.mounted) {
+                      _snack(context, 'Could not decline this offer.');
+                    }
+                  }
+                },
               );
             },
           );
@@ -761,12 +792,22 @@ class BookingDetailScreen extends StatefulWidget {
 class _BookingDetailState extends State<BookingDetailScreen> {
   int _retry = 0;
 
+  String? _otherUid;
+  String _category = '';
+
   Future<void> _setStatus(String status) async {
     try {
       await _db
           .collection('bookings')
           .doc(widget.bookingId)
           .update({'status': status});
+      await sendNotification(
+        userId: _otherUid ?? '',
+        type: 'booking_update',
+        title: 'Booking update: ${status.replaceAll('_', ' ')}',
+        body: _category,
+        bookingId: widget.bookingId,
+      );
       if (mounted) _snack(context, 'Booking $status.');
     } catch (e) {
       logLoadError('booking status', e);
@@ -930,6 +971,8 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                   final isCustomer = m['customerId'] == _uid;
                   final otherUid =
                       (isCustomer ? m['workerId'] : m['customerId']) as String?;
+                  _otherUid = otherUid;
+                  _category = m['category'] as String? ?? '';
                   return _bookingBody(
                     category: m['category'] as String? ?? 'Booking',
                     workerName: m['workerName'] as String? ?? 'Worker',
@@ -1121,7 +1164,13 @@ class _NotificationsState extends State<NotificationsScreen> {
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    final docs = snap.data!.docs;
+                    final docs = [...snap.data!.docs]..sort((a, b) {
+                        DateTime at(Map<String, dynamic> m) =>
+                            m['createdAt'] is Timestamp
+                                ? (m['createdAt'] as Timestamp).toDate()
+                                : DateTime.fromMillisecondsSinceEpoch(0);
+                        return at(b.data()).compareTo(at(a.data()));
+                      });
                     if (docs.isEmpty) {
                       return FriendlyEmpty(
                         icon: Icons.notifications_none,
@@ -1138,19 +1187,46 @@ class _NotificationsState extends State<NotificationsScreen> {
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (context, i) {
                         final n = docs[i].data();
+                        final unread = n['read'] != true;
                         return Card(
                           child: ListTile(
-                            onTap: () => context.push(n['bookingId'] != null
-                                ? '/booking/${n['bookingId']}'
-                                : n['requestId'] != null
-                                    ? '/offers/${n['requestId']}'
-                                    : '/requests'),
-                            leading: const Icon(Icons.notifications_outlined,
+                            onTap: () async {
+                              if (unread) {
+                                try {
+                                  await docs[i].reference.update({
+                                    'read': true,
+                                    'readAt': FieldValue.serverTimestamp(),
+                                  });
+                                } catch (e) {
+                                  logLoadError('mark notification read', e);
+                                }
+                              }
+                              if (!context.mounted) return;
+                              context.push(n['type'] == 'new_request'
+                                  ? '/worker/requests'
+                                  : n['bookingId'] != null
+                                      ? '/booking/${n['bookingId']}'
+                                      : n['chatId'] != null
+                                          ? '/chat/${n['chatId']}'
+                                          : n['requestId'] != null
+                                              ? '/request/${n['requestId']}/offers'
+                                              : '/requests');
+                            },
+                            leading: Icon(
+                                unread
+                                    ? Icons.notifications_active_outlined
+                                    : Icons.notifications_outlined,
                                 color: AppColors.primary),
                             title: Text(n['title'] as String? ?? 'Notification',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700)),
+                                style: TextStyle(
+                                    fontWeight: unread
+                                        ? FontWeight.w800
+                                        : FontWeight.w600)),
                             subtitle: Text(n['body'] as String? ?? ''),
+                            trailing: unread
+                                ? const Icon(Icons.circle,
+                                    size: 10, color: AppColors.primary)
+                                : null,
                           ),
                         );
                       },

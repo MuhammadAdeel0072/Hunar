@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
+import '../../core/data/journey_logic.dart' show offerDocShape;
+import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart' show firebaseReady;
 import '../../core/theme/app_colors.dart';
 import '../../core/demo/demo_store.dart';
@@ -533,7 +535,7 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
                         TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                 const SizedBox(height: 6),
                 const Text(
-                    'Pay the registration fee to the merchant account shown by admin, then send the transfer reference here. An admin verifies it against the statement.',
+                    'Pay the registration fee to the merchant account shown by admin, then send the transfer reference here. An admin verifies it against the statement. Approval comes after the fee is verified: submit your profile, send the fee, then the admin approves and you can switch Available on.',
                     style: TextStyle(
                         color: AppColors.textSecondary, fontSize: 13)),
                 const SizedBox(height: 10),
@@ -705,23 +707,35 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     // Disappear immediately; come back only if the write fails.
     if (mounted) setState(() => _hidden.add(request.id));
     try {
-      await _db.collection('offers').add({
-        'requestId': request.id,
-        'workerId': _uid,
-        'workerName': myName,
-        'category': request.data()['category'],
-        'price': p,
-        'etaMinutes': int.tryParse(eta.text.trim()),
-        'message': message.text.trim(),
-        'status': 'pending',
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      await request.reference.update({'offerCount': FieldValue.increment(1)});
-      // Persist on my own worker doc so this request never reappears
-      // in my incoming list on refresh/reopen (v5.1.7).
-      await _db.collection('workers').doc(_uid).update({
+      // One batch: the offer, the request counter and my decided
+      // list move together, so a failure cannot leave a half-sent
+      // offer or a request that reappears (v5.1.7/v5.1.8).
+      final batch = _db.batch();
+      batch.set(
+        _db.collection('offers').doc(),
+        offerDocShape(
+          requestId: request.id,
+          workerId: _uid!,
+          workerName: myName,
+          category: request.data()['category'] as String? ?? '',
+          price: p,
+          etaMinutes: int.tryParse(eta.text.trim()),
+          message: message.text.trim(),
+          createdAt: FieldValue.serverTimestamp(),
+        ),
+      );
+      batch.update(request.reference, {'offerCount': FieldValue.increment(1)});
+      batch.update(_db.collection('workers').doc(_uid), {
         'offeredRequestIds': FieldValue.arrayUnion([request.id])
       });
+      await batch.commit();
+      await sendNotification(
+        userId: request.data()['customerId'] as String? ?? '',
+        type: 'new_offer',
+        title: 'New offer from $myName',
+        body: '${request.data()['category'] ?? ''} • ${pkr(p)}',
+        requestId: request.id,
+      );
       if (context.mounted) _snack(context, 'Offer sent.');
     } on FirebaseException catch (e) {
       if (mounted) setState(() => _hidden.remove(request.id));

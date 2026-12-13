@@ -155,6 +155,19 @@ class HomeScreen extends ConsumerWidget {
     final loc = ref.watch(selectedLocationProvider);
     final cat = ref.watch(selectedCategoryProvider);
     final workers = ref.watch(workersProvider(cat));
+    final connection = ref.watch(connectionStatusProvider);
+    // Live admin-edited categories when Firestore has them; the bundled
+    // service list is only the first-run/offline catalogue, not demo data.
+    final liveCategories =
+        ref.watch(categoriesProvider).valueOrNull ?? const <String>[];
+    final homeCategories = liveCategories.isNotEmpty
+        ? liveCategories
+            .map((name) => fallbackCategories.firstWhere(
+                (c) => c.name.toLowerCase() == name.toLowerCase(),
+                orElse: () => Category(name, '')))
+            .take(8)
+            .toList()
+        : fallbackCategories.take(8).toList();
     return Scaffold(
       body: ListView(padding: EdgeInsets.zero, children: [
         Container(
@@ -243,16 +256,27 @@ class HomeScreen extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10),
           childAspectRatio: 0.85,
           children: [
-            for (final c in fallbackCategories.take(8))
+            for (final c in homeCategories)
               GestureDetector(
                 onTap: () {
                   ref.read(selectedCategoryProvider.notifier).state = c.name;
                   context.push('/search');
                 },
                 child: Column(children: [
-                  Image.asset(c.asset, width: 56, height: 56),
+                  if (c.asset.isNotEmpty)
+                    Image.asset(c.asset, width: 56, height: 56)
+                  else
+                    Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                            color: AppColors.tint, shape: BoxShape.circle),
+                        child: const Icon(Icons.handyman_outlined,
+                            color: AppColors.primary)),
                   const SizedBox(height: 4),
                   Text(c.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           fontSize: 12, fontWeight: FontWeight.w500))
                 ]),
@@ -263,30 +287,50 @@ class HomeScreen extends ConsumerWidget {
             padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: Text('Top rated near you',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+        // Real Firestore workers are always primary. When there are none,
+        // the real empty/offline state comes first with real actions, and
+        // demo workers follow in their own labelled section below — never
+        // mixed into the real list and never presented as the live list
+        // (v5.1.8).
         workers.when(
           loading: () => const Padding(
               padding: EdgeInsets.all(24),
               child: Center(child: CircularProgressIndicator())),
-          // Backend empty/not set up: labelled demo workers, never a
-          // "Could not load" dead end (v5.1.1).
           error: (e, _) {
             logLoadError('home workers', e);
-            return _demoWorkers(cat,
+            return _noLiveWorkers(context, ref, cat,
+                connected: false,
+                errorLabel: describeLoadError(e),
                 lat: loc?.lat,
-                lng: loc?.lng,
-                onRetry: () => ref.invalidate(workersProvider(cat)));
+                lng: loc?.lng);
           },
-          data: (list) => list.isEmpty
-              ? _demoWorkers(cat,
+          data: (list) {
+            if (list.isNotEmpty) {
+              return Column(children: [
+                for (final w in list.take(8))
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: WorkerCard(w: w))
+              ]);
+            }
+            return connection.when(
+              loading: () => const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator())),
+              error: (e, _) => _noLiveWorkers(context, ref, cat,
+                  connected: false,
+                  errorLabel: describeLoadError(e),
                   lat: loc?.lat,
-                  lng: loc?.lng,
-                  onRetry: () => ref.invalidate(workersProvider(cat)))
-              : Column(children: [
-                  for (final w in list.take(8))
-                    Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                        child: WorkerCard(w: w))
-                ]),
+                  lng: loc?.lng),
+              data: (s) => _noLiveWorkers(context, ref, cat,
+                  connected: s.isConnected,
+                  errorLabel: s.isConnected || s.detail.isEmpty
+                      ? null
+                      : 'Code: ${s.detail}',
+                  lat: loc?.lat,
+                  lng: loc?.lng),
+            );
+          },
         ),
       ]),
       bottomNavigationBar: const CustomerNav(index: 0),
@@ -294,24 +338,50 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-Widget _demoWorkers(String cat,
-        {required VoidCallback onRetry, double? lat, double? lng}) =>
-    Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DemoBanner(onRetry: onRetry),
-        const SizedBox(height: 8),
-        for (final w in (lat != null && lng != null
-                ? demoWorkersNear(lat, lng)
-                    .where((w) => cat == 'All' || w.service == cat)
-                    .toList()
-                : DemoStore.instance.workersFor(cat))
-            .take(8))
+/// Real empty/offline state first, then the separated demo section below.
+Widget _noLiveWorkers(
+  BuildContext context,
+  WidgetRef ref,
+  String cat, {
+  required bool connected,
+  String? errorLabel,
+  double? lat,
+  double? lng,
+}) {
+  void retry() {
+    ref.invalidate(connectionStatusProvider);
+    ref.invalidate(workersProvider(cat));
+  }
+
+  final demo = (lat != null && lng != null
+          ? demoWorkersNear(lat, lng)
+              .where((w) =>
+                  cat == 'All' || w.service.toLowerCase() == cat.toLowerCase())
+              .toList()
+          : DemoStore.instance.workersFor(cat))
+      .take(8)
+      .toList();
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      NoLiveWorkersCard(
+        connected: connected,
+        category: cat,
+        errorLabel: errorLabel,
+        onPostRequest: () => context.push('/request/new'),
+        onBecomeWorker: () => context.push('/worker/profile'),
+        onRetry: retry,
+      ),
+      if (demo.isNotEmpty) ...[
+        const DemoSectionHeader(),
+        for (final w in demo)
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: WorkerCard(w: w)),
       ],
-    );
+    ],
+  );
+}
 
 class CustomerNav extends StatelessWidget {
   const CustomerNav({super.key, required this.index});

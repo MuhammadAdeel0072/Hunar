@@ -183,14 +183,39 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
         if (widget.purpose == 'workerBase') {
-          await FirebaseFirestore.instance.collection('workers').doc(uid).set({
-            'base': GeoPoint(point.lat, point.lng),
-            if (point.areaLabel.isNotEmpty) 'areaLabel': point.areaLabel,
-          }, SetOptions(merge: true));
+          final ref = FirebaseFirestore.instance.collection('workers').doc(uid);
+          if ((await ref.get()).exists) {
+            await ref.update({
+              'base': GeoPoint(point.lat, point.lng),
+              if (point.areaLabel.isNotEmpty) 'areaLabel': point.areaLabel,
+            });
+          } else {
+            // First save happens here for become-a-worker users:
+            // create a valid draft (rules shape) so the base point
+            // is not silently lost.
+            await ref.set({
+              'displayName': '',
+              'mainTrade': '',
+              'status': 'draft',
+              'available': false,
+              'ratingAvg': 0,
+              'reviewCount': 0,
+              'baseFee': 0,
+              'radiusKm': 10,
+              'areaLabel': point.areaLabel,
+              'base': GeoPoint(point.lat, point.lng),
+              'bio': '',
+              'feeStatus': 'unpaid',
+              'createdAt': FieldValue.serverTimestamp(),
+            });
+          }
         } else {
-          await FirebaseFirestore.instance.collection('users').doc(uid).set({
-            'savedLocation': point.toMap(),
-          }, SetOptions(merge: true));
+          // update() only: a merge-set could create a partial
+          // profile document and block registration (v5.1.8).
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .update({'savedLocation': point.toMap()});
         }
       }
     } catch (_) {}

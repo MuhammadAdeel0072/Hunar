@@ -206,6 +206,12 @@ class FakeProfileStore implements ProfileStore {
   }
 
   @override
+  Future<void> updateUser(String uid, Map<String, dynamic> fields) async {
+    _maybeFail('updateUser');
+    user = {...?user, ...fields};
+  }
+
+  @override
   Future<void> createWorkerIfAbsent(
           String uid, Map<String, dynamic> fields) async =>
       worker ??= fields;
@@ -556,7 +562,10 @@ void main() {
       _phoneSize(tester);
       final h = Harness();
       h.store.user = {
-        'roles': ['customer']
+        'name': 'Test Customer',
+        'roles': ['customer'],
+        'status': 'active',
+        'createdAt': '2026-12-13',
       };
       GoRouter router() => GoRouter(routes: [
             GoRoute(path: '/', builder: (_, __) => const LoginScreen()),

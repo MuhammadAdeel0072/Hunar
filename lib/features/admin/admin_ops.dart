@@ -687,15 +687,17 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _busy = true);
     try {
-      final res = await adminCallable('adminSendAnnouncement', {
+      final res = await adminCallableOrDirect('adminSendAnnouncement', {
         'segment': _segment,
         'title': _title.text.trim(),
         'body': _body.text.trim(),
       });
       await auditAdmin('announcement_send');
       if (mounted) {
-        adminSnack(context,
-            'Announcement sent. It reached ${res['sent'] ?? 0} users.');
+        adminSnack(
+            context,
+            'Announcement sent. It reached ${res['sent'] ?? 0} users.'
+            '${res['note'] == null ? '' : ' ${res['note']}'}');
         _title.clear();
         _body.clear();
       }
