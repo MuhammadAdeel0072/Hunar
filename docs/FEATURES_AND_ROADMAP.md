@@ -2,7 +2,7 @@
 
 ## Implemented in starter source (integration and Android build must be tested locally)
 
-**Customer**: registration, verified mobile OTP flow, login, area/city selection, GPS lookup, select category, list of approved workers, score/nearest sorting, short listing with worker name/photo/phone when authorized, area, average star rating and count, profile page with full verified job reviews, photo portfolio, send a booking request with optional budget, accept quote, chat by booking, review a completed job and in-app notifications.
+**Customer**: registration, verified mobile OTP flow, login, area/city selection, GPS lookup, select category, list of approved workers, score/nearest sorting, short listing with worker name/photo/phone when authorized, area, average star rating and count, profile page with full verified job reviews, photo portfolio, send a booking request with optional budget, accept quote, chat with an approved worker, review a completed job and in-app notifications.
 
 **Worker**: registration, OTP, multiple service selection, city and area, geographic coverage radius, bio/experience, optional public phone consent, portfolio photo, selected service delivery modes, emergency availability, EasyPaisa/JazzCash transfer instructions, transaction ID and optional proof upload, approval status, jobs/quotes/chat, progress/completion updates, notifications, GPS update when approved and reply to reviews.
 

@@ -17,7 +17,7 @@ Run these after `npm install`, Docker DB startup and Flutter Android initializat
 13. Enable customer GPS and worker GPS; confirm geodesic kilometers appear and nearby results are filtered by radius. Assert it is straight-line, not driving distance.
 14. Customer requests service with description and optional quote; worker sends quote, customer accepts, worker marks in progress/completed.
 15. Verify only completed booking customer can submit a single review; second review rejected. Confirm aggregate updates if admin hides review.
-16. Exchange booking chat messages; receive in-app notifications on the opposite account (refresh view).
+16. Sign in as a customer and an approved worker. Start a chat from the worker card, exchange messages, and confirm both inboxes update live. Verify an unrelated account cannot read the conversation or its messages. Deploy the updated Firestore rules before testing.
 17. Add announcement from admin, verify targeted customer/worker notification histories.
 18. Confirm phone verification guards and role checks block unauthorized endpoints, image proof inaccessible without admin session, and oversized/corrupted image rejected.
 19. Perform Flutter `flutter analyze`, `flutter test`, Android emulator smoke test, release APK build and multiple display sizes.

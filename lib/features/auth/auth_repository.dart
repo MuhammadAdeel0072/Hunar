@@ -6,6 +6,15 @@ enum SignupResult { created, alreadyRegistered }
 
 enum EmailSignupResult { verificationSent, created, alreadyRegistered }
 
+class AuthProfileException implements Exception {
+  const AuthProfileException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Phone OTP verifies the number (SRS FR-AUTH-03). A password is then linked to the same account
 /// through a synthetic e-mail, so users can log in with "mobile + password" (FR-AUTH-04).
 class AuthRepository {
@@ -172,6 +181,24 @@ class AuthRepository {
 
   Future<bool> hasProfile(String uid) async =>
       (await _db.collection('users').doc(uid).get()).exists;
+
+  Future<String> destinationForRole(String uid) async {
+    final snapshot = await _db.collection('users').doc(uid).get();
+    if (!snapshot.exists) {
+      throw const AuthProfileException(
+          'Your account profile is missing. Please contact support.');
+    }
+
+    final roles = snapshot.data()?['roles'];
+    if (roles is! List || roles.any((role) => role is! String)) {
+      throw const AuthProfileException(
+          'Your account role could not be loaded. Please contact support.');
+    }
+    if (roles.contains('worker')) return '/worker';
+    if (roles.contains('customer')) return '/home';
+    throw const AuthProfileException(
+        'This account does not have a customer or worker role.');
+  }
 
   Future<void> _createProfile(
     User user,

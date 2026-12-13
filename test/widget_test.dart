@@ -8,10 +8,10 @@ import 'package:hunar_near_me/screens/scr_001_welcome.dart';
 import 'package:hunar_near_me/features/location/location_picker.dart';
 import 'package:hunar_near_me/features/auth/auth_screens.dart';
 import 'package:hunar_near_me/features/admin/admin_login_screen.dart';
+import 'package:hunar_near_me/features/chat/chat_screens.dart';
 import 'package:hunar_near_me/features/home/home_screens.dart';
 import 'package:hunar_near_me/screens/scr_173_video_call.dart';
 import 'package:hunar_near_me/screens/scr_069_customer_profile.dart';
-import 'package:hunar_near_me/screens/scr_074_chat_inbox.dart';
 import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/router/app_router.dart';
 
@@ -41,10 +41,26 @@ void main() {
 
   testWidgets('Location selection continues through search and request',
       (WidgetTester tester) async {
+    const conversation = ChatConversation(
+      id: 'chat-1',
+      customerId: 'customer-1',
+      workerId: 'worker-1',
+      customerName: 'Customer One',
+      workerName: 'Worker One',
+      participantIds: ['customer-1', 'worker-1'],
+      lastMessage: 'Can you help with my fan?',
+    );
+    final chatRepository = _FakeChatRepository(
+      conversation: conversation,
+      userId: 'customer-1',
+      messages: const [],
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           workersProvider('Electrician').overrideWith((ref) async => []),
+          chatRepositoryProvider.overrideWithValue(chatRepository),
+          chatUserIdProvider.overrideWithValue('customer-1'),
         ],
         child: const HunarApp(),
       ),
@@ -79,7 +95,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.chat_bubble_outline));
     await tester.pumpAndSettle();
-    expect(find.text('Chats'), findsNWidgets(2));
+    expect(find.text('Chats'), findsOneWidget);
+    expect(find.text('Worker One'), findsOneWidget);
+    await tester.tap(find.text('Worker One'));
+    await tester.pumpAndSettle();
+    expect(find.text('Send a message to start the chat.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -94,14 +114,148 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Chat inbox tab renders without a blank screen',
+  testWidgets('Chat inbox lists customer-worker conversations',
       (WidgetTester tester) async {
+    final repository = _FakeChatRepository(
+      conversation: const ChatConversation(
+        id: 'chat-1',
+        customerId: 'customer-1',
+        workerId: 'worker-1',
+        customerName: 'Customer One',
+        workerName: 'Worker One',
+        participantIds: ['customer-1', 'worker-1'],
+        lastMessage: 'Can you help with my fan?',
+      ),
+      userId: 'customer-1',
+      messages: const [],
+    );
     await tester.pumpWidget(
-      const MaterialApp(home: Scr074ChatInbox()),
+      ProviderScope(
+        overrides: [
+          chatRepositoryProvider.overrideWithValue(repository),
+          chatUserIdProvider.overrideWithValue('customer-1'),
+        ],
+        child: const MaterialApp(home: ChatInboxScreen()),
+      ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Chats'), findsNWidgets(2));
+    expect(find.text('Chats'), findsOneWidget);
+    expect(find.text('Worker One'), findsOneWidget);
+    expect(find.text('Can you help with my fan?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Customer and worker can exchange chat messages',
+      (WidgetTester tester) async {
+    const conversation = ChatConversation(
+      id: 'chat-1',
+      customerId: 'customer-1',
+      workerId: 'worker-1',
+      customerName: 'Customer One',
+      workerName: 'Worker One',
+      participantIds: ['customer-1', 'worker-1'],
+      lastMessage: 'Can you help with my fan?',
+    );
+    final initialMessages = [
+      const ChatMessage(
+        id: 'message-1',
+        senderId: 'worker-1',
+        text: 'Yes, I can help.',
+      ),
+    ];
+    final customerRepository = _FakeChatRepository(
+      conversation: conversation,
+      userId: 'customer-1',
+      messages: initialMessages,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          chatRepositoryProvider.overrideWithValue(customerRepository),
+          chatUserIdProvider.overrideWithValue('customer-1'),
+        ],
+        child: const MaterialApp(home: ChatRoomScreen(chatId: 'chat-1')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Chat with Worker One'), findsOneWidget);
+    expect(find.text('Yes, I can help.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Thank you');
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(customerRepository.sentMessages.single.text, 'Thank you');
+    expect(customerRepository.sentMessages.single.senderId, 'customer-1');
+    expect(tester.takeException(), isNull);
+
+    final workerRepository = _FakeChatRepository(
+      conversation: conversation,
+      userId: 'worker-1',
+      messages: [
+        const ChatMessage(
+          id: 'message-2',
+          senderId: 'customer-1',
+          text: 'My fan is making a noise.',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          chatRepositoryProvider.overrideWithValue(workerRepository),
+          chatUserIdProvider.overrideWithValue('worker-1'),
+        ],
+        child: const MaterialApp(home: ChatRoomScreen(chatId: 'chat-1')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Chat with Customer One'), findsOneWidget);
+    expect(find.text('My fan is making a noise.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'I can visit tomorrow');
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(workerRepository.sentMessages.single.senderId, 'worker-1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Worker workspace opens the customer chat inbox',
+      (WidgetTester tester) async {
+    final repository = _FakeChatRepository(
+      conversation: const ChatConversation(
+        id: 'chat-1',
+        customerId: 'customer-1',
+        workerId: 'worker-1',
+        customerName: 'Customer One',
+        workerName: 'Worker One',
+        participantIds: ['customer-1', 'worker-1'],
+        lastMessage: 'Please visit tomorrow.',
+      ),
+      userId: 'worker-1',
+      messages: const [],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          chatRepositoryProvider.overrideWithValue(repository),
+          chatUserIdProvider.overrideWithValue('worker-1'),
+        ],
+        child: const HunarApp(),
+      ),
+    );
+    appRouter.go('/worker');
+    await tester.pumpAndSettle();
+    expect(find.text('Worker workspace'), findsOneWidget);
+
+    await tester.tap(find.text('Customer chats'));
+    await tester.pumpAndSettle();
+    expect(find.text('Chats'), findsOneWidget);
+    expect(find.text('Customer One'), findsOneWidget);
+    await tester.tap(find.text('Customer One'));
+    await tester.pumpAndSettle();
+    expect(find.text('Chat with Customer One'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -215,7 +369,6 @@ void main() {
     expect(find.text('Ali Raza'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-
 }
 
 class _FakeGeocodingPlatform extends GeocodingPlatform {
@@ -246,4 +399,38 @@ class _FakeGeocodingPlatform extends GeocodingPlatform {
           locality: 'Islamabad',
         ),
       ];
+}
+
+class _FakeChatRepository extends ChatRepository {
+  _FakeChatRepository({
+    required this.conversation,
+    required this.userId,
+    required this.messages,
+  });
+
+  final ChatConversation conversation;
+  final String userId;
+  final List<ChatMessage> messages;
+  final sentMessages = <ChatMessage>[];
+
+  @override
+  Stream<List<ChatConversation>> watchInbox(String userId) =>
+      Stream.value([conversation]);
+
+  @override
+  Stream<ChatConversation?> watchConversation(String chatId) =>
+      Stream.value(conversation);
+
+  @override
+  Stream<List<ChatMessage>> watchMessages(String chatId) =>
+      Stream.value(messages);
+
+  @override
+  Future<void> sendText(String chatId, String text) async {
+    sentMessages.add(ChatMessage(
+      id: 'sent-${sentMessages.length}',
+      senderId: userId,
+      text: text,
+    ));
+  }
 }

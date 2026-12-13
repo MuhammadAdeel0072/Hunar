@@ -6,12 +6,14 @@ import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
+import '../chat/chat_screens.dart';
 
 /// Worker card used on Home and Search (SRS FR-SRCH-05).
 class WorkerCard extends StatelessWidget {
-  const WorkerCard({super.key, required this.w, this.onRequest});
+  const WorkerCard({super.key, required this.w, this.onRequest, this.onChat});
   final Worker w;
   final VoidCallback? onRequest;
+  final VoidCallback? onChat;
   @override
   Widget build(BuildContext context) => Card(
         child: Padding(
@@ -107,6 +109,17 @@ class WorkerCard extends StatelessWidget {
                             color: AppColors.primary))
                   ])),
             ]),
+            if (onChat != null) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed: onChat,
+                  icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                  label: const Text('Chat'),
+                ),
+              ),
+            ],
           ]),
         ),
       );
@@ -219,7 +232,9 @@ class HomeScreen extends ConsumerWidget {
                   for (final w in list.take(3))
                     Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                        child: WorkerCard(w: w))
+                        child: WorkerCard(
+                            w: w,
+                            onChat: () => openWorkerChat(context, ref, w)))
                 ]),
         ),
       ]),
@@ -236,8 +251,8 @@ class CustomerNav extends StatelessWidget {
         selectedIndex: index,
         backgroundColor: Colors.white,
         indicatorColor: AppColors.tint,
-        onDestinationSelected: (i) => context.go(
-            ['/home', '/search', '/requests', '/screen/74', '/screen/69'][i]),
+        onDestinationSelected: (i) => context
+            .go(['/home', '/search', '/requests', '/chats', '/screen/69'][i]),
         destinations: const [
           NavigationDestination(
               icon: Icon(Icons.home_outlined),
@@ -310,7 +325,9 @@ class _SearchState extends ConsumerState<SearchScreen> {
                   padding: const EdgeInsets.all(16),
                   itemCount: l.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (_, i) => WorkerCard(w: l[i]));
+                  itemBuilder: (_, i) => WorkerCard(
+                      w: l[i],
+                      onChat: () => openWorkerChat(context, ref, l[i])));
             },
           ),
         ),

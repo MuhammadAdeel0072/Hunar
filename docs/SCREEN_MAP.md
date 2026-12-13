@@ -78,8 +78,8 @@ Firebase = hand-written screen wired to Firebase (route in `app_router.dart`).
 | 071 | Settings | yes | todo |
 | 072 | Help and Support | yes | todo |
 | 073 | Role Switcher | yes | todo |
-| 074 | Chat Inbox | yes | todo |
-| 075 | Chat Room | yes | todo |
+| 074 | Chat Inbox | yes | yes |
+| 075 | Chat Room | yes | yes |
 | 076 | Attachment Sheet | yes | todo |
 | 077 | Media Preview | yes | todo |
 | 078 | Document Message | yes | todo |

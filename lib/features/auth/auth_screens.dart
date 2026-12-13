@@ -904,14 +904,26 @@ class _LoginState extends ConsumerState<LoginScreen> {
         await repository.login(_phone.text, _pass.text);
       }
       final user = FirebaseAuth.instance.currentUser;
-      final token = await user?.getIdTokenResult(true);
-      final claims = token?.claims;
+      if (user == null) {
+        throw const AuthProfileException(
+            'Could not load the signed-in account. Please log in again.');
+      }
+      final token = await user.getIdTokenResult(true);
+      final claims = token.claims;
       final role = claims?['adminRole'] as String?;
       final hasAdminDashboard = role == 'superAdmin' &&
           claims?['primaryAdmin'] == true &&
-          user?.email?.trim().toLowerCase() == primaryAdminEmail;
+          user.email?.trim().toLowerCase() == primaryAdminEmail;
       if (hasAdminDashboard) ref.invalidate(adminClaimsProvider);
-      if (mounted) context.go(hasAdminDashboard ? '/admin' : '/home');
+      final destination = hasAdminDashboard
+          ? '/admin'
+          : await repository.destinationForRole(user.uid);
+      if (mounted) context.go(destination);
+    } on AuthProfileException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
     } on FirebaseAuthException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

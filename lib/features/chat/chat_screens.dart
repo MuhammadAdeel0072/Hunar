@@ -8,7 +8,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/widgets/widgets.dart';
 
 final chatRepositoryProvider =
     Provider<ChatRepository>((ref) => ChatRepository());
@@ -167,10 +166,10 @@ class ChatRepository {
   }
 
   Stream<List<ChatConversation>> watchInbox(String userId) => _database
-      .collection('chats')
-      .where('participantIds', arrayContains: userId)
-      .snapshots()
-      .map((snapshot) {
+          .collection('chats')
+          .where('participantIds', arrayContains: userId)
+          .snapshots()
+          .map((snapshot) {
         final conversations = snapshot.docs
             .map(ChatConversation.fromSnapshot)
             .toList()
@@ -192,8 +191,7 @@ class ChatRepository {
       .collection('messages')
       .orderBy('createdAt', descending: true)
       .snapshots()
-      .map((snapshot) =>
-          snapshot.docs.map(ChatMessage.fromSnapshot).toList());
+      .map((snapshot) => snapshot.docs.map(ChatMessage.fromSnapshot).toList());
 
   Future<void> sendText(String chatId, String text) async {
     final senderId = _firebaseAuth.currentUser?.uid;
@@ -255,7 +253,9 @@ Future<void> openWorkerChat(
 }
 
 class ChatInboxScreen extends ConsumerWidget {
-  const ChatInboxScreen({super.key});
+  const ChatInboxScreen({super.key, this.workerMode = false});
+
+  final bool workerMode;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -287,9 +287,11 @@ class ChatInboxScreen extends ConsumerWidget {
           final conversations = snapshot.data!;
           if (conversations.isEmpty) {
             return _EmptyChatState(
-              message: 'Your customer and worker conversations will appear here.',
-              actionLabel: userId.isEmpty ? 'Search workers' : 'Find a worker',
-              onPressed: () => context.go('/search'),
+              message: workerMode
+                  ? 'Customer conversations will appear here when someone messages you.'
+                  : 'Your customer and worker conversations will appear here.',
+              actionLabel: workerMode ? null : 'Find a worker',
+              onPressed: workerMode ? null : () => context.go('/search'),
             );
           }
           return ListView.separated(
@@ -443,8 +445,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
                       itemBuilder: (context, index) {
                         final message = messages[index];
                         final isMine = message.senderId == userId;
-                        return _MessageBubble(
-                            message: message, isMine: isMine);
+                        return _MessageBubble(message: message, isMine: isMine);
                       },
                     );
                   },
@@ -482,8 +483,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
                       const SizedBox(width: 8),
                       IconButton.filled(
                         tooltip: 'Send message',
-                        onPressed:
-                            _sending ? null : () => _send(repository),
+                        onPressed: _sending ? null : () => _send(repository),
                         icon: _sending
                             ? const SizedBox(
                                 width: 18,
@@ -567,8 +567,7 @@ class WorkerChatHomeScreen extends StatelessWidget {
               child: const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.handyman_outlined,
-                      color: Colors.white, size: 32),
+                  Icon(Icons.handyman_outlined, color: Colors.white, size: 32),
                   SizedBox(height: 14),
                   Text(
                     'Stay connected with your customers',
@@ -590,14 +589,14 @@ class WorkerChatHomeScreen extends StatelessWidget {
               child: ListTile(
                 leading: const CircleAvatar(
                   backgroundColor: AppColors.tint,
-                  child: Icon(Icons.chat_bubble_outline,
-                      color: AppColors.primary),
+                  child:
+                      Icon(Icons.chat_bubble_outline, color: AppColors.primary),
                 ),
                 title: const Text('Customer chats',
                     style: TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: const Text('Open your conversations'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/chats'),
+                onTap: () => context.push('/chats?mode=worker'),
               ),
             ),
           ],
@@ -608,13 +607,13 @@ class WorkerChatHomeScreen extends StatelessWidget {
 class _EmptyChatState extends StatelessWidget {
   const _EmptyChatState({
     required this.message,
-    required this.actionLabel,
-    required this.onPressed,
+    this.actionLabel,
+    this.onPressed,
   });
 
   final String message;
-  final String actionLabel;
-  final VoidCallback onPressed;
+  final String? actionLabel;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -629,8 +628,10 @@ class _EmptyChatState extends StatelessWidget {
               Text(message,
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: AppColors.textSecondary)),
-              const SizedBox(height: 18),
-              OutlinedButton(onPressed: onPressed, child: Text(actionLabel)),
+              if (actionLabel != null) ...[
+                const SizedBox(height: 18),
+                OutlinedButton(onPressed: onPressed, child: Text(actionLabel!)),
+              ],
             ],
           ),
         ),

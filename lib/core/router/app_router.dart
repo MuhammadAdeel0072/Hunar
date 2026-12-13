@@ -8,6 +8,7 @@ import '../../features/admin/admin_screens.dart';
 import '../../features/admin/admin_login_screen.dart';
 import '../../features/admin/admin_device_transfer_screen.dart';
 import '../../features/auth/auth_screens.dart';
+import '../../features/chat/chat_screens.dart';
 import '../../features/home/home_screens.dart';
 import '../../features/location/location_picker.dart';
 import '../../features/request/request_screens.dart';
@@ -45,6 +46,14 @@ final appRouter = GoRouter(
           );
         }),
     GoRoute(path: '/home', builder: (_, __) => const HomeScreen()),
+    GoRoute(path: '/worker', builder: (_, __) => const WorkerChatHomeScreen()),
+    GoRoute(
+        path: '/chats',
+        builder: (_, state) => ChatInboxScreen(
+            workerMode: state.uri.queryParameters['mode'] == 'worker')),
+    GoRoute(
+        path: '/chats/:chatId',
+        builder: (_, s) => ChatRoomScreen(chatId: s.pathParameters['chatId']!)),
     GoRoute(path: '/search', builder: (_, __) => const SearchScreen()),
     GoRoute(path: '/requests', builder: (_, __) => const MyRequestsScreen()),
     GoRoute(
