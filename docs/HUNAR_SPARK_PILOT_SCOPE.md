@@ -1,14 +1,14 @@
 # Hunar — Firebase Spark Pilot Scope
 | Item | Detail |
 |---|---|
-| Document version | 1.0 |
+| Document version | 1.0.1 (proposed fast-track Phase 0 documentation reconciliation; minor document-control revision of committed v1.0) |
 | Date | 2026-12-14 |
-| Status | **Draft for Owner Review — proposed changes, uncommitted/unpushed** |
+| Status | **v1.0 committed on `docs/spark-pilot-architecture` @ `dc6b98a`. This v1.0.1 fast-track Phase 0 completion revision is proposed for the sole approved target branch `fix/hunar-lib-test-stabilization` (strict owner branch rule, 2026-12-14), awaiting owner approval to commit. The 147 dispositions and 11 exclusions are unchanged.** |
 | Owner decision | **Option A — Firebase Spark Pilot Architecture, officially approved by Anti on 2026-12-14** |
 | Functional source | SRS v1.1, `docs/SRS_HUNAR_CURRENT.md` (unchanged) |
-| Architecture / plan | `docs/SDA_HUNAR.md`, `docs/HUNAR_IMPLEMENTATION_PHASE_PLAN.md` (local pilot revisions, uncommitted) |
+| Architecture / plan | `docs/SDA_HUNAR.md` (v1.2 committed @ `dc6b98a`; proposed v1.2.1), `docs/HUNAR_IMPLEMENTATION_PHASE_PLAN.md` (v1.1 committed @ `dc6b98a`; proposed v1.1.1) |
 | Repository baseline | `tcintern-007/Hunar` `main` @ `8285507eee0851783b66fa7431050f1379023694` (untouched) |
-| Final status | **Phase 0 pending owner review. Implementation has NOT started.** |
+| Final status | **Fast-track Phase 0 completion proposed, awaiting owner approval to commit the reconciled documentation set. OD-15 platform choice resolved: preserve Android + iOS support (build verification separate; iOS requires macOS later). Implementation has NOT started; Phase 1 not begun.** |
 
 > Pilot exclusions and waivers in this document are **not** permanent deletion of SRS requirements. Every original SRS functional requirement is preserved in the traceability matrix with a pilot disposition and restoration conditions.
 
@@ -326,4 +326,4 @@ Restoring any deferred feature requires a new explicit owner decision approving 
 
 ## 9. Remaining owner decisions
 
-Pilot cohort/geography/categories and quota-exhaustion behaviour; maps/tiles exception; admin count/provisioning and TOTP verification; manual vetting process; cancellation/decline, dispute-reversal, commission-base, retention/deletion, support, platform, dual-role and geography policies at their gates; approval of these proposed document changes before any commit/push. **Phase 0 pending owner review. Implementation has NOT started.**
+Pilot cohort/geography/categories and quota-exhaustion behaviour; maps/tiles exception; admin count/provisioning and TOTP verification; manual vetting process; cancellation/decline, dispute-reversal, commission-base, retention/deletion, support, dual-role and geography policies at their phase gates. Settled decisions are not reopened: OD-12 Spark pilot approved and OD-15 platform choice resolved (preserve Android + iOS support). Spark-deferred and later-phase items do not block fast-track Phase 0 completion. **This v1.0.1 reconciliation is proposed, awaiting owner approval to commit. Implementation has NOT started; Phase 1 not begun.**

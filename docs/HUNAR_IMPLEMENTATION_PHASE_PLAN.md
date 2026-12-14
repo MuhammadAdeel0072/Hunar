@@ -5,37 +5,38 @@
 | Item | Detail |
 |---|---|
 | Project | Hunar Flutter Mobile Application |
-| Document version | 1.1 (Spark pilot revision, local uncommitted) |
+| Document version | 1.1.1 (proposed fast-track Phase 0 documentation reconciliation; minor document-control revision of committed v1.1) |
 | Date | 2026-12-14 |
-| Status | **Draft for Owner Review — proposed changes, uncommitted/unpushed. Phase 0 pending owner review. Implementation has NOT started.** |
+| Status | **v1.1 committed on `docs/spark-pilot-architecture` @ `dc6b98a`. This v1.1.1 fast-track Phase 0 completion revision is proposed for the sole approved target branch `fix/hunar-lib-test-stabilization` (strict owner branch rule, 2026-12-14), awaiting owner approval to commit. Implementation has NOT started; Phase 1 not begun.** |
 | Functional source of truth | SRS v1.1, `docs/SRS_HUNAR_CURRENT.md` |
-| Architecture source of truth | SDA v1.2 Spark pilot revision, `docs/SDA_HUNAR.md`; pilot scope `docs/HUNAR_SPARK_PILOT_SCOPE.md` |
+| Architecture source of truth | SDA v1.2 Spark pilot revision (proposed v1.2.1 reconciliation), `docs/SDA_HUNAR.md`; pilot scope `docs/HUNAR_SPARK_PILOT_SCOPE.md` |
 | Repository | https://github.com/tcintern-007/Hunar |
 | Baseline inspected | `main` @ `8285507eee0851783b66fa7431050f1379023694` |
-| SDA branch / commit | `docs/sda-hunar` @ `b88364ffbba641f6f2029fa18bec213f7e0dbff2` |
+| Approved target branch / commit | `fix/hunar-lib-test-stabilization` @ `6e209c1` (contains Spark docs `dc6b98a` + Dart test fixes `bcbc331` + golden updates `6e209c1`); historical provenance: SDA v1.2, plan v1.1, pilot scope v1.0 first committed on `docs/spark-pilot-architecture` @ `dc6b98a` |
 | Document | `docs/HUNAR_IMPLEMENTATION_PHASE_PLAN.md` |
 | Prepared for | Project Owner (Anti) |
 
-> This plan implements only requirements approved in SRS v1.1, using the architecture and technology decisions in SDA v1.1. It does not add features or business rules. Physical services only; email verification only with no phone/SMS verification; existing UI/UX, screens, navigation, colours, and visual identity are preserved. The discarded MERN/Next.js Hunar project is not used. The existing Firebase configuration belongs to another setup and must not become the permanent production configuration.
+> This plan implements only requirements approved in SRS v1.1, using the approved Spark pilot architecture in SDA v1.2 (proposed v1.2.1 reconciliation); historical v1.0 text below is superseded where it conflicts with the Spark pilot revision. It does not add features or business rules. Physical services only; email verification only with no phone/SMS verification; existing UI/UX, screens, navigation, colours, and visual identity are preserved. The discarded MERN/Next.js Hunar project is not used. The existing Firebase configuration belongs to another setup and must not become the permanent production configuration.
 
-> **Baseline honesty:** at the inspected commit, 147 functional requirements are 14 Fully Implemented, 76 Partially Implemented, 2 UI Only, 46 Not Implemented, 8 Broken, and 1 Requires Runtime Verification. `flutter analyze`, tests, build, and the live Firebase deployment were not verified. Phase 0 therefore proves the baseline before estimates or implementation commitments are treated as firm. Demo/placeholder integrations are never assumed production-ready.
+> **Baseline honesty:** at the inspected commit, 147 functional requirements are 14 Fully Implemented, 76 Partially Implemented, 2 UI Only, 46 Not Implemented, 8 Broken, and 1 Requires Runtime Verification. Phase 0 baseline execution is recorded in `docs/PHASE_0_BASELINE_REPORT.md` (analyze 0 errors / 1 warning / 5,862 infos; tests 234 passed / 37 failed; Android/iOS builds blocked in the Linux VM and remaining separate verification work). Estimates remain planning ranges, not firm commitments. Demo/placeholder integrations are never assumed production-ready.
 
 ## Revision history
 
 | Version | Date | Description |
 |---|---|---|
-| 1.1 | 2026-12-14 | Owner-approved Option A Firebase Spark Pilot Architecture. Original 14 phases, order and traceability preserved; scope revised with pilot disposition labels. Local revision diverges from pushed `docs/implementation-phase-plan` @ `7f0e3d1`; do not push without owner approval. Phase 0 pending owner review; implementation has NOT started; Phase 1 not begun. |
+| 1.1.1 | 2026-12-14 | Proposed fast-track Phase 0 documentation reconciliation (minor, document-control/status wording only): records v1.1 as committed @ `dc6b98a` on `docs/spark-pilot-architecture`, OD-15 platform choice resolved (preserve Android + iOS support; build verification separate, iOS requires macOS later), and implementation not started / Phase 1 not begun. Phases, order and traceability unchanged. Target branch: `fix/hunar-lib-test-stabilization` only. Awaiting owner approval to commit. |
+| 1.1 | 2026-12-14 | Owner-approved Option A Firebase Spark Pilot Architecture. Original 14 phases, order and traceability preserved; scope revised with pilot disposition labels. Committed on `docs/spark-pilot-architecture` @ `dc6b98a`. Implementation has NOT started; Phase 1 not begun. |
 | 1.0 | 2026-12-14 | First sequential implementation phase plan based on SRS v1.1, SDA v1.1, the read-only audit, and static repository inspection. Draft for Owner Review. |
 
 ## Approved Spark pilot revision (v1.1 — supersedes conflicting v1.0 scope)
 
-> **Owner decision, 2026-12-14:** Option A — Firebase Spark Pilot Architecture officially approved. Firebase-only, Spark free plan ONLY; Blaze, billing, Supabase, Appwrite, AWS, separate Node/NestJS hosting, alternative backends and paid infrastructure are prohibited. Original 14 phases, titles, order and traceability are preserved; no SRS requirement is silently removed. Every affected requirement/task is labelled `IN PILOT SCOPE`, `DEFERRED — SPARK LIMITATION`, `WAIVED FOR PILOT — OWNER APPROVED`, or `REQUIRES FURTHER OWNER APPROVAL`. Full 147-FR matrix: `docs/HUNAR_SPARK_PILOT_SCOPE.md` (100 / 30 / 11 / 6). **Phase 0 pending owner review. Implementation has NOT started. Phase 1 not begun.**
+> **Owner decision, 2026-12-14:** Option A — Firebase Spark Pilot Architecture officially approved. Firebase-only, Spark free plan ONLY; Blaze, billing, Supabase, Appwrite, AWS, separate Node/NestJS hosting, alternative backends and paid infrastructure are prohibited. Original 14 phases, titles, order and traceability are preserved; no SRS requirement is silently removed. Every affected requirement/task is labelled `IN PILOT SCOPE`, `DEFERRED — SPARK LIMITATION`, `WAIVED FOR PILOT — OWNER APPROVED`, or `REQUIRES FURTHER OWNER APPROVAL`. Full 147-FR matrix: `docs/HUNAR_SPARK_PILOT_SCOPE.md` (100 / 30 / 11 / 6). **Committed @ `dc6b98a`; this v1.1.1 reconciliation is proposed awaiting owner approval to commit. Fast-track Phase 0 completion does not block on Spark-deferred or later-phase work. Implementation has NOT started. Phase 1 not begun.**
 
 ### Pilot phase scope
 
 | Phase | Pilot disposition summary |
 |---:|---|
-| 0 | IN PILOT SCOPE: baseline/decision gates. OD-12 resolved as Spark pilot. Exit still requires owner review. |
+| 0 | IN PILOT SCOPE: baseline/decision gates. OD-12 resolved as Spark pilot; OD-15 platform choice resolved (preserve Android + iOS). Fast-track exit: owner approval to commit the reconciled documentation set; Spark-deferred/later-phase work does not block Phase 0. |
 | 1 | IN PILOT SCOPE: owner Spark project/environments within free plan, no billing activation, CI/Rules emulator foundations. Blaze/paid setup prohibited. |
 | 2 | IN PILOT SCOPE: Auth email verification links, roles, role documents. Admin TOTP REQUIRES FURTHER OWNER APPROVAL. SMTP/custom code DEFERRED — SPARK LIMITATION. |
 | 3 | IN PILOT SCOPE: text profiles, categories, manual vetting flag. CNIC upload/review DEFERRED — SPARK LIMITATION. |
@@ -120,7 +121,7 @@ Estimates are ranges, not promises or dates.
 - **Team assumption:** two developers who can work across Flutter and TypeScript/server logic, plus part-time QA (about 0.5 FTE) and owner review time. With one developer, elapsed time roughly doubles for sequential work and the critical path becomes the constraint.
 - **Unit:** person-days include implementation, code review, phase testing, and documentation. They exclude owner decision time, provider KYC/account-approval lead time, app-store review time, and procurement delays, which are shown as blockers.
 - **Baseline uncertainty:** estimates must be re-baselined after Phase 0, because analysis/tests/build and deployed Firebase state are unverified. If Phase 0 finds the app does not compile, tests fail broadly, or data migration is larger than expected, later estimates change.
-- **Platform assumption:** Android is the launch platform in the baseline. iOS configuration, signing, TestFlight, and store release are included in Phase 13 only if the owner approves iOS launch scope (OD-15); excluding iOS saves effort there but does not remove Android release work.
+- **Platform assumption (OD-15 resolved):** Android and iOS support are both preserved; there is no platform choice to make. iOS configuration, signing, TestFlight, store release and build verification are separate later-phase work (Phase 13; iOS builds require macOS) and do not block Phase 0.
 - **Total estimated effort:** **166–245 person-days**. Indicative elapsed duration is **18–28 weeks** with the assumed team and timely owner decisions/accounts, or roughly **34–50 weeks** for a single developer. These are planning ranges to re-baseline after Phase 0, not delivery commitments.
 
 ---
@@ -207,6 +208,8 @@ External lead times can become the real critical path: Safepay production KYC, b
 ---
 
 ## 4. Owner approvals, accounts, credentials, and billing
+
+> **Historical/superseded where it conflicts with the Spark pilot revision above:** Blaze/billing, email-vendor, maps-billing, Safepay/bank/store lead-time and platform-choice rows in this section (and pre-Spark phase-task wording such as P0-T04) are **not approved pilot paths and do not block Phase 0/Phase 1 pilot work**. OD-12 is resolved as Spark-only and OD-15 platform choice is resolved (preserve Android + iOS). Rows are retained for traceability/restoration context only.
 
 “Needed by” means the phase cannot exit without it. Costs are summarised from SDA §17–§18 official-source research accessed 2026-12-14 and must be re-verified before signup or billing activation. No account creation, credential entry, or billing activation is performed by this plan.
 
@@ -761,8 +764,8 @@ Production launch requires every applicable item below to be evidenced. An unche
 
 The following decisions are needed before the phases noted. They are the same gates listed in Section 4 and Section 6.3, summarised for owner action:
 
-1. **Before Phase 0 exits:** approve SRS v1.1 and SDA v1.1 as the implementation baseline; confirm Android-first or Android+iOS launch scope; authorise baseline test/build execution in an approved environment.
-2. **Before Phase 1:** backend selection and migration approach (OD-12); owner Firebase/Google accounts and Blaze billing approval if Firebase is retained; email vendor and domain; start Safepay, bank, domain, and store account lead-time work.
+1. **Before Phase 0 exits (fast-track):** owner approves committing the reconciled documentation set (SRS v1.1 approved baseline, SDA, this plan, pilot scope, Phase 0 baseline report). OD-12 (Spark pilot) and OD-15 platform choice (preserve Android + iOS) are already resolved and are not reopened; Spark-deferred features, external/paid-service lead times and Android/iOS build verification are later-phase work and do not block Phase 0. Historical pre-Spark wording in §4/§9 items below is superseded by the approved Spark pilot revision at the top of this document where it conflicts (no Blaze, billing, or alternative/paid backend is an approved path).
+2. **Before Phase 1:** owner approval to begin Phase 1 on the approved Spark pilot architecture (Firebase Auth/Firestore/FCM receiving/Rules/App Check/Hosting static, Spark only). No Blaze/billing, SMTP vendor, Safepay, bank, maps-billing or store lead-time work is required or approved for the pilot; those belong to deferred/later-phase restoration decisions only.
 3. **Before Phase 2:** administrator role granularity and first-admin process (OD-10); dual-role vs separate accounts (OD-16); Google Sign-In approve/defer decision. Deferral is the SRS-consistent default.
 4. **Before Phase 3–4:** coverage geography/radius (OD-04); maps vendor and billing approval; document retention direction (OD-09); confirm no registration/listing fee is approved (OD-18) and guest scope (OD-19).
 5. **Before Phase 5–6:** cancellation/no-show/rescheduling policy (OD-02); professional decline/timeout and request re-opening (OD-17); chat media limits/retention (OD-07).

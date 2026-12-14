@@ -5,10 +5,10 @@
 | Item | Detail |
 |---|---|
 | Project | Hunar Flutter Mobile Application |
-| Document version | 1.2 (Spark pilot revision, local uncommitted) |
+| Document version | 1.2.1 (proposed fast-track Phase 0 documentation reconciliation; minor document-control revision of committed v1.2) |
 | Date | 2026-12-14 |
-| Status | **Draft for Owner Review — proposed changes, uncommitted/unpushed. Phase 0 pending owner review. Implementation has NOT started.** |
-| Based on | SRS v1.1, `docs/SRS_HUNAR_CURRENT.md` (Draft for Owner Review) |
+| Status | **v1.2 committed on `docs/spark-pilot-architecture` @ `dc6b98a`. This v1.2.1 fast-track Phase 0 completion revision is proposed for the sole approved target branch `fix/hunar-lib-test-stabilization` (strict owner branch rule, 2026-12-14), awaiting owner approval to commit. Implementation has NOT started; Phase 1 not begun.** |
+| Based on | SRS v1.1, `docs/SRS_HUNAR_CURRENT.md` (owner-approved Spark pilot requirements baseline, 2026-12-14; proposed for repository inclusion) |
 | Repository inspected | https://github.com/tcintern-007/Hunar |
 | Branch / commit inspected | `main` / `8285507eee0851783b66fa7431050f1379023694` |
 | Document | `docs/SDA_HUNAR.md` |
@@ -16,19 +16,20 @@
 
 > This SDA explains how the current Flutter application is structured and how it should be structured to satisfy SRS v1.1. It does not change requirements. Where the current code conflicts with SRS v1.1, SRS v1.1 prevails and the difference is labelled **[Partial]** or **[Proposed]** with the related gap reference.
 >
-> The existing Firebase project/configuration belongs to the existing implementation and is **not** the permanent production configuration. Production must use owner-managed backend, email, maps, push, Safepay, bank, signing, and store accounts (SRS OD-11, OD-12, OD-15). No project identifiers, API keys, credentials, or account ownership are specified in this document.
+> The existing Firebase project/configuration belongs to the existing implementation and is **not** the permanent configuration. The approved pilot uses an owner-managed Firebase Spark project only (OD-12 resolved); Blaze, paid services and external backends/accounts discussed in historical v1.1 text below are prohibited for the pilot and are not an approved path. No project identifiers, API keys, credentials, or account ownership are specified in this document.
 
 ## Revision history
 
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-14 | First SDA based on SRS v1.1 and static inspection of `main` @ `8285507`; Draft for Owner Review. |
-| 1.2 | 2026-12-14 | Owner-approved Option A Firebase Spark Pilot Architecture. Supersedes all Blaze, paid-service and external-backend recommendations in v1.1, which are retained below only as prohibited/historical context. Local revision diverges from pushed `docs/sda-hunar` @ `b88364f`; do not push without owner approval of proposed changes. Phase 0 pending owner review; implementation has NOT started. |
+| 1.2.1 | 2026-12-14 | Proposed fast-track Phase 0 documentation reconciliation (minor, document-control/status wording only): records v1.2 as committed @ `dc6b98a` on `docs/spark-pilot-architecture`, OD-15 platform choice resolved (preserve Android + iOS support; build verification separate, iOS requires macOS later), and implementation not started / Phase 1 not begun. Architecture unchanged. Target branch for this revision: `fix/hunar-lib-test-stabilization` only. Awaiting owner approval to commit. |
+| 1.2 | 2026-12-14 | Owner-approved Option A Firebase Spark Pilot Architecture. Supersedes all Blaze, paid-service and external-backend recommendations in v1.1, which are retained below only as prohibited/historical context. Committed on `docs/spark-pilot-architecture` @ `dc6b98a`. Implementation has NOT started; Phase 1 not begun. |
 | 1.1 | 2026-12-14 | Added complete technology/service inventory, service decision table, four additional diagrams (Flutter↔backend, maps/location, notifications/email, deployment), provider pricing from official sources, and final recommendations/decisions (§17–§19). No requirement intent changed. |
 
 ## Approved Spark pilot architecture (v1.2 — supersedes conflicting v1.1 recommendations)
 
-> **Owner decision, 2026-12-14:** Option A — Firebase Spark Pilot Architecture is officially approved. Approved: Flutter; Firebase Authentication; Cloud Firestore; FCM receiving only where supported; Firebase Spark free plan ONLY; Security Rules; App Check where available; Hosting static; Firebase-only backend/cloud. Prohibited: Blaze, billing activation, Supabase, Appwrite, AWS, separate Node.js/NestJS hosting, any alternative backend/cloud provider, paid infrastructure/subscriptions. Where v1.1 text below recommends Blaze, paid services, Cloud Functions/Storage deployment, SMTP, maps providers, or an external backend, that text is **prohibited/historical only** and must not be implemented. Unavailable functionality is not implemented or production-ready. **Phase 0 pending owner review. Implementation has NOT started.**
+> **Owner decision, 2026-12-14:** Option A — Firebase Spark Pilot Architecture is officially approved. Approved: Flutter; Firebase Authentication; Cloud Firestore; FCM receiving only where supported; Firebase Spark free plan ONLY; Security Rules; App Check where available; Hosting static; Firebase-only backend/cloud. Prohibited: Blaze, billing activation, Supabase, Appwrite, AWS, separate Node.js/NestJS hosting, any alternative backend/cloud provider, paid infrastructure/subscriptions. Where v1.1 text below recommends Blaze, paid services, Cloud Functions/Storage deployment, SMTP, maps providers, or an external backend, that text is **prohibited/historical only** and must not be implemented. Unavailable functionality is not implemented or production-ready. **Committed @ `dc6b98a`; this v1.2.1 reconciliation is proposed awaiting owner approval to commit. Fast-track Phase 0 completion does not block on Spark-deferred or later-phase work. Implementation has NOT started; Phase 1 not begun.**
 
 ### Supported Spark services
 
@@ -118,8 +119,8 @@ A screen, button, dependency, or document claim alone is not treated as implemen
 - Customers pay professionals directly. Hunar does not collect, hold, or escrow service payments (BR-014).
 - Professional wallet funding is only Safepay card payment or administrator-verified bank transfer (BR-017). Withdrawals remain unresolved (OD-01) and are not designed as an offered feature.
 - Existing UI/UX, screens, navigation, colours, and visual identity are preserved. Proposed refactoring is internal: layers, services, transactions, rules, and removal/isolation of demo and prototype code.
-- Android is the current platform. iOS is scaffold-grade in the repository and is not claimed as supported until configured, signed, and tested (NFR-COMP-001, OD-15).
-- Open decisions OD-01 to OD-20 remain open. Design points blocked by them are identified and must not be silently resolved during implementation.
+- Android and iOS support are both preserved (OD-15 platform choice resolved 2026-12-14; no platform choice remains). iOS is scaffold-grade in the repository today, so iOS configuration/signing/testing and build verification are separate later-phase work (iOS builds require macOS); that does not drop iOS support and does not block Phase 0 (NFR-COMP-001).
+- OD-12 is resolved as the approved Firebase Spark Pilot Architecture and the OD-15 platform choice is resolved (preserve Android + iOS; store/signing/minimum-OS details remain later-phase items). Other open decisions remain open at their phase gates. Design points blocked by them are identified and must not be silently resolved during implementation.
 
 ### 1.3 Architectural drivers
 
@@ -1289,7 +1290,7 @@ Demo-only services must be labelled in the app/build and must never substitute f
 6. **Withdrawals/payouts:** provider and policy remain undecided (OD-01); no implementation or promise until approved.
 7. **Money policies:** cancellation/no-show, dispute commission reversal, commission-base extras, pricing/tax/invoicing (OD-02, OD-03, OD-05, OD-06).
 8. **Operations:** geography/radius, tracking retention, chat media retention, data retention/deletion, support hours/SLA (OD-04, OD-07–OD-09, OD-13).
-9. **Release:** iOS launch scope, store accounts, signing ownership, minimum OS, admin/public build identity (OD-15).
+9. **Release:** Android + iOS support preserved (OD-15 platform choice resolved); store accounts, signing ownership, minimum OS, admin/public build identity remain later-phase details (OD-15).
 10. **Optional services:** Sentry, Firebase Hosting/web surface, Vercel retention, automated e-KYC, voice/video calling (OD-20) — none approved by default.
 
 ---
