@@ -7,7 +7,9 @@ import '../../core/data/bidding_logic.dart';
 import '../../core/data/booking_logic.dart';
 import '../../core/data/dispute_logic.dart';
 import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
+import '../../core/data/notification_logic.dart';
 import '../../core/data/notifications.dart';
+import '../profile/local_profile.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
@@ -528,6 +530,7 @@ class OffersScreen extends StatefulWidget {
 class _OffersState extends State<OffersScreen> {
   bool _showDemo = false;
   int _retry = 0;
+  int _limit = 50;
 
   /// Set the moment an offer is accepted: the whole pending list
   /// disappears at once, and only comes back if accepting fails.
@@ -722,7 +725,7 @@ class _OffersState extends State<OffersScreen> {
           }
           return ListView.separated(
             padding: const EdgeInsets.all(16),
-            itemCount: docs.length,
+            itemCount: docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (context, i) {
               final d = docs[i];
@@ -1414,6 +1417,7 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsState extends State<NotificationsScreen> {
   bool _showDemo = false;
   int _retry = 0;
+  int _limit = 50;
 
   Widget _demoList({VoidCallback? onRetry}) => ListView(
         padding: const EdgeInsets.only(bottom: 16),
@@ -1449,7 +1453,29 @@ class _NotificationsState extends State<NotificationsScreen> {
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/home'),
-          title: const Text('Notifications')),
+          title: const Text('Notifications'),
+          actions: [
+            if (me != null)
+              TextButton(
+                onPressed: () async {
+                  final snap = await _db
+                      .collection('notifications')
+                      .where('userId', isEqualTo: me)
+                      .where('read', isEqualTo: false)
+                      .limit(400)
+                      .get();
+                  final batch = _db.batch();
+                  for (final d in snap.docs) {
+                    batch.update(d.reference, {
+                      'read': true,
+                      'readAt': FieldValue.serverTimestamp(),
+                    });
+                  }
+                  await batch.commit();
+                },
+                child: const Text('Mark all read'),
+              ),
+          ]),
       body: _showDemo
           ? _demoList(
               onRetry: () => setState(() {
@@ -1471,7 +1497,8 @@ class _NotificationsState extends State<NotificationsScreen> {
                   stream: _db
                       .collection('notifications')
                       .where('userId', isEqualTo: me)
-                      .limit(50)
+                      .orderBy('createdAt', descending: true)
+                      .limit(_limit)
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
@@ -1481,7 +1508,16 @@ class _NotificationsState extends State<NotificationsScreen> {
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    final docs = [...snap.data!.docs]..sort((a, b) {
+                    final prefs = {
+                      'notifyOffers': LocalProfile.instance.notifyOffers,
+                      'notifyChat': LocalProfile.instance.notifyChat,
+                      'notifyBookings': LocalProfile.instance.notifyBookings,
+                    };
+                    final docs = [...snap.data!.docs]
+                        .where((d) => notificationAllowed(
+                            prefs, d.data()['type'] as String? ?? ''))
+                        .toList()
+                      ..sort((a, b) {
                         DateTime at(Map<String, dynamic> m) =>
                             m['createdAt'] is Timestamp
                                 ? (m['createdAt'] as Timestamp).toDate()
@@ -1500,9 +1536,15 @@ class _NotificationsState extends State<NotificationsScreen> {
                     }
                     return ListView.separated(
                       padding: const EdgeInsets.all(16),
-                      itemCount: docs.length,
+                      itemCount: docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
                       separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (context, i) {
+                        if (i >= docs.length) {
+                          return TextButton(
+                            onPressed: () => setState(() => _limit += 50),
+                            child: const Text('Load more'),
+                          );
+                        }
                         final n = docs[i].data();
                         final unread = n['read'] != true;
                         return Card(
@@ -1519,15 +1561,7 @@ class _NotificationsState extends State<NotificationsScreen> {
                                 }
                               }
                               if (!context.mounted) return;
-                              context.push(n['type'] == 'new_request'
-                                  ? '/worker/requests'
-                                  : n['bookingId'] != null
-                                      ? '/booking/${n['bookingId']}'
-                                      : n['chatId'] != null
-                                          ? '/chat/${n['chatId']}'
-                                          : n['requestId'] != null
-                                              ? '/request/${n['requestId']}/offers'
-                                              : '/requests');
+                              context.push(notificationDeepLink(n));
                             },
                             leading: Icon(
                                 unread

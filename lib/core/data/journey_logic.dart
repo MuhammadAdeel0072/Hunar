@@ -357,6 +357,11 @@ const notificationTypes = [
   'offer_accepted',
   'booking_update',
   'announcement',
+  'chat_message',
+  'dispute_update',
+  'wallet_update',
+  'support_update',
+  'verification_update',
 ];
 
 /// In-app notification written by the other party (no Cloud

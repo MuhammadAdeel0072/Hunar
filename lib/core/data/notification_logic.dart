@@ -1,0 +1,75 @@
+/// Phase 10 pure notification logic (FR-NOTIF-001..006).
+/// Spark pilot: in-app records + FCM receiving only; automated
+/// push sending is DEFERRED — SPARK LIMITATION (no trusted sender).
+
+const notificationCategories = ['offers', 'chat', 'bookings'];
+
+/// Preference category for a notification type, or null for
+/// mandatory/announcement types that preferences never suppress
+/// (mandatory-category policy OD-NOTIF-02 still pending, so only
+/// the three existing user toggles are enforced).
+String? notificationCategory(String type) => switch (type) {
+      'new_offer' || 'offer_countered' || 'offer_accepted' => 'offers',
+      'chat_message' => 'chat',
+      'booking_update' || 'new_request' => 'bookings',
+      _ => null,
+    };
+
+/// Recipient-side preference enforcement for the in-app centre and
+/// badge. Server-side send enforcement needs a trusted dispatcher
+/// (deferred); sender clients cannot read recipient preferences.
+bool notificationAllowed(Map<String, dynamic> prefs, String type) {
+  final cat = notificationCategory(type);
+  if (cat == null) return true;
+  final key = switch (cat) {
+    'offers' => 'notifyOffers',
+    'chat' => 'notifyChat',
+    _ => 'notifyBookings',
+  };
+  return prefs[key] != false;
+}
+
+int unreadNotificationCount(
+        Iterable<Map<String, dynamic>> items, Map<String, dynamic> prefs) =>
+    items
+        .where((n) =>
+            n['read'] != true &&
+            notificationAllowed(prefs, n['type'] as String? ?? ''))
+        .length;
+
+/// Authorised deep link for a notification/push payload. Only
+/// known in-app routes are produced; subject screens enforce
+/// ownership themselves, so forged ids land on denied/empty views.
+String notificationDeepLink(Map<String, dynamic> n) {
+  final type = n['type'] as String? ?? '';
+  if (type == 'new_request') return '/worker/requests';
+  final bookingId = n['bookingId'] as String?;
+  if (bookingId != null && bookingId.isNotEmpty) return '/booking/$bookingId';
+  final chatId = n['chatId'] as String?;
+  if (chatId != null && chatId.isNotEmpty) return '/chat/$chatId';
+  final requestId = n['requestId'] as String?;
+  if (requestId != null && requestId.isNotEmpty) {
+    return '/request/$requestId/offers';
+  }
+  if (type == 'support_update') return '/support';
+  if (type == 'wallet_update') return '/worker/wallet';
+  return '/notifications';
+}
+
+/// Stable device-token document id (FNV-1a hash; token itself is
+/// stored in the owner-only document, never in the id).
+String deviceTokenDocId(String token) {
+  var hash = 0x811c9dc5;
+  for (final c in token.codeUnits) {
+    hash ^= c;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  return 'dev_${hash.toRadixString(16).padLeft(8, '0')}';
+}
+
+bool shouldRegisterToken({
+  required bool signedIn,
+  required bool permissionGranted,
+  required String? token,
+}) =>
+    signedIn && permissionGranted && token != null && token.isNotEmpty;

@@ -25,6 +25,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../core/data/providers.dart';
+import '../../core/data/notifications.dart';
 import '../../core/profile_photo.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/theme/app_colors.dart';
@@ -660,6 +661,16 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (_otherUid.isNotEmpty)
         'unreadCounts.$_otherUid': FieldValue.increment(1),
     });
+    if (_otherUid.isNotEmpty) {
+      await sendNotification(
+        userId: _otherUid,
+        type: 'chat_message',
+        title: 'New message',
+        body: 'You have a new chat message.',
+        chatId: _chatRef.id,
+        dedupeEvent: DateTime.now().millisecondsSinceEpoch.toString(),
+      );
+    }
   }
 
   Future<void> _sendText() async {

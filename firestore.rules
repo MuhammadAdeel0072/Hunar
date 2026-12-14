@@ -858,6 +858,11 @@ service cloud.firestore {
     // create is allowed for a verified sender naming themselves,
     // with a whitelisted shape and size caps. Push (FCM) still needs
     // Functions/Blaze and degrades to this in-app list.
+    // FCM device tokens (Phase 10 receiving only): owner-only.
+    match /users/{uid}/deviceTokens/{tokenId} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
     match /notifications/{id} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid
         || hasModule('support'));
@@ -871,7 +876,9 @@ service cloud.firestore {
         && request.resource.data.get('userId', '') != request.auth.uid
         && request.resource.data.get('type', '') in [
              'new_request', 'new_offer', 'offer_countered',
-             'offer_accepted', 'booking_update', 'announcement']
+             'offer_accepted', 'booking_update', 'announcement',
+             'chat_message', 'dispute_update', 'wallet_update',
+             'support_update', 'verification_update']
         && request.resource.data.get('title', '') is string
         && request.resource.data.get('title', '').size() <= 120
         && request.resource.data.get('body', '') is string

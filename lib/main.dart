@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/app_check_bootstrap.dart';
 import 'core/app_config.dart';
 import 'core/branding.dart';
+import 'core/data/fcm_service.dart';
 import 'core/build_flags.dart';
 import 'core/demo/demo_store.dart';
 import 'core/router/app_router.dart';
@@ -45,6 +46,8 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
           .timeout(const Duration(seconds: 15));
       await activateAppCheck();
       AppConfig.firebaseReady = true;
+      FcmService.instance.onOpen = (route, _) => appRouter.push(route);
+      await FcmService.instance.init();
       // The splash already read the on-device branding; re-read it
       // now so the live logo/app name stream starts.
       ref.read(brandingRefreshProvider.notifier).state++;

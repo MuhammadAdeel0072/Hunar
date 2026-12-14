@@ -20,7 +20,7 @@ directly, Hunar never holds service payments.
 | Conversations & messages | `chats/{id}`, `chats/{id}/messages/{mid}` | Text chat after a bid; participant-only access. Media deferred (Spark). |
 | Reviews | `reviews/review_{bookingId}` | Phase 8: deterministic one-per-booking, own completed unreviewed booking, worker matches booking, rating 1–5. |
 | Disputes | `disputes/dispute_{bookingId}`, `.../history/decision` | Phase 8: customer creates within 12h, commission deducted_frozen, admin decision + reason/maker/time, immutable history, no automatic refund/reversal. |
-| Notifications | `notifications/{id}` | In-app notifications, whitelisted shape, recipient-only read/update of read flag. FCM sending deferred. |
+| Notifications | `notifications/{id}` | In-app notifications, whitelisted shape (incl. chat/dispute/wallet/support/verification types), recipient-only read/update of read flag. FCM receiving tokens at users/{uid}/deviceTokens (owner-only); FCM sending deferred. |
 | Admin settings | `settings/{id}`, `appConfig/branding`, `content/{id}`, `announcements/{id}`, `locations/{id}`, `popularAreas/{id}` | Admin-module writes; branding/content public read. |
 | Support / reports / audit | `supportTickets/{id}`, `reports/{id}`, `auditLog/{id}` | Reporter/owner + admin-module queues; audit log admin-create, super-admin read, immutable. |
 | Legacy fee records | `feePayments/{id}` | Existing professional fee-payment records; owner/admin-payments only, admin verify/reject with field whitelist. Not a wallet. |
