@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/app_check_bootstrap.dart';
 import 'core/app_config.dart';
 import 'core/branding.dart';
 import 'core/build_flags.dart';
@@ -39,20 +40,8 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
 
   Future<void> _initializeFirebase() async {
     try {
-      await Firebase.initializeApp(
-        // Web has no google-services.json, so the public Firebase web
-        // config is passed explicitly (same project as Android).
-        options: kIsWeb
-            ? const FirebaseOptions(
-                apiKey: 'AIzaSyDw-dogb9zqOLBPzyCYBgzrihIk-kqDah8',
-                authDomain: 'hunar-near-me.firebaseapp.com',
-                projectId: 'hunar-near-me',
-                storageBucket: 'hunar-near-me.firebasestorage.app',
-                messagingSenderId: '392060917803',
-                appId: '1:392060917803:web:hunarnearmeweb',
-              )
-            : null,
-      ).timeout(const Duration(seconds: 15));
+      await Firebase.initializeApp().timeout(const Duration(seconds: 15));
+      await activateAppCheck();
       AppConfig.firebaseReady = true;
       // The splash already read the on-device branding; re-read it
       // now so the live logo/app name stream starts.

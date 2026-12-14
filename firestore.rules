@@ -754,6 +754,15 @@ service cloud.firestore {
     match /platform/{id} { allow read, write: if false; }
     match /platform/{id}/{document=**} { allow read, write: if false; }
 
+    // Deferred under Spark pilot (Phase 7/8): production wallets,
+    // commission transactions and disputes have no client access until
+    // an owner-approved design exists. Explicit deny protects financial
+    // records from any future accidental rule widening.
+    match /wallets/{id} { allow read, write: if false; }
+    match /walletTransactions/{id} { allow read, write: if false; }
+    match /transactions/{id} { allow read, write: if false; }
+    match /disputes/{id} { allow read, write: if false; }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

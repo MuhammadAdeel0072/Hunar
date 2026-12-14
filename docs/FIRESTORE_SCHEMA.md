@@ -1,0 +1,47 @@
+# Hunar — Firestore Schema (Phase 1 foundation)
+
+Branch: `fix/hunar-lib-test-stabilization`. This documents the **existing**
+collections used by the app and protected by `firestore.rules`; it does not
+introduce duplicate structures. Owner rules preserved: physical services
+only, email verification only (no phone/SMS gate in the pilot design),
+Customer / Professional / Administrator roles, customers pay professionals
+directly, Hunar never holds service payments.
+
+## Existing collections (reused)
+
+| Area | Collection | Notes / access model |
+|---|---|---|
+| Users & roles | `users/{uid}` | Customer profile; owner or admin-module read; public roles only, no planted admin fields. Admin power is custom-claims only, never document fields. |
+| Professional profiles | `workers/{uid}` | Professional profile, approval status, skills/categories, coarse discovery data. Exact base location must not be world-readable (Phase 3/11 hardening). |
+| Categories & skills | `categories/{id}` | Admin-managed physical service categories; public read, admin write, soft-disable only. |
+| Service requests | `requests/{id}` | Customer request, status, notified eligible professionals; exact address only to selected professional after acceptance. |
+| Bids | `requests/{id}/offers/{oid}`, `offers/{id}` | Professional bids/counteroffers; one atomic winner (Phase 5 integrity). |
+| Bookings & scheduling | `bookings/{id}` | Accepted booking lifecycle; immediate COMPLETED + 12h dispute window in pilot design. |
+| Conversations & messages | `chats/{id}`, `chats/{id}/messages/{mid}` | Text chat after a bid; participant-only access. Media deferred (Spark). |
+| Reviews | `reviews/{id}` | Only after eligible completed service (Phase 8 integrity checks). |
+| Notifications | `notifications/{id}` | In-app notifications, whitelisted shape, recipient-only read/update of read flag. FCM sending deferred. |
+| Admin settings | `settings/{id}`, `appConfig/branding`, `content/{id}`, `announcements/{id}`, `locations/{id}`, `popularAreas/{id}` | Admin-module writes; branding/content public read. |
+| Support / reports / audit | `supportTickets/{id}`, `reports/{id}`, `auditLog/{id}` | Reporter/owner + admin-module queues; audit log admin-create, super-admin read, immutable. |
+| Legacy fee records | `feePayments/{id}` | Existing professional fee-payment records; owner/admin-payments only, admin verify/reject with field whitelist. Not a wallet. |
+| Server-only | `adminSecrets`, `adminSessions`, `platform/**` | All client access denied. |
+
+## Deferred collections (explicit deny in rules)
+
+Production wallet/commission and disputes are deferred under the Spark
+pilot. `wallets`, `walletTransactions`, `transactions`, and `disputes`
+are explicitly denied to all clients in `firestore.rules` until an
+owner-approved Phase 7/8 design exists. No client-side financial
+operations are introduced.
+
+## Security model
+
+- Deny by default: catch-all `match /{document=**}` denies everything not
+  explicitly allowed.
+- Role-based authorization via Firebase Auth custom claims for admin
+  modules; client-side role checks are never the security boundary.
+- Ownership checks (`request.auth.uid`) and field whitelists
+  (`affectedKeys().hasOnly(...)`) on sensitive updates.
+- Known Phase 2 item: legacy `contactVerified()` also accepts a verified
+  phone token. Pilot policy is email verification only; removing the phone
+  path is Phase 2 identity work so existing accounts are migrated
+  deliberately, not silently broken in Phase 1.
