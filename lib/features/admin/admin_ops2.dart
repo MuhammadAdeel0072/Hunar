@@ -954,6 +954,7 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
   final _expiry = TextEditingController(text: '15');
   final _bidPresets = TextEditingController(text: '24');
   final _bidDefault = TextEditingController(text: '24');
+  final _commission = TextEditingController(text: '5');
   final _otpAttempts = TextEditingController(text: '5');
   final _otpCooldown = TextEditingController(text: '60');
   final _minVersion = TextEditingController(text: '5.1.2');
@@ -989,6 +990,7 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
             ((m['bidDurationPresetsHours'] as List?) ?? const [24]).join(', ');
         _bidDefault.text =
             '${adminNum(m, 'defaultBidDurationHours', 24).toInt()}';
+        _commission.text = '${adminNum(m, 'commissionBps', 500) / 100}';
         _otpAttempts.text = '${adminNum(m, 'otpMaxAttempts', 5).toInt()}';
         _otpCooldown.text = '${adminNum(m, 'otpCooldownSeconds', 60).toInt()}';
         _minVersion.text = adminStr(m, 'minAppVersion', '5.1.2');
@@ -1027,6 +1029,7 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
             .toList(),
         'defaultBidDurationHours':
             int.tryParse(_bidDefault.text.trim()) ?? 24,
+        'commissionBps': ((double.tryParse(_commission.text.trim()) ?? 5) * 100).round().clamp(0, 5000),
         'otpMaxAttempts': int.tryParse(_otpAttempts.text.trim()) ?? 5,
         'otpCooldownSeconds': int.tryParse(_otpCooldown.text.trim()) ?? 60,
         'maintenanceMode': _maintenance,
@@ -1082,6 +1085,7 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
                   const SizedBox(height: 12),
                   _numField(_bidDefault, 'Default bid duration (hours)',
                       Icons.hourglass_bottom_outlined),
+                  _numField(_commission, 'Commission % (initial 5, max 50)', Icons.percent_outlined),
                   _numField(
                       _otpAttempts, 'OTP max attempts', Icons.pin_outlined),
                   _numField(_otpCooldown, 'OTP resend cooldown (seconds)',

@@ -7,6 +7,7 @@ import '../../core/data/bidding_logic.dart';
 import '../../core/data/booking_logic.dart';
 import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
 import '../../core/data/notifications.dart';
+import '../../core/data/wallet_logic.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/models/models.dart';
@@ -854,20 +855,99 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     }
     _busy = true;
     try {
-      await _db.collection('bookings').doc(widget.bookingId).update({
-        'status': status,
-        'statusUpdatedAt': FieldValue.serverTimestamp(),
-        if (status == 'booked')
-          'acceptedAt': FieldValue.serverTimestamp(),
-        if (status == 'declined')
-          'declinedAt': FieldValue.serverTimestamp(),
-        if (status == 'cancelled')
-          'cancelledAt': FieldValue.serverTimestamp(),
-        if (status == 'completed')
-          'completedAt': FieldValue.serverTimestamp(),
-        if (status == 'disputed')
-          'disputedAt': FieldValue.serverTimestamp(),
-        ...extra,
+      await _db.runTransaction((tx) async {
+        final bRef = _db.collection('bookings').doc(widget.bookingId);
+        final bSnap = await tx.get(bRef);
+        final b = bSnap.data() ?? {};
+        if (b['status'] != _status) throw StateError('stale-booking');
+        final workerId = b['workerId'] as String? ?? '';
+        final price = ((b['agreedPrice'] as num?) ?? 0).toInt();
+        var commission = ((b['commissionPaisa'] as num?) ?? 0).toInt();
+        var bps = ((b['commissionBps'] as num?) ?? 0).toInt();
+        final walletRef = _db.collection('wallets').doc(workerId);
+        WalletBalances? balances;
+        String? ledgerType;
+        if (status == 'booked') {
+          final sys = await tx.get(_db.collection('settings').doc('system'));
+          bps = commissionBps(sys.data()?['commissionBps']);
+          commission = commissionPaisa(agreedPricePkr: price, bps: bps);
+          final w = await tx.get(walletRef);
+          balances = WalletBalances.from(w.data()).reserve(commission);
+          ledgerType = 'commission_reserve';
+        } else if (status == 'completed' && commission > 0) {
+          final w = await tx.get(walletRef);
+          balances = WalletBalances.from(w.data()).deduct(commission);
+          ledgerType = 'commission_deduction';
+        } else if ((status == 'cancelled' || status == 'declined') &&
+            commission > 0 &&
+            b['commissionState'] == 'reserved') {
+          final w = await tx.get(walletRef);
+          balances = WalletBalances.from(w.data()).release(commission);
+          ledgerType = 'commission_release';
+        }
+        if (balances != null && ledgerType != null) {
+          tx.set(walletRef, {
+            'workerId': workerId,
+            'availablePaisa': balances.availablePaisa,
+            'reservedPaisa': balances.reservedPaisa,
+            'currency': 'PKR',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          tx.set(
+              _db.collection('walletTransactions')
+                  .doc(ledgerDocId(widget.bookingId, ledgerType)),
+              {
+                'workerId': workerId,
+                'type': ledgerType,
+                'amountPaisa': commission,
+                'currency': 'PKR',
+                'status': 'completed',
+                'reference': widget.bookingId,
+                'bookingId': widget.bookingId,
+                'commissionBps': bps,
+                'agreedPricePkr': price,
+                'actorId': _uid,
+                'createdAt': FieldValue.serverTimestamp(),
+              });
+          if (status == 'completed') {
+            tx.set(
+                _db.collection('walletTransactions')
+                    .doc(ledgerDocId(widget.bookingId, 'earnings_record')),
+                {
+                  'workerId': workerId,
+                  'type': 'earnings_record',
+                  'amountPaisa': price * 100,
+                  'currency': 'PKR',
+                  'status': 'completed',
+                  'reference': widget.bookingId,
+                  'bookingId': widget.bookingId,
+                  'actorId': _uid,
+                  'createdAt': FieldValue.serverTimestamp(),
+                });
+          }
+        }
+        tx.update(bRef, {
+          'status': status,
+          'statusUpdatedAt': FieldValue.serverTimestamp(),
+          if (status == 'booked') 'acceptedAt': FieldValue.serverTimestamp(),
+          if (status == 'declined')
+            'declinedAt': FieldValue.serverTimestamp(),
+          if (status == 'cancelled')
+            'cancelledAt': FieldValue.serverTimestamp(),
+          if (status == 'completed')
+            'completedAt': FieldValue.serverTimestamp(),
+          if (status == 'disputed')
+            'disputedAt': FieldValue.serverTimestamp(),
+          if (status == 'booked') 'commissionPaisa': commission,
+          if (status == 'booked') 'commissionBps': bps,
+          if (ledgerType == 'commission_reserve')
+            'commissionState': 'reserved',
+          if (ledgerType == 'commission_deduction')
+            'commissionState': 'deducted',
+          if (ledgerType == 'commission_release')
+            'commissionState': 'released',
+          ...extra,
+        });
       });
       await sendNotification(
         userId: _otherUid ?? '',
@@ -881,7 +961,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     } catch (e) {
       logLoadError('booking status', e);
       if (mounted) {
-        _snack(context, 'Could not update the booking.\nCode: $e');
+        _snack(context, e.toString().contains('insufficient') ? 'Insufficient wallet balance to reserve commission. Top up your wallet first.' : 'Could not update the booking.\nCode: $e');
       }
     } finally {
       _busy = false;

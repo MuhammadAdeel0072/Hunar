@@ -19,6 +19,8 @@ import '../../features/profile/profile_extras.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/request/request_screens.dart';
 import '../../features/worker/worker_screens.dart';
+import '../../features/worker/wallet_screen.dart';
+import '../../features/admin/admin_wallet.dart';
 import '../../screens/screen_registry.dart';
 import '../build_flags.dart';
 import '../data/screen_catalogue.dart';
@@ -170,6 +172,8 @@ List<RouteBase> adminRoutes() => [
           builder: (_, __) => const AdminBrandingScreen()),
       GoRoute(
           path: '/admin/audit', builder: (_, __) => const AdminAuditScreen()),
+      GoRoute(
+          path: '/admin/wallet', builder: (_, __) => const AdminWalletScreen()),
     ];
 
 /// Dev-only generated-screen gallery routes (SHOW_GALLERY builds).
@@ -290,6 +294,9 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(
           path: '/worker/requests',
           builder: (_, __) => const WorkerRequestsScreen()),
+      GoRoute(
+          path: '/worker/bids', builder: (_, __) => const MyBidsScreen()),
+      GoRoute(path: '/worker/wallet', builder: (_, __) => const WalletScreen()),
       GoRoute(
           path: '/worker/jobs', builder: (_, __) => const WorkerJobsScreen()),
     ];

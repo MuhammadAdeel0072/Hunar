@@ -1033,6 +1033,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
             TextButton(
                 onPressed: () => context.push('/worker/bids'),
                 child: const Text('My bids')),
+            OutlinedButton(onPressed: () => context.push('/worker/wallet'), child: const Text('Wallet')),
           ]),
       body: _showDemo
           ? _demoRequests(

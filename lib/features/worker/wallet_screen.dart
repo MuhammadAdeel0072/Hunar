@@ -1,0 +1,183 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/data/wallet_logic.dart';
+import '../../core/widgets/widgets.dart';
+
+/// Professional wallet: balances, ledger, bank-transfer funding
+/// requests, Safepay request (fail-closed pending verification).
+class WalletScreen extends StatefulWidget {
+  const WalletScreen({super.key});
+  @override
+  State<WalletScreen> createState() => _WalletState();
+}
+
+class _WalletState extends State<WalletScreen> {
+  static const _backendUrl =
+      String.fromEnvironment('HUNAR_BACKEND_URL', defaultValue: '');
+  final _amount = TextEditingController();
+  final _reference = TextEditingController();
+  final _sender = TextEditingController();
+  bool _busy = false;
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
+  String? get _uid => FirebaseAuth.instance.currentUser?.uid;
+  void _snack(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> _submit(String method) async {
+    final uid = _uid;
+    final pkr = int.tryParse(_amount.text.trim()) ?? 0;
+    if (uid == null || pkr <= 0) return _snack('Enter a valid amount.');
+    if (method == 'bank_transfer' &&
+        (_reference.text.trim().isEmpty || _sender.text.trim().isEmpty)) {
+      return _snack('Transfer reference and sender name are required.');
+    }
+    if (method == 'safepay' && _backendUrl.isNotEmpty) {
+      setState(() => _busy = true);
+      try {
+        final token =
+            await FirebaseAuth.instance.currentUser?.getIdToken();
+        final r = await http.post(
+            Uri.parse('$_backendUrl/v1/wallet/topup/safepay/session'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token'
+            },
+            body: jsonEncode({'amountPaisa': pkr * 100}));
+        final data = jsonDecode(r.body) as Map<String, dynamic>;
+        final url = data['checkoutUrl'] as String?;
+        if (r.statusCode >= 200 && r.statusCode < 300 && url != null) {
+          await launchUrl(Uri.parse(url),
+              mode: LaunchMode.externalApplication);
+          _snack(
+              'Safepay Sandbox checkout opened. Balance credits only after verified webhook.');
+        } else {
+          _snack('Backend top-up failed (${r.statusCode}). No credit made.');
+        }
+      } catch (e) {
+        _snack('Backend unreachable. Top-up stays pending_verification.');
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
+    final ref = method == 'bank_transfer'
+        ? _reference.text.trim()
+        : 'safepay-${DateTime.now().millisecondsSinceEpoch}';
+    setState(() => _busy = true);
+    try {
+      await _db
+          .collection('walletFundingRequests')
+          .doc(fundingDocId(uid, ref))
+          .set({
+        'workerId': uid,
+        'method': method,
+        'amountPaisa': pkr * 100,
+        'currency': 'PKR',
+        'reference': ref,
+        'senderName': _sender.text.trim(),
+        'status': method == 'safepay'
+            ? 'pending_verification'
+            : 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      _snack(method == 'safepay'
+          ? safepayBlockedReason
+          : 'Funding request submitted for admin verification. Balance unchanged until approved.');
+    } catch (e) {
+      _snack('Could not submit (duplicate reference?). Code: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = _uid;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Wallet')),
+      body: uid == null
+          ? const Center(child: Text('Sign in as a professional.'))
+          : ListView(padding: const EdgeInsets.all(16), children: [
+              StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                stream: _db.collection('wallets').doc(uid).snapshots(),
+                builder: (_, snap) {
+                  if (snap.hasError) {
+                    return const Text('Wallet could not be loaded.');
+                  }
+                  if (!snap.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final b = WalletBalances.from(snap.data!.data());
+                  String rs(int p) => 'Rs. ${(p / 100).toStringAsFixed(2)}';
+                  return Card(
+                      child: ListTile(
+                    title: Text('Available: ${rs(b.availablePaisa)}'),
+                    subtitle: Text(
+                        'Reserved commission: ${rs(b.reservedPaisa)}\nTotal: ${rs(b.totalPaisa)}\nCustomers pay you directly; this wallet only covers Hunar commission.'),
+                  ));
+                },
+              ),
+              const SizedBox(height: 16),
+              const Text('Top up by bank transfer',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              const Text(
+                  'Use the bank details provided by Hunar admin. Submit the transfer reference for verification; credit happens only after admin approval.'),
+              TextField(
+                  controller: _amount,
+                  keyboardType: TextInputType.number,
+                  decoration:
+                      const InputDecoration(labelText: 'Amount (PKR)')),
+              TextField(
+                  controller: _reference,
+                  decoration: const InputDecoration(
+                      labelText: 'Bank transfer reference')),
+              TextField(
+                  controller: _sender,
+                  decoration:
+                      const InputDecoration(labelText: 'Sender name')),
+              const SizedBox(height: 10),
+              PrimaryButton(
+                  label: 'Submit bank-transfer request',
+                  onPressed: _busy ? () {} : () => _submit('bank_transfer')),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                  onPressed: _busy ? null : () => _submit('safepay'),
+                  child: const Text('Request Safepay card top-up')),
+              const Text(safepayBlockedReason),
+              const SizedBox(height: 20),
+              const Text('Transactions',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: _db
+                    .collection('walletTransactions')
+                    .where('workerId', isEqualTo: uid)
+                    .orderBy('createdAt', descending: true)
+                    .limit(50)
+                    .snapshots(),
+                builder: (_, snap) {
+                  if (snap.hasError) return const Text('Ledger unavailable.');
+                  if (!snap.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snap.data!.docs.isEmpty) {
+                    return const Text('No transactions yet.');
+                  }
+                  return Column(
+                      children: snap.data!.docs.map((d) {
+                    final m = d.data();
+                    return ListTile(
+                      title: Text('${m['type']} • ${m['status']}'),
+                      subtitle: Text(
+                          'Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(2)} • ${m['reference'] ?? ''}'),
+                    );
+                  }).toList());
+                },
+              ),
+            ]),
+    );
+  }
+}

@@ -920,12 +920,57 @@ service cloud.firestore {
     match /platform/{id} { allow read, write: if false; }
     match /platform/{id}/{document=**} { allow read, write: if false; }
 
-    // Deferred under Spark pilot (Phase 7/8): production wallets,
-    // commission transactions and disputes have no client access until
-    // an owner-approved design exists. Explicit deny protects financial
-    // records from any future accidental rule widening.
-    match /wallets/{id} { allow read, write: if false; }
-    match /walletTransactions/{id} { allow read, write: if false; }
+    // Phase 7 wallet: owner/admin read. Balance writes only by
+    // payments admin (bank credit) or owner reserve/release/deduct
+    // transitions with non-negative balances and no total increase.
+    // NOTE: client transactions are not a trusted server; production
+    // financial processing requires server verification (Spark limit).
+    match /wallets/{id} {
+      allow read: if signedIn() && (id == request.auth.uid || hasModule('payments'));
+      allow create: if hasModule('payments')
+        && request.resource.data.workerId == id
+        && request.resource.data.availablePaisa >= 0
+        && request.resource.data.reservedPaisa >= 0;
+      allow update: if request.resource.data.workerId == id
+        && request.resource.data.availablePaisa >= 0
+        && request.resource.data.reservedPaisa >= 0
+        && (hasModule('payments')
+          || (id == request.auth.uid && contactVerified()
+            && request.resource.data.availablePaisa + request.resource.data.reservedPaisa
+               <= resource.data.availablePaisa + resource.data.reservedPaisa));
+      allow delete: if false;
+    }
+    match /walletTransactions/{id} {
+      allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
+      allow create: if contactVerified()
+        && request.resource.data.amountPaisa is int
+        && request.resource.data.amountPaisa >= 0
+        && request.resource.data.currency == 'PKR'
+        && request.resource.data.status == 'completed'
+        && (hasModule('payments')
+          || (request.resource.data.workerId == request.auth.uid
+            && request.resource.data.actorId == request.auth.uid
+            && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record']));
+      allow update, delete: if false;
+    }
+    match /walletFundingRequests/{id} {
+      allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
+      allow create: if contactVerified()
+        && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.amountPaisa is int
+        && request.resource.data.amountPaisa > 0
+        && request.resource.data.currency == 'PKR'
+        && ((request.resource.data.method == 'bank_transfer' && request.resource.data.status == 'pending')
+          || (request.resource.data.method == 'safepay' && request.resource.data.status == 'pending_verification'));
+      allow update: if hasModule('payments')
+        && resource.data.status == 'pending'
+        && resource.data.method == 'bank_transfer'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status','reviewerId','reviewedAt','reason'])
+        && request.resource.data.status in ['approved','rejected']
+        && request.resource.data.reviewerId == request.auth.uid;
+      allow delete: if false;
+    }
     match /transactions/{id} { allow read, write: if false; }
     match /disputes/{id} { allow read, write: if false; }
 

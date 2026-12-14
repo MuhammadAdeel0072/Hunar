@@ -45,3 +45,9 @@ operations are introduced.
   phone token. Pilot policy is email verification only; removing the phone
   path is Phase 2 identity work so existing accounts are migrated
   deliberately, not silently broken in Phase 1.
+
+## Phase 7 wallet
+- `wallets/{workerId}`: availablePaisa, reservedPaisa, currency PKR, updatedAt.
+- `walletTransactions/{deterministicId}`: workerId, type, amountPaisa, currency, status, reference/bookingId/fundingRequestId, actorId, createdAt. Append-only.
+- `walletFundingRequests/{workerId_reference}`: method bank_transfer|safepay, amountPaisa, reference, senderName, status pending|pending_verification|approved|rejected, reviewer fields.
+- `settings/system.commissionBps`: global commission basis points, default 500 (5%).
