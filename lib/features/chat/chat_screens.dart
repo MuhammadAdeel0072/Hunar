@@ -25,6 +25,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../core/data/providers.dart';
+import '../../core/location/free_map.dart';
 import '../../core/data/notifications.dart';
 import '../../core/profile_photo.dart';
 import '../../core/demo/demo_store.dart';
@@ -72,8 +73,7 @@ Future<void> openChat(BuildContext context, String otherUid,
   // a booking. Profile/discovery entry points explain instead of
   // creating an unscoped conversation.
   if (bookingId == null && requestId == null) {
-    _snack(context,
-        'Chat opens after a professional bids on your request.');
+    _snack(context, 'Chat opens after a professional bids on your request.');
     return;
   }
   final chatId = chatIdForPair(me, otherUid);
@@ -130,8 +130,7 @@ Future<void> openChat(BuildContext context, String otherUid,
     }
     if (snap.exists) {
       // Keep my name/photo entry current for the other side.
-      final photos =
-          (snap.data()?['participantPhotos'] as Map?) ?? const {};
+      final photos = (snap.data()?['participantPhotos'] as Map?) ?? const {};
       final mine = LocalProfile.instance.photoData ?? '';
       if (photos[me] != mine) {
         try {
@@ -891,15 +890,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     if (!_isDemo) {
       // Real pin: the user's actual GPS position, never a canned point.
       try {
+        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
         var perm = await Geolocator.checkPermission();
-        if (perm == LocationPermission.denied) {
+        if (serviceEnabled && perm == LocationPermission.denied) {
           perm = await Geolocator.requestPermission();
         }
-        if (perm == LocationPermission.denied ||
-            perm == LocationPermission.deniedForever) {
-          if (mounted) {
-            _snack(context, 'Location permission is needed to share a pin.');
-          }
+        final outcome = currentLocationOutcome(
+            serviceEnabled: serviceEnabled, permission: perm);
+        if (outcome != CurrentLocationOutcome.granted) {
+          final message = currentLocationMessage(outcome,
+              manualFallback: 'Location is needed to share a pin.');
+          if (mounted && message != null) _snack(context, message);
           return;
         }
         final pos = await Geolocator.getCurrentPosition(
@@ -959,10 +960,9 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                   initialCenter: LatLng(m.lat!, m.lng!), initialZoom: 15),
               children: [
                 TileLayer(
-                  urlTemplate:
-                      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-                  subdomains: const ['a', 'b', 'c', 'd'],
-                  userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
+                  urlTemplate: freeMapTileUrlTemplate,
+                  userAgentPackageName: freeMapUserAgentPackageName,
+                  maxNativeZoom: freeMapMaxNativeZoom,
                 ),
                 MarkerLayer(markers: [
                   Marker(
@@ -972,9 +972,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                       child: const Icon(Icons.location_on,
                           color: AppColors.danger, size: 40)),
                 ]),
-                const RichAttributionWidget(attributions: [
-                  TextSourceAttribution('© OpenStreetMap contributors © CARTO')
-                ]),
+                const RichAttributionWidget(
+                    attributions: [TextSourceAttribution(freeMapAttribution)]),
               ],
             ),
           ),
@@ -1572,8 +1571,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           // chat document has none yet.
           final mine = LocalProfile.instance.photoData ?? '';
           if (me != null && photos[me] != mine) {
-            _chatRef
-                .update({'participantPhotos.$me': mine}).catchError((_) {});
+            _chatRef.update({'participantPhotos.$me': mine}).catchError((_) {});
           }
           if ((_otherPhoto == null || _otherPhoto!.isEmpty) &&
               !_otherPhotoTried &&

@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import '../location/free_map.dart';
 import '../models/models.dart';
 
 bool get firebaseReady => Firebase.apps.isNotEmpty;
@@ -207,10 +208,13 @@ LocationAccess locationAccess({
   required bool serviceEnabled,
   required LocationPermission permission,
 }) {
-  if (!serviceEnabled) return LocationAccess.serviceDisabled;
-  return switch (permission) {
-    LocationPermission.denied => LocationAccess.denied,
-    LocationPermission.deniedForever => LocationAccess.deniedForever,
+  return switch (currentLocationOutcome(
+      serviceEnabled: serviceEnabled, permission: permission)) {
+    CurrentLocationOutcome.serviceDisabled => LocationAccess.serviceDisabled,
+    CurrentLocationOutcome.denied => LocationAccess.denied,
+    CurrentLocationOutcome.deniedForever => LocationAccess.deniedForever,
+    // Granted, and unable-to-determine (treated as failure by the map
+    // screens' message logic; discovery simply proceeds without a fix).
     _ => LocationAccess.granted,
   };
 }

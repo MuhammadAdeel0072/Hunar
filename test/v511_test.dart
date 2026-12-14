@@ -248,8 +248,12 @@ void main() {
     expect(find.text('Demo'), findsWidgets);
     // Price/rating pins render on the map.
     expect(find.textContaining('Rs. 500'), findsWidgets);
-    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.explore_outlined), findsOneWidget);
+    // Free OSM basemap only: no satellite/layers toggle; clear
+    // current-location button with tooltip (docs/FREE_MAP_LOCATION.md).
+    expect(find.byIcon(Icons.layers_outlined), findsNothing);
+    expect(find.byIcon(Icons.my_location), findsOneWidget);
+    expect(find.byTooltip('Current location'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
     expect(find.byIcon(Icons.directions), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

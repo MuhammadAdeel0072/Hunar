@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
+import '../../core/location/free_map.dart';
 import '../../core/location/place_suggestions.dart';
 import '../../core/location/suggestion_dropdown.dart';
 import '../../core/models/models.dart';
@@ -23,8 +24,9 @@ import 'home_screens.dart' show CustomerNav, WorkerCard;
 /// Google-Maps-style search screen (v5.1.1).
 ///
 /// Full-screen real map that renders on the phone WITHOUT a Google API key:
-/// OpenStreetMap tiles via flutter_map (satellite layer: Esri World Imagery,
-/// with attribution). Floating rounded search bar, category chips, worker
+/// OpenStreetMap standard tiles via flutter_map (free pilot/light use, with
+/// visible attribution; see docs/FREE_MAP_LOCATION.md). Floating rounded
+/// search bar, category chips, worker
 /// pins with price labels, tap-a-pin bottom-sheet card, draggable nearby
 /// list synced with the markers, my-location button and zoom controls.
 ///
@@ -46,14 +48,6 @@ class MapSearchScreen extends ConsumerStatefulWidget {
   ConsumerState<MapSearchScreen> createState() => _MapSearchState();
 }
 
-/// Pale Google-Maps-like basemap without an API key: CARTO Voyager raster
-/// tiles (OpenStreetMap data). Attribution "© OpenStreetMap contributors
-/// © CARTO" is shown on the map, per CARTO basemap terms; satellite layer
-/// is Esri World Imagery with its own attribution.
-const _osmTiles =
-    'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
-const _esriTiles =
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const _defaultCentre = LatLng(31.4697, 74.2728); // Johar Town, Lahore
 
 class _MapSearchState extends ConsumerState<MapSearchScreen> {
@@ -63,7 +57,8 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
   bool _showSuggestions = false;
   String _cat = 'All';
   String _query = '';
-  bool _satellite = false;
+  LatLng? _myPosition; // set only after a successful GPS fix
+  bool _locating = false;
   String? _selectedId;
   LatLng _centre = _defaultCentre;
   double _zoom = 13.5;
@@ -109,7 +104,11 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
       );
 
   bool get _filtersActive =>
-      _cat != 'All' || _query.isNotEmpty || _availableOnly || _topRated || _budget;
+      _cat != 'All' ||
+      _query.isNotEmpty ||
+      _availableOnly ||
+      _topRated ||
+      _budget;
 
   void _clearFilters() => setState(() {
         _cat = 'All';
@@ -118,41 +117,47 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
         _availableOnly = _topRated = _budget = false;
       });
 
+  /// One-shot current location: no background/continuous tracking, and the
+  /// fix stays on-device (it only recentres this map). Every failure keeps
+  /// the manual fallback — search, pan and zoom keep working.
   Future<void> _myLocation() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'Location services are off. Search for an area on the map instead.')));
+    if (_locating) return;
+    setState(() => _locating = true);
+    void show(CurrentLocationOutcome outcome) {
+      final message = currentLocationMessage(outcome,
+          manualFallback: 'Search for an area on the map instead.');
+      if (message != null && mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
-      return;
     }
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'Location permission is off. Search for an area on the map instead.')));
-      }
-      return;
-    }
+
     try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      var perm = await Geolocator.checkPermission();
+      if (serviceEnabled && perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      final outcome = currentLocationOutcome(
+          serviceEnabled: serviceEnabled, permission: perm);
+      if (outcome != CurrentLocationOutcome.granted) {
+        show(outcome);
+        return;
+      }
       final pos = await Geolocator.getCurrentPosition(
           locationSettings:
               const LocationSettings(accuracy: LocationAccuracy.high));
       final ll = LatLng(pos.latitude, pos.longitude);
-      setState(() => _centre = ll);
+      if (!mounted) return;
+      setState(() {
+        _myPosition = ll;
+        _centre = ll;
+      });
       _map.move(ll, 15);
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('GPS location not found. Move the map to look around.')));
-      }
+      show(CurrentLocationOutcome.failure);
+    } finally {
+      if (mounted) setState(() => _locating = false);
     }
   }
 
@@ -327,10 +332,9 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
             children: [
               if (widget.showTiles)
                 TileLayer(
-                  urlTemplate: _satellite ? _esriTiles : _osmTiles,
-                  userAgentPackageName: 'pk.hunarnearme.hunar_near_me',
-                  subdomains: const ['a', 'b', 'c', 'd'],
-                  maxNativeZoom: 20,
+                  urlTemplate: freeMapTileUrlTemplate,
+                  userAgentPackageName: freeMapUserAgentPackageName,
+                  maxNativeZoom: freeMapMaxNativeZoom,
                 )
               else
                 const ColoredBox(color: Color(0xFFE8F0E9)),
@@ -344,37 +348,15 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                     borderStrokeWidth: 1.5),
               ]),
               MarkerLayer(markers: [
-                // Blue my-location dot with white ring + soft accuracy halo
-                // (reference layout), no Google branding.
-                Marker(
-                  point: _centre,
-                  width: 76,
-                  height: 76,
-                  child: Stack(alignment: Alignment.center, children: [
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(colors: [
-                          const Color(0xFF1A73E8).withValues(alpha: 0.28),
-                          const Color(0xFF1A73E8).withValues(alpha: 0.05),
-                        ]),
-                      ),
-                    ),
-                    Container(
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                          color: const Color(0xFF1A73E8),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 3),
-                          boxShadow: const [
-                            BoxShadow(blurRadius: 6, color: Color(0x44000000))
-                          ]),
-                    ),
-                  ]),
-                ),
+                // Blue my-location dot, shown only after a successful fix
+                // at the reported position — never at the map centre.
+                if (showCurrentLocationMarker(_myPosition))
+                  Marker(
+                    point: _myPosition!,
+                    width: 76,
+                    height: 76,
+                    child: const CurrentLocationMarker(),
+                  ),
                 for (final w in workers)
                   if (w.lat != 0 || w.lng != 0)
                     Marker(
@@ -485,11 +467,10 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                     ),
                     for (final (name, icon) in [
                       ('All', Icons.grid_view),
-                      for (final name in (ref
-                                  .watch(categoriesProvider)
-                                  .valueOrNull ??
-                              const <String>[])
-                          .take(12))
+                      for (final name
+                          in (ref.watch(categoriesProvider).valueOrNull ??
+                                  const <String>[])
+                              .take(12))
                         (name, Icons.handyman_outlined),
                       if ((ref.watch(categoriesProvider).valueOrNull ??
                               const <String>[])
@@ -572,24 +553,13 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
             ]),
           ),
         ),
-        // Layers: white circular button top-right below the chips
-        // (reference layout), zoom card under it.
+        // Zoom card top-right below the chips. (No satellite/layers toggle:
+        // the free OSM tile layer is the only basemap — see
+        // docs/FREE_MAP_LOCATION.md.)
         Positioned(
           right: 14,
           top: MediaQuery.of(context).padding.top + 122,
           child: Column(children: [
-            Material(
-              elevation: 3,
-              shape: const CircleBorder(),
-              color: Colors.white,
-              child: IconButton(
-                  icon: Icon(
-                      _satellite ? Icons.map_outlined : Icons.layers_outlined,
-                      color: AppColors.text),
-                  tooltip: _satellite ? 'Map view' : 'Satellite view',
-                  onPressed: () => setState(() => _satellite = !_satellite)),
-            ),
-            const SizedBox(height: 10),
             Material(
               elevation: 3,
               borderRadius: BorderRadius.circular(12),
@@ -611,7 +581,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
           ]),
         ),
         // Right FAB stack above the sheet peek (reference layout): white
-        // compass/re-centre rounded square, larger teal directions-style
+        // current-location rounded square, larger teal directions-style
         // action below it (Hunar: request a service).
         Positioned(
           right: 14,
@@ -623,9 +593,10 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
               color: Colors.white,
               child: IconButton(
                 iconSize: 28,
-                icon: const Icon(Icons.explore_outlined, color: AppColors.text),
-                tooltip: 'My location · Re-centre',
-                onPressed: _myLocation,
+                icon: CurrentLocationIcon(
+                    loading: _locating, color: AppColors.text),
+                tooltip: 'Current location',
+                onPressed: _locating ? null : _myLocation,
               ),
             ),
             const SizedBox(height: 12),
@@ -653,12 +624,8 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
             decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.85),
                 borderRadius: BorderRadius.circular(6)),
-            child: Text(
-                _satellite
-                    ? 'Imagery © Esri, Maxar, Earthstar Geographics'
-                    : '© OpenStreetMap contributors © CARTO',
-                style: const TextStyle(
-                    fontSize: 10, color: AppColors.textSecondary)),
+            child: const Text(freeMapAttribution,
+                style: TextStyle(fontSize: 10, color: AppColors.textSecondary)),
           ),
         ),
         if (_showSuggestions)
