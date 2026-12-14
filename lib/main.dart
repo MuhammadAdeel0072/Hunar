@@ -117,8 +117,12 @@ class HunarApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
         // Task-switcher title follows the admin-set name; the
-        // private Admin build keeps its own label.
-        title: kAdminBuild ? appLabel : ref.watch(appNameProvider),
+        // private Admin APK keeps its own label. The web build ships
+        // with Admin included but is still the public app, so it
+        // keeps the public name in the browser tab.
+        title: (kAdminBuild && !kIsWeb)
+            ? appLabel
+            : ref.watch(appNameProvider),
         debugShowCheckedModeBanner: false,
         locale: const Locale('en'),
         supportedLocales: const [Locale('en')],
