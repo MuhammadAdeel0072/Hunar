@@ -190,6 +190,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       // Live categories from Firestore, not only the bundled list.
       expect(find.text('Solar Panel'), findsOneWidget);
+      // Home discovery header/categories push the worker section below
+      // the 360x740 fold (lazy ListView); scroll it into view first.
+      await tester.scrollUntilVisible(find.text('No live workers yet'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
       expect(find.text('No live workers yet'), findsOneWidget);
       expect(
           find.textContaining('connected to the live server'), findsOneWidget);
@@ -218,6 +223,10 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+          find.text('Live workers could not be loaded'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
       expect(find.text('Live workers could not be loaded'), findsOneWidget);
       expect(find.text('Code: timeout'), findsOneWidget);
       expect(find.text('No live workers yet'), findsNothing);
@@ -240,6 +249,10 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+          find.text('Live workers could not be loaded'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
       expect(find.text('Live workers could not be loaded'), findsOneWidget);
       expect(find.text('Code: permission-denied'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Demo workers'), 220,
@@ -258,6 +271,9 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(find.text('Real Busy Worker'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
       expect(find.text('Real Busy Worker'), findsOneWidget);
       expect(find.text('Busy'), findsOneWidget);
       expect(find.text('Demo workers'), findsNothing);

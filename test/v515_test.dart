@@ -18,6 +18,29 @@ void _phoneSize(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+/// Decode the logo + category icons before the golden capture so the
+/// image does not depend on asset-cache state / host speed (the same
+/// screen rendered with blank icon boxes when captured uncached).
+Future<void> _precacheHomeAssets(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    final context = tester.element(find.byType(MaterialApp));
+    for (final asset in const [
+      'assets/logo/hunar_logo.png',
+      'assets/images/cat_electrician.png',
+      'assets/images/cat_plumber.png',
+      'assets/images/cat_acrepair.png',
+      'assets/images/cat_mechanic.png',
+      'assets/images/cat_painter.png',
+      'assets/images/cat_carpenter.png',
+      'assets/images/cat_cleaning.png',
+      'assets/images/cat_tutor.png',
+    ]) {
+      await precacheImage(AssetImage(asset), context);
+    }
+  });
+  await tester.pump();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -53,7 +76,15 @@ void main() {
           const ProviderScope(child: MaterialApp(home: HomeScreen())));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      // Home discovery header/categories push this section below the
+      // 360x740 fold (lazy ListView); scroll it into view first.
+      await tester.scrollUntilVisible(find.text('Top rated near you'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
       expect(find.text('Top rated near you'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Bilal Hussain'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
       expect(find.text('Bilal Hussain'), findsOneWidget);
       expect(find.text('Demo'), findsWidgets);
       expect(tester.takeException(), isNull);
@@ -281,6 +312,7 @@ void main() {
           const ProviderScope(child: MaterialApp(home: HomeScreen())));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await _precacheHomeAssets(tester);
       await expectLater(find.byType(HomeScreen),
           matchesGoldenFile('goldens/v515_home_360.png'));
     });

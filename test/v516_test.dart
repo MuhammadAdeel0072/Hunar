@@ -20,6 +20,29 @@ void _phoneSize(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+/// Decode the logo + category icons before the golden capture so the
+/// image does not depend on asset-cache state / host speed (the same
+/// screen rendered with blank icon boxes when captured uncached).
+Future<void> _precacheHomeAssets(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    final context = tester.element(find.byType(MaterialApp));
+    for (final asset in const [
+      'assets/logo/hunar_logo.png',
+      'assets/images/cat_electrician.png',
+      'assets/images/cat_plumber.png',
+      'assets/images/cat_acrepair.png',
+      'assets/images/cat_mechanic.png',
+      'assets/images/cat_painter.png',
+      'assets/images/cat_carpenter.png',
+      'assets/images/cat_cleaning.png',
+      'assets/images/cat_tutor.png',
+    ]) {
+      await precacheImage(AssetImage(asset), context);
+    }
+  });
+  await tester.pump();
+}
+
 Widget _app(Widget home) => ProviderScope(
       child: MaterialApp(theme: buildTheme(), home: home),
     );
@@ -125,6 +148,7 @@ void main() {
       await tester.pumpWidget(_app(const HomeScreen()));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await _precacheHomeAssets(tester);
       expect(tester.takeException(), isNull);
       await expectLater(find.byType(HomeScreen),
           matchesGoldenFile('goldens/v516_home_360.png'));
