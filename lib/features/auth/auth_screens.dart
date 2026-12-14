@@ -145,6 +145,66 @@ class ChooseServiceScreen extends ConsumerStatefulWidget {
 
 class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
   final _picked = <String>{};
+
+  Widget _categoryCard(Category category) {
+    final selected = _picked.contains(category.name);
+    final radius = BorderRadius.circular(16);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: category.name,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('service-category-${category.name}'),
+          borderRadius: radius,
+          onTap: () => setState(() => selected
+              ? _picked.remove(category.name)
+              : _picked.add(category.name)),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            decoration: BoxDecoration(
+                color: selected ? AppColors.tint : Colors.white,
+                borderRadius: radius,
+                border: Border.all(
+                    color: selected ? AppColors.primary : AppColors.border,
+                    width: selected ? 2 : 1)),
+            child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Stack(children: [
+                    Image.asset(category.asset, width: 60, height: 60),
+                    if (selected)
+                      const Positioned(
+                        top: 0,
+                        right: 0,
+                        child: Icon(Icons.check_circle_rounded,
+                            size: 20, color: AppColors.primary),
+                      ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(category.name,
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                            color: selected
+                                ? AppColors.primaryPressed
+                                : AppColors.text)),
+                  ),
+                ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -164,13 +224,33 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Choose Service Type',
-                style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primaryPressed)),
-            const Text('Select the service you need',
-                style: TextStyle(color: AppColors.textSecondary)),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text('Choose Service Type',
+                        style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryPressed)),
+                    Text('Select the service you need',
+                        style: TextStyle(color: AppColors.textSecondary)),
+                  ])),
+              if (_picked.isNotEmpty)
+                Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                        color: AppColors.tint,
+                        borderRadius: BorderRadius.circular(999)),
+                    child: Text('${_picked.length} selected',
+                        style: const TextStyle(
+                            color: AppColors.primaryPressed,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700))),
+            ]),
             const SizedBox(height: 12),
             Expanded(
               child: GridView.count(
@@ -179,32 +259,8 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 crossAxisSpacing: 10,
                 childAspectRatio: 0.92,
                 children: [
-                  for (final c in fallbackCategories)
-                    GestureDetector(
-                      onTap: () => setState(() => _picked.contains(c.name)
-                          ? _picked.remove(c.name)
-                          : _picked.add(c.name)),
-                      child: Container(
-                        decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                                color: _picked.contains(c.name)
-                                    ? AppColors.primary
-                                    : AppColors.border,
-                                width: _picked.contains(c.name) ? 2 : 1)),
-                        child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Image.asset(c.asset, width: 60, height: 60),
-                              const SizedBox(height: 6),
-                              Text(c.name,
-                                  style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500)),
-                            ]),
-                      ),
-                    ),
+                  for (final category in fallbackCategories)
+                    _categoryCard(category),
                 ],
               ),
             ),

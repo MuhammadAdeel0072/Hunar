@@ -27,6 +27,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Service cards show selection feedback and selected count',
+      (WidgetTester tester) async {
+    _phoneSize(tester);
+    await tester.pumpWidget(const ProviderScope(
+        child: MaterialApp(home: ChooseServiceScreen())));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+        find.byKey(const ValueKey('service-category-Electrician')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Register screen fits 360x740 without overflow',
       (WidgetTester tester) async {
     _phoneSize(tester);
