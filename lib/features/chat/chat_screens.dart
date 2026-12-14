@@ -997,8 +997,9 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       // Flag the thread so it appears in the admin reported-chats
       // queue (rules allow participants to set `reported`).
       await _chatRef.update({'reported': true}).catchError((_) {});
-      if (mounted)
+      if (mounted) {
         _snack(context, 'Report sent. The admin team will review it.');
+      }
     } catch (e) {
       if (mounted) _snack(context, chatErrorMessage(e));
     }

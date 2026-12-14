@@ -118,13 +118,22 @@ export const approveWorker = onCall(async (req) => {
   if (!["under_review", "pending"].includes(w.status)) {
     throw new HttpsError("failed-precondition", `Worker is not awaiting approval (status: ${w.status ?? "unknown"})`);
   }
-  // FR-FEE-06: approval needs a verified fee unless an admin has explicitly
-  // set feeRequired=false (zero-fee pilot/promotion, FR-FEE-02). A missing
-  // feeRequired counts as required, so an incomplete record cannot slip past.
-  if (w.feeRequired !== false && w.feeStatus !== "verified") throw new HttpsError("failed-precondition", "Fee not verified");
-  await ref.update({ status: "approved", approvedAt: FieldValue.serverTimestamp() });
-  await audit(req, "worker.approve", { workerId: id });
-  return { ok: true };
+  // v5.1.10 (owner change): payment never blocks approval. Approving
+  // with an unverified fee records the override on the worker
+  // document and in the audit log; feeStatus itself never moves
+  // here, so an override cannot fake a paid fee.
+  const feeOverride = w.feeRequired !== false && w.feeStatus !== "verified";
+  const feeStatusAtApproval = typeof w.feeStatus === "string" ? w.feeStatus : "unpaid";
+  await ref.update({
+    status: "approved",
+    approvedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+    feeOverride,
+    feeStatusAtApproval,
+    approvedBy: req.auth!.uid,
+  });
+  await audit(req, "worker.approve", { workerId: id, feeOverride, feeStatusAtApproval });
+  return { ok: true, feeOverride, feeStatusAtApproval };
 });
 
 export const rejectWorker = onCall(async (req) => {

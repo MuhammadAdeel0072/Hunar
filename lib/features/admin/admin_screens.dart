@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/data/journey_logic.dart'
+    show approvalNeedsFeeOverride, feeStatusInfo, paymentStatusInfo;
 import '../../core/demo/demo_store.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -413,16 +415,43 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           .contains(_q.toLowerCase());
 
   Future<void> _approve(Map<String, dynamic> m, bool isDemo) async {
+    // v5.1.10: payment never blocks approval. An unverified fee
+    // needs an explicit "Approve anyway" confirmation, and the
+    // override is audit-logged with the fee state.
+    final fee = feeStatusInfo(m);
+    final override = approvalNeedsFeeOverride(m);
+    if (override) {
+      final ok = await confirmAdminAction(context,
+          title: 'Approve anyway?',
+          body: '${adminStr(m, 'displayName', 'This worker')} has not '
+              'paid the verified registration fee yet '
+              '(fee: ${fee.label.toLowerCase()}). Approving now lets '
+              'them work; the fee stays ${fee.label.toLowerCase()} '
+              'until it is verified, and this override is recorded '
+              'in the audit log.',
+          confirmLabel: 'Approve anyway');
+      if (!ok || !mounted) return;
+    }
     if (isDemo) {
       DemoStore.instance
           .decideQueueItem(adminQueueApprovals, '${m['id']}', 'approved');
-      adminSnack(context, 'Demo: ${adminStr(m, 'displayName')} approved.');
+      adminSnack(
+          context,
+          override
+              ? 'Demo: ${adminStr(m, 'displayName')} approved anyway '
+                  '(fee ${fee.label.toLowerCase()}).'
+              : 'Demo: ${adminStr(m, 'displayName')} approved.');
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hidden.add('${m['id']}'));
     final ok = await adminCall(context, 'approveWorker', {'workerId': m['id']},
-        doneMessage: 'Worker approved.');
+        doneMessage: override ? 'Worker approved anyway.' : 'Worker approved.',
+        auditDetails: {
+          'workerId': '${m['id']}',
+          'feeOverride': override,
+          'feeStatusAtApproval': '${m['feeStatus'] ?? 'unpaid'}',
+        });
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
@@ -472,12 +501,16 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                       '${adminStr(m, 'mainTrade')} • ${adminStr(m, 'areaLabel')}',
                       style: const TextStyle(
                           fontSize: 12, color: AppColors.textSecondary)),
-                  if (adminStr(m, 'feeStatus').isNotEmpty)
-                    Text('Fee: ${adminStr(m, 'feeStatus')}',
-                        style: const TextStyle(fontSize: 12)),
                 ])),
             const AdminStatusChip('under_review'),
           ]),
+          // Fee state is always visible before deciding (v5.1.10):
+          // Paid / Pending / Unpaid, amount, method and date when a
+          // payment exists.
+          if (isDemo)
+            AdminFeeStatusLine(worker: m)
+          else
+            AdminWorkerFeeLine(worker: m),
           if (isDemo && adminStr(m, 'email').isNotEmpty)
             AdminVerifiedLine(
                 icon: Icons.email_outlined,
@@ -495,7 +528,9 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                 child: FilledButton.icon(
                     icon: const Icon(Icons.check, size: 18),
                     onPressed: () => _approve(m, isDemo),
-                    label: const Text('Approve'))),
+                    label: Text(approvalNeedsFeeOverride(m)
+                        ? 'Approve anyway'
+                        : 'Approve'))),
             const SizedBox(width: 10),
             Expanded(
                 child: OutlinedButton.icon(
@@ -526,10 +561,16 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           ]),
         ),
         if (rows.isEmpty)
-          const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('No applications to review.',
-                  textAlign: TextAlign.center)),
+          Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(children: [
+                const Text('No applications to review.',
+                    textAlign: TextAlign.center),
+                if (_q.isNotEmpty)
+                  TextButton(
+                      onPressed: () => setState(() => _q = ''),
+                      child: const Text('Clear search')),
+              ])),
         for (final m in rows)
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -629,7 +670,11 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hidden.add('${m['id']}'));
     final ok = await adminCall(context, 'verifyPayment', {'paymentId': m['id']},
-        doneMessage: 'Payment verified.');
+        doneMessage: 'Payment verified.',
+        auditDetails: {
+          'paymentId': '${m['id']}',
+          'workerId': '${m['workerId'] ?? ''}'
+        });
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
@@ -647,7 +692,11 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     setState(() => _hidden.add('${m['id']}'));
     final ok = await adminCall(
         context, 'rejectPayment', {'paymentId': m['id'], 'reason': reason},
-        doneMessage: 'Payment rejected.');
+        doneMessage: 'Payment rejected.',
+        auditDetails: {
+          'paymentId': '${m['id']}',
+          'workerId': '${m['workerId'] ?? ''}'
+        });
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
@@ -677,6 +726,15 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
             Text(fmtAdminDate(m['createdAt']),
                 style: const TextStyle(
                     fontSize: 12, color: AppColors.textSecondary)),
+          AdminPaymentStatusLine(
+              info: paymentStatusInfo(isDemo ? {...m, 'simulated': true} : m)),
+          if (isDemo)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('Simulated demo payment — no real money moved.',
+                  style:
+                      TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+            ),
           if (evidence.isNotEmpty) ...[
             const SizedBox(height: 6),
             const Text('Payment evidence:',
@@ -727,10 +785,16 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
           ]),
         ),
         if (rows.isEmpty)
-          const Padding(
-              padding: EdgeInsets.all(24),
-              child:
-                  Text('No payments to review.', textAlign: TextAlign.center)),
+          Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(children: [
+                const Text('No payments to review.',
+                    textAlign: TextAlign.center),
+                if (_q.isNotEmpty)
+                  TextButton(
+                      onPressed: () => setState(() => _q = ''),
+                      child: const Text('Clear search')),
+              ])),
         for (final m in rows)
           Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),

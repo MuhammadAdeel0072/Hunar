@@ -439,11 +439,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Bilal Hussain'), findsOneWidget);
       expect(find.text('Demo'), findsWidgets);
-      await tester.scrollUntilVisible(find.text('Approve').first, 120,
+      // Bilal's fee is pending, so approval is "Approve anyway"
+      // with a confirmation dialog (v5.1.10).
+      expect(find.text('Pending'), findsWidgets);
+      await tester.scrollUntilVisible(find.text('Approve anyway').first, 120,
           scrollable: find.byType(Scrollable).first);
-      await tester.ensureVisible(find.text('Approve').first);
+      await tester.ensureVisible(find.text('Approve anyway').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Approve').first);
+      await tester.tap(find.text('Approve anyway').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Approve anyway?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve anyway'));
       await tester.pumpAndSettle();
       expect(find.text('Bilal Hussain'), findsNothing);
       expect(find.textContaining('Demo:'), findsWidgets);
@@ -456,9 +462,11 @@ void main() {
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: AdminPaymentsScreen())));
       await tester.pumpAndSettle();
-      expect(find.textContaining('EP-88231'), findsOneWidget);
+      expect(find.textContaining('EP-88231'), findsWidgets);
       await tester.scrollUntilVisible(find.text('Verify').first, 120,
           scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(find.text('Verify').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Verify').first);
       await tester.pumpAndSettle();
       expect(find.textContaining('EP-88231'), findsNothing);

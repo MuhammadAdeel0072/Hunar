@@ -16,12 +16,185 @@ import 'dart:math' as math;
 bool workerVisibleToCustomers(Map<String, dynamic> worker) =>
     worker['status'] == 'approved' && worker['available'] == true;
 
-/// Approval gate (FR-FEE-06): an admin may approve only when the
-/// registration fee is verified, unless the fee was explicitly waived
-/// (`feeRequired == false`). Mirrored in firestore.rules.
+/// Approval (v5.1.10, owner change request): payment never blocks
+/// approval. An application awaiting review may always be approved;
+/// when the fee is not verified the admin confirms "Approve anyway"
+/// and the override is recorded on the worker document and in the
+/// audit log (see [approvalNeedsFeeOverride] / [approveWorkerFields]).
+/// Mirrored in firestore.rules and the approveWorker function.
 bool workerApprovable(Map<String, dynamic> worker) =>
-    (worker['status'] == 'under_review' || worker['status'] == 'pending') &&
-    (worker['feeRequired'] == false || worker['feeStatus'] == 'verified');
+    worker['status'] == 'under_review' || worker['status'] == 'pending';
+
+/// Registration-fee state shown to the admin (approval + fee review)
+/// and to the worker (own dashboard/profile). [kind] is one of
+/// paid / pending / unpaid / rejected / waived; [label] is the plain
+/// English chip text. Amount/method/reference/date come from the
+/// latest feePayments document when available, else from fee fields
+/// mirrored on the worker row (demo rows). A simulated/demo payment
+/// is always labelled simulated, never presented as real money.
+class FeeStatusInfo {
+  const FeeStatusInfo({
+    required this.kind,
+    required this.label,
+    this.amount,
+    this.method = '',
+    this.reference = '',
+    this.date,
+    this.simulated = false,
+  });
+
+  final String kind;
+  final String label;
+  final num? amount;
+  final String method;
+  final String reference;
+
+  /// Raw date value (Firestore Timestamp, DateTime, epoch or ISO
+  /// string); formatting stays with the UI layer.
+  final Object? date;
+  final bool simulated;
+
+  /// Fee settled (verified) or explicitly waived: plain "Approve".
+  bool get isSettled => kind == 'paid' || kind == 'waived';
+
+  /// Approving now would override an unverified fee.
+  bool get needsOverride => !isSettled;
+}
+
+bool _looksSimulated(Map<String, dynamic>? m) {
+  if (m == null) return false;
+  if (m['simulated'] == true || m['isDemo'] == true) return true;
+  final method = '${m['method'] ?? ''}'.toLowerCase();
+  return method.contains('demo') || method.contains('simulat');
+}
+
+/// Fee state for a worker row, enriched with the latest payment
+/// document when the caller could read one.
+FeeStatusInfo feeStatusInfo(Map<String, dynamic> worker,
+    {Map<String, dynamic>? payment}) {
+  final amount = (payment?['amount'] as num?) ??
+      (worker['feeAmount'] as num?) ??
+      (worker['amount'] as num?);
+  final method = '${payment?['method'] ?? worker['feeMethod'] ?? ''}'.trim();
+  final reference =
+      '${payment?['reference'] ?? worker['feeReference'] ?? ''}'.trim();
+  final date = payment?['createdAt'] ??
+      payment?['submittedAt'] ??
+      worker['feeSubmittedAt'] ??
+      worker['feePaidAt'];
+  final simulated = _looksSimulated(payment) || _looksSimulated(worker);
+  FeeStatusInfo make(String kind, String label) => FeeStatusInfo(
+      kind: kind,
+      label: label,
+      amount: amount,
+      method: method,
+      reference: reference,
+      date: date,
+      simulated: simulated);
+  if (worker['feeRequired'] == false) return make('waived', 'Fee waived');
+  // A verified payment document settles the fee even if the worker
+  // row has not caught up; a rejected latest payment does not undo
+  // an already-verified fee.
+  final fee = '${worker['feeStatus'] ?? ''}'.trim().toLowerCase();
+  if (fee == 'verified' || payment?['status'] == 'verified') {
+    return make('paid', 'Paid');
+  }
+  if (fee == 'pending' || payment?['status'] == 'pending') {
+    return make('pending', 'Pending');
+  }
+  if (fee == 'rejected' || payment?['status'] == 'rejected') {
+    return make('rejected', 'Payment rejected');
+  }
+  return make('unpaid', 'Unpaid');
+}
+
+/// Fee state for one feePayments row (fee review queue).
+FeeStatusInfo paymentStatusInfo(Map<String, dynamic> payment) => feeStatusInfo(
+      {'feeStatus': payment['status']},
+      payment: payment,
+    );
+
+/// True when approving this worker overrides an unverified fee, so
+/// the UI must ask "Approve anyway?" and audit the override.
+bool approvalNeedsFeeOverride(Map<String, dynamic> worker) =>
+    workerApprovable(worker) && feeStatusInfo(worker).needsOverride;
+
+/// Worker-document fields written on approval. The fee state at
+/// approval time is kept on the document so the override stays
+/// visible afterwards (the fee itself is never marked paid).
+/// [approvedAt]/[updatedAt] pass through (server timestamps in the
+/// app, plain values in tests).
+Map<String, dynamic> approveWorkerFields(
+  Map<String, dynamic> worker, {
+  required Object approvedAt,
+  required Object updatedAt,
+  String? approvedBy,
+}) {
+  final fee = feeStatusInfo(worker);
+  return {
+    'status': 'approved',
+    'approvedAt': approvedAt,
+    'updatedAt': updatedAt,
+    'feeOverride': fee.needsOverride,
+    'feeStatusAtApproval': '${worker['feeStatus'] ?? 'unpaid'}',
+    if (approvedBy != null && approvedBy.isNotEmpty) 'approvedBy': approvedBy,
+  };
+}
+
+// ---------------------------------------------------------- role label
+
+/// Profile role label logic (v5.1.10):
+///
+/// * A privileged (owner/admin-claim) account in the private build
+///   always reads as that privileged role on its profile, even
+///   though its public profile document carries a customer/worker
+///   role. The label itself is passed in by the caller from behind
+///   the build-flavour guard, so no privileged wording is compiled
+///   into the public build.
+/// * Otherwise the current mode wins when the account holds that
+///   role: worker mode/profile reads "Worker", customer mode reads
+///   "Customer" (one account may hold both roles).
+/// * With no usable mode, a worker-only account reads "Worker";
+///   everyone else reads "Customer".
+String profileRoleLabel({
+  required Iterable<Object?> roles,
+  String? mode,
+  bool isPrivilegedAccount = false,
+  String? privilegedLabel,
+}) {
+  if (isPrivilegedAccount &&
+      privilegedLabel != null &&
+      privilegedLabel.isNotEmpty) {
+    return privilegedLabel;
+  }
+  final held = roles.map((r) => '$r'.trim().toLowerCase()).toSet();
+  final m = mode?.trim().toLowerCase();
+  if (m == 'worker' && held.contains('worker')) return 'Worker';
+  if (m == 'customer' && held.contains('customer')) return 'Customer';
+  if (held.contains('worker') && !held.contains('customer')) {
+    return 'Worker';
+  }
+  return 'Customer';
+}
+
+/// Plain English label for a stored status value, so raw codes such
+/// as `under_review` / `on_the_way` never reach the screen.
+String statusLabel(Object? status) {
+  final s = '${status ?? ''}'.trim().toLowerCase();
+  return switch (s) {
+    '' => '',
+    'under_review' => 'Under review',
+    'on_the_way' => 'On the way',
+    'in_progress' => 'In progress',
+    'no_show' => 'No show',
+    'done_by_worker' => 'Done by worker',
+    _ => s
+        .replaceAll('_', ' ')
+        .split(' ')
+        .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' '),
+  };
+}
 
 double haversineKm(double lat1, double lng1, double lat2, double lng2) {
   const r = 6371.0;

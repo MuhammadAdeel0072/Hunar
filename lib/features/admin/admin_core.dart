@@ -7,8 +7,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_config.dart';
 import '../../core/data/journey_logic.dart'
-    show notificationDocShape, workerApprovable;
+    show
+        FeeStatusInfo,
+        approveWorkerFields,
+        feeStatusInfo,
+        notificationDocShape,
+        statusLabel,
+        workerApprovable;
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -154,7 +161,7 @@ Future<void> auditAdmin(String action,
       'action': action,
       'actorId': FirebaseAuth.instance.currentUser?.uid,
       'actorEmail': FirebaseAuth.instance.currentUser?.email,
-      'appVersion': '5.1.9',
+      'appVersion': AppConfig.appVersion,
       ...details,
       'createdAt': FieldValue.serverTimestamp(),
     });
@@ -287,18 +294,22 @@ Future<Map<String, dynamic>> adminDirectAction(
               'not-found', 'Worker not found.\nCode: not-found');
         }
         if (!workerApprovable(w)) {
-          throw AdminCallException(
-              'failed-precondition',
-              (w['status'] == 'under_review' || w['status'] == 'pending')
-                  ? 'Fee not verified yet. Verify the registration fee first, then approve.\nCode: failed-precondition'
-                  : 'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).\nCode: failed-precondition');
+          throw AdminCallException('failed-precondition',
+              'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).\nCode: failed-precondition');
         }
-        await ref.update({
-          'status': 'approved',
-          'approvedAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-        return {'ok': true};
+        // v5.1.10: an unverified fee never blocks approval. The
+        // override is recorded on the worker document (feeOverride +
+        // fee state at approval) and audit-logged by the caller.
+        final fields = approveWorkerFields(w,
+            approvedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+            approvedBy: me);
+        await ref.update(fields);
+        return {
+          'ok': true,
+          'feeOverride': fields['feeOverride'],
+          'feeStatusAtApproval': fields['feeStatusAtApproval'],
+        };
       case 'rejectWorker':
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
@@ -560,10 +571,18 @@ Future<Map<String, dynamic>> adminCallableOrDirect(
 /// error and returns whether it succeeded.
 Future<bool> adminCall(
     BuildContext context, String fn, Map<String, dynamic> data,
-    {String doneMessage = 'Done'}) async {
+    {String doneMessage = 'Done',
+    Map<String, dynamic> auditDetails = const {}}) async {
   try {
     final res = await adminCallableOrDirect(fn, data);
-    await auditAdmin(fn);
+    await auditAdmin(fn, {
+      ...auditDetails,
+      // The direct path reports the fee override it just recorded;
+      // keep it in the audit entry even if the caller did not.
+      if (res['feeOverride'] != null) 'feeOverride': res['feeOverride'],
+      if (res['feeStatusAtApproval'] != null)
+        'feeStatusAtApproval': res['feeStatusAtApproval'],
+    });
     if (context.mounted) {
       final note = res['note'] as String?;
       adminSnack(context, note == null ? doneMessage : '$doneMessage $note');
@@ -1033,7 +1052,7 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
                       Row(children: [
                         Flexible(
                             child: _adminPill(Icons.shield_outlined,
-                                subtitle ?? AdminSession.role ?? 'Admin')),
+                                subtitle ?? adminRoleLabel(AdminSession.role))),
                         const SizedBox(width: 8),
                         Flexible(
                             child: _adminPill(
@@ -1273,25 +1292,34 @@ class AdminStatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = status.toLowerCase();
     final (bg, fg) = switch (s) {
-      'approved' || 'verified' || 'completed' || 'active' || 'resolved' => (
-          AppColors.tint,
-          AppColors.primaryPressed
-        ),
-      'pending' || 'under_review' || 'open' || 'booked' || 'offered' => (
-          const Color(0xFFFFF3D6),
-          const Color(0xFF9A6B00)
-        ),
-      'rejected' || 'suspended' || 'cancelled' || 'hidden' => (
-          const Color(0xFFFDECEA),
-          AppColors.danger
-        ),
+      'approved' ||
+      'verified' ||
+      'paid' ||
+      'fee waived' ||
+      'completed' ||
+      'active' ||
+      'resolved' =>
+        (AppColors.tint, AppColors.primaryPressed),
+      'pending' ||
+      'unpaid' ||
+      'under_review' ||
+      'open' ||
+      'booked' ||
+      'offered' =>
+        (const Color(0xFFFFF3D6), const Color(0xFF9A6B00)),
+      'rejected' ||
+      'payment rejected' ||
+      'suspended' ||
+      'cancelled' ||
+      'hidden' =>
+        (const Color(0xFFFDECEA), AppColors.danger),
       _ => (const Color(0xFFEEF2F7), AppColors.textSecondary),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration:
           BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
-      child: Text(status.replaceAll('_', ' '),
+      child: Text(statusLabel(status),
           style:
               TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
     );
@@ -1407,6 +1435,104 @@ class AdminModuleTile extends StatelessWidget {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => context.push(route),
         ),
+      );
+}
+
+/// Plain profile/header label for an admin claim role: the owner
+/// reads "Admin", never the raw claim value (`superAdmin`).
+String adminRoleLabel(String? role) => switch (role) {
+      null || '' => 'Admin',
+      'superAdmin' => 'Admin',
+      _ => statusLabel(
+          role.replaceAllMapped(RegExp(r'(?<=[a-z])(?=[A-Z])'), (_) => ' ')),
+    };
+
+/// Registration-fee state for one worker, always visible to the
+/// admin: Paid / Pending / Unpaid / Payment rejected / Fee waived,
+/// with amount, method, reference and date when a payment exists.
+/// Simulated/demo payments are labelled simulated.
+class AdminFeeStatusLine extends StatelessWidget {
+  const AdminFeeStatusLine({super.key, required this.worker, this.payment});
+  final Map<String, dynamic> worker;
+  final Map<String, dynamic>? payment;
+
+  @override
+  Widget build(BuildContext context) {
+    final fee = feeStatusInfo(worker, payment: payment);
+    return _feeLine(fee);
+  }
+}
+
+/// Same line for a feePayments row (fee review queue).
+class AdminPaymentStatusLine extends StatelessWidget {
+  const AdminPaymentStatusLine({super.key, required this.info});
+  final FeeStatusInfo info;
+  @override
+  Widget build(BuildContext context) => _feeLine(info);
+}
+
+Widget _feeLine(FeeStatusInfo fee) {
+  final bits = <String>[
+    if (fee.amount != null) pkr(fee.amount!),
+    if (fee.method.isNotEmpty) fee.method,
+    if (fee.reference.isNotEmpty) 'Ref ${fee.reference}',
+    if (fmtAdminDate(fee.date).isNotEmpty) fmtAdminDate(fee.date),
+    if (fee.simulated) 'Simulated payment',
+  ];
+  return Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          const Text('Registration fee:',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          AdminStatusChip(fee.label),
+          if (bits.isNotEmpty)
+            Text(bits.join(' • '),
+                style: const TextStyle(
+                    fontSize: 12, color: AppColors.textSecondary)),
+        ]),
+  );
+}
+
+/// Fee line enriched with the worker's latest feePayments document
+/// (amount/method/date). Reading payments needs the payments
+/// module; without it the worker row's own fee state still shows,
+/// so the admin always sees Paid/Pending/Unpaid.
+class AdminWorkerFeeLine extends StatelessWidget {
+  const AdminWorkerFeeLine({super.key, required this.worker});
+  final Map<String, dynamic> worker;
+
+  Future<Map<String, dynamic>?> _latestPayment() async {
+    final uid = '${worker['id'] ?? ''}';
+    if (!adminBackendReady || uid.isEmpty) return null;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('feePayments')
+          .where('workerId', isEqualTo: uid)
+          .limit(10)
+          .get();
+      if (snap.docs.isEmpty) return null;
+      final rows = snap.docs.map((d) => {...d.data(), 'id': d.id}).toList()
+        ..sort((a, b) {
+          final da = parseAdminDate(a['createdAt']);
+          final db = parseAdminDate(b['createdAt']);
+          if (da == null || db == null) return 0;
+          return db.compareTo(da);
+        });
+      return rows.first;
+    } catch (_) {
+      return null; // no payments module: fee state still shows
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
+        future: _latestPayment(),
+        builder: (context, snap) =>
+            AdminFeeStatusLine(worker: worker, payment: snap.data),
       );
 }
 

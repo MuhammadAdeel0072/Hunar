@@ -156,6 +156,10 @@ List<AdminDemoRow> _seedPendingWorkers() => [
         'mobile': '+92 300 1234567',
         'phoneVerified': true,
         'feeStatus': 'pending',
+        'feeAmount': 500,
+        'feeMethod': 'EasyPaisa',
+        'feeReference': 'EP-88231',
+        'simulated': true,
       },
       {
         'id': 'demo-w2',
@@ -180,6 +184,10 @@ List<AdminDemoRow> _seedPendingWorkers() => [
         'mobile': '',
         'phoneVerified': false,
         'feeStatus': 'pending',
+        'feeAmount': 500,
+        'feeMethod': 'JazzCash',
+        'feeReference': 'JC-44190',
+        'simulated': true,
       },
     ];
 
@@ -202,6 +210,10 @@ List<AdminDemoRow> demoAllWorkers() => _withDecisionStatus(adminQueueWorkers, [
         'ratingAvg': 4.8,
         'reviewCount': 23,
         'available': true,
+        'feeStatus': 'verified',
+        'feeAmount': 500,
+        'feeMethod': 'EasyPaisa',
+        'simulated': true,
       },
       {
         'id': 'demo-w5',
@@ -212,6 +224,7 @@ List<AdminDemoRow> demoAllWorkers() => _withDecisionStatus(adminQueueWorkers, [
         'ratingAvg': 4.1,
         'reviewCount': 9,
         'available': false,
+        'feeStatus': 'unpaid',
       },
     ]);
 
@@ -223,6 +236,8 @@ List<AdminDemoRow> _seedPendingPayments() => [
         'method': 'EasyPaisa',
         'reference': 'EP-88231',
         'status': 'pending',
+        'workerId': 'demo-w1',
+        'simulated': true,
       },
       {
         'id': 'demo-p2',
@@ -231,6 +246,8 @@ List<AdminDemoRow> _seedPendingPayments() => [
         'method': 'JazzCash',
         'reference': 'JC-44190',
         'status': 'pending',
+        'workerId': 'demo-w3',
+        'simulated': true,
       },
     ];
 

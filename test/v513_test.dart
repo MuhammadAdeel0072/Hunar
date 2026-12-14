@@ -7,8 +7,7 @@ import 'package:hunar_near_me/features/auth/email_verification.dart';
 import 'package:hunar_near_me/features/auth/profile_sync.dart';
 import 'package:hunar_near_me/features/auth/verify_email_screen.dart';
 
-import 'dual_auth_test.dart'
-    show FakeEmailGateway, FakePhoneGateway, FakeProfileStore, Harness;
+import 'dual_auth_test.dart' show Harness;
 
 void main() {
   group('v5.1.3 verified-but-app-error fix', () {

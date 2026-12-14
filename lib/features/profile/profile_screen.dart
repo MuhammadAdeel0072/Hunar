@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_config.dart';
 import '../../core/build_flags.dart';
+import '../../core/data/journey_logic.dart' show profileRoleLabel;
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/connection_status.dart';
@@ -91,12 +92,26 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
     final user = FirebaseAuth.instance.currentUser!;
     final isAdmin =
         kAdminBuild && (claims?.valueOrNull?['adminRole'] as String?) != null;
+    // While the claim check is still running in the private build,
+    // show no role yet instead of flashing the public profile role
+    // ("customer") under the owner's name (v5.1.10).
+    final rolePending = kAdminBuild && (claims?.isLoading ?? false);
     {
       if (!_nameLoaded && m != null) {
         _name.text = m['name'] as String? ?? '';
         _nameLoaded = true;
       }
       final roles = (m?['roles'] as List?)?.cast<dynamic>() ?? const [];
+      // Own role, derived from the account: an admin-claim account
+      // in the private build reads "Admin" (the label literal sits
+      // behind the const build guard so it never reaches the public
+      // binary); otherwise customer mode / held roles decide.
+      final roleLabel = profileRoleLabel(
+        roles: roles,
+        mode: 'customer',
+        isPrivilegedAccount: isAdmin,
+        privilegedLabel: kAdminBuild ? 'Admin' : null,
+      );
       return ListView(padding: const EdgeInsets.all(16), children: [
         if (loadFailed) ...[
           // The signed-in account below is real, never demo: say plainly
@@ -140,11 +155,14 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                         fontSize: 19,
                         fontWeight: FontWeight.w700)),
                 const SizedBox(height: 3),
-                Text('$contact${roles.isEmpty ? '' : ' • ${roles.join(', ')}'}',
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white70)),
+                if (contact.isNotEmpty)
+                  Text(contact,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white70)),
+                const SizedBox(height: 8),
+                ProfileRoleChip(label: rolePending ? 'Account' : roleLabel),
               ]),
             );
           },
@@ -186,6 +204,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
           subtitle: const Text('Dashboard, requests and jobs'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () async {
+            final router = GoRouter.of(context);
             if (!roles.contains('worker')) {
               try {
                 await FirebaseFirestore.instance
@@ -197,7 +216,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
               } catch (e) {
                 logLoadError('become worker', e);
               }
-              if (context.mounted) context.push('/worker/profile');
+              router.push('/worker/profile');
             } else {
               context.go('/worker');
             }
@@ -294,7 +313,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
             leading: const Icon(Icons.admin_panel_settings_outlined,
                 color: AppColors.primary),
             title: const Text('Admin mode'),
-            subtitle: Text('Role: ${claims?.valueOrNull?['adminRole']}'),
+            subtitle: const Text('Role: Admin'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push('/admin'),
           )),
@@ -322,9 +341,10 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
             label: 'Logout',
             icon: Icons.logout,
             onPressed: () async {
+              final router = GoRouter.of(context);
               await ref.read(authRepoProvider).logout();
               ref.invalidate(adminClaimsProvider);
-              if (context.mounted) context.go('/');
+              router.go('/');
             }),
         const SizedBox(height: 14),
         const Center(
@@ -335,6 +355,26 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
       ]);
     }
   }
+}
+
+/// Role pill under the profile name/phone: Customer, Worker or
+/// (private build, admin-claim account) Admin. The label is derived
+/// by profileRoleLabel and passed in, so this public widget carries
+/// no privileged wording of its own.
+class ProfileRoleChip extends StatelessWidget {
+  const ProfileRoleChip({super.key, required this.label});
+  final String label;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+            color: Colors.white24, borderRadius: BorderRadius.circular(20)),
+        child: Text(label,
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700)),
+      );
 }
 
 /// Help & support (replaces the old generated-screen link; the

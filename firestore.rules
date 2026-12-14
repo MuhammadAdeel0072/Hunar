@@ -140,7 +140,8 @@ service cloud.firestore {
       // (FR-FEE-06 gate) or approve themselves.
       allow update: if signedIn() && request.auth.uid == uid
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
-                      'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
+                      'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt',
+                      'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
         && (request.resource.data.get('available', false) == false
             || resource.data.status == 'approved');
       // The only status moves a worker may make themselves: submit a draft
@@ -163,15 +164,25 @@ service cloud.firestore {
       // Admin approval without Cloud Functions (Spark plan: Functions
       // cannot deploy, so approval must not depend on them). Same
       // gates the approveWorker/rejectWorker functions enforce:
-      // approvals module, application awaiting review, and the fee
-      // verified unless explicitly waived (FR-FEE-06).
+      // approvals module and application awaiting review. Payment
+      // never blocks approval (v5.1.10 owner change): approving with
+      // an unverified fee records feeOverride=true plus the fee
+      // state at approval on the document, and the app audit-logs
+      // the override. feeStatus itself cannot move here, so an
+      // override can never fake a paid fee.
       allow update: if hasModule('approvals')
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'approvedAt', 'rejectReason', 'updatedAt'])
+             .hasOnly(['status', 'approvedAt', 'rejectReason', 'updatedAt',
+                       'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
         && ((resource.data.status in ['under_review', 'pending']
               && request.resource.data.status == 'approved'
-              && (resource.data.get('feeRequired', true) == false
-                  || resource.data.get('feeStatus', '') == 'verified'))
+              && request.resource.data.get('feeOverride', false)
+                   == (resource.data.get('feeRequired', true) != false
+                       && resource.data.get('feeStatus', '') != 'verified')
+              && request.resource.data.get('feeStatusAtApproval', '')
+                   == resource.data.get('feeStatus', 'unpaid')
+              && request.resource.data.get('approvedBy', '')
+                   == request.auth.uid)
             || (resource.data.status in ['under_review', 'pending', 'draft']
               && request.resource.data.status == 'rejected'
               && request.resource.data.get('rejectReason', '') is string

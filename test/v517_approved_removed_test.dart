@@ -123,11 +123,14 @@ void main() {
       await tester.pumpWidget(_app(const AdminApprovalsScreen()));
       await tester.pumpAndSettle();
       expect(find.text('Bilal Hussain'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Approve').first, 120,
+      // Fee pending: "Approve anyway" + confirmation (v5.1.10).
+      await tester.scrollUntilVisible(find.text('Approve anyway').first, 120,
           scrollable: find.byType(Scrollable).first);
-      await tester.ensureVisible(find.text('Approve').first);
+      await tester.ensureVisible(find.text('Approve anyway').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Approve').first);
+      await tester.tap(find.text('Approve anyway').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve anyway'));
       await tester.pumpAndSettle();
       expect(find.text('Bilal Hussain'), findsNothing);
       await _reopen(tester, const AdminApprovalsScreen());
@@ -142,15 +145,17 @@ void main() {
       _phoneSize(tester);
       await tester.pumpWidget(_app(const AdminPaymentsScreen()));
       await tester.pumpAndSettle();
-      expect(find.textContaining('EP-88231'), findsOneWidget);
+      expect(find.textContaining('EP-88231'), findsWidgets);
       await tester.scrollUntilVisible(find.text('Verify').first, 120,
           scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(find.text('Verify').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Verify').first);
       await tester.pumpAndSettle();
       expect(find.textContaining('EP-88231'), findsNothing);
       await _reopen(tester, const AdminPaymentsScreen());
       expect(find.textContaining('EP-88231'), findsNothing);
-      expect(find.textContaining('JC-44190'), findsOneWidget);
+      expect(find.textContaining('JC-44190'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 

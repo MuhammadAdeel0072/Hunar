@@ -3,7 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/data/journey_logic.dart' show bookingDocShape;
+import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
@@ -474,7 +474,7 @@ Widget _offerCard({
                     child: const Text('Decline offer')),
               ),
           ] else
-            Text('Status: $status',
+            Text('Status: ${statusLabel(status)}',
                 style: const TextStyle(color: AppColors.textSecondary)),
         ]),
       ),
@@ -804,14 +804,16 @@ class _BookingDetailState extends State<BookingDetailScreen> {
       await sendNotification(
         userId: _otherUid ?? '',
         type: 'booking_update',
-        title: 'Booking update: ${status.replaceAll('_', ' ')}',
+        title: 'Booking update: ${statusLabel(status)}',
         body: _category,
         bookingId: widget.bookingId,
       );
-      if (mounted) _snack(context, 'Booking $status.');
+      if (mounted) _snack(context, 'Booking: ${statusLabel(status)}.');
     } catch (e) {
       logLoadError('booking status', e);
-      if (mounted) _snack(context, 'Could not update the booking.');
+      if (mounted) {
+        _snack(context, 'Could not update the booking.\nCode: $e');
+      }
     }
   }
 
@@ -843,7 +845,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       padding: EdgeInsets.only(left: 6), child: DemoBadge()),
               ]),
               subtitle: Text(
-                  '${isCustomer ? workerName : 'Customer'} • Status: $status'),
+                  '${isCustomer ? workerName : 'Customer'} • Status: ${statusLabel(status)}'),
               trailing: Text(pkr(price),
                   style: const TextStyle(
                       fontWeight: FontWeight.w700,

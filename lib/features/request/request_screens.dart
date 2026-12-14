@@ -601,7 +601,7 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                             child: DemoBadge()),
                       ]),
                       subtitle: Text(
-                          '${b.workerName} • ${b.status} • ${pkr(b.price)}'),
+                          '${b.workerName} • ${statusLabel(b.status)} • ${pkr(b.price)}'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => context.push('/booking/${b.id}'),
                     ),

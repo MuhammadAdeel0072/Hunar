@@ -213,8 +213,8 @@ void main() {
       expect(find.text('Language'), findsOneWidget);
       expect(find.text('English'), findsOneWidget);
       await tester.scrollUntilVisible(
-          find.textContaining('Version 5.1.9'), 120);
-      expect(find.textContaining('Version 5.1.9'), findsOneWidget);
+          find.textContaining('Version 5.1.10'), 120);
+      expect(find.textContaining('Version 5.1.10'), findsOneWidget);
       expect(LocalProfile.instance.language, 'en');
       expect(tester.takeException(), isNull);
     });

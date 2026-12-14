@@ -73,7 +73,15 @@ class _AdminUsersState extends State<AdminUsersScreen>
     final name = adminStr(m, 'name', 'User');
     final status =
         _statusOverride['${m['id']}'] ?? adminStr(m, 'status', 'active');
-    final roles = m['roles'] is List ? (m['roles'] as List).join(', ') : '';
+    final roles = m['roles'] is List
+        ? (m['roles'] as List)
+            .map((r) => switch ('$r') {
+                  'customer' => 'Customer',
+                  'worker' => 'Worker',
+                  _ => '$r',
+                })
+            .join(', ')
+        : '';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -322,6 +330,12 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
                 value: adminStr(m, 'email'),
                 verified: m['emailVerified'] == true),
           if (!isDemo) AdminContactLine(uid: '${m['id']}'),
+          // Fee state visible for every worker, not only in the
+          // approval queue (v5.1.10).
+          if (isDemo)
+            AdminFeeStatusLine(worker: m)
+          else
+            AdminWorkerFeeLine(worker: m),
           const SizedBox(height: 10),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             if (status == 'under_review')

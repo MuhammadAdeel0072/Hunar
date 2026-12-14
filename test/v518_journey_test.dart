@@ -28,13 +28,17 @@ void main() {
       expect(workerVisibleToCustomers(const {}), isFalse);
     });
 
-    test('approval needs under_review and a verified (or waived) fee', () {
+    test('approval needs under_review; payment never blocks it', () {
       expect(
           workerApprovable({'status': 'under_review', 'feeStatus': 'verified'}),
           isTrue);
+      // v5.1.10: pending/unpaid fees approve anyway (override).
       expect(
           workerApprovable({'status': 'under_review', 'feeStatus': 'pending'}),
-          isFalse);
+          isTrue);
+      expect(
+          workerApprovable({'status': 'under_review', 'feeStatus': 'unpaid'}),
+          isTrue);
       expect(workerApprovable({'status': 'under_review', 'feeRequired': false}),
           isTrue);
       expect(workerApprovable({'status': 'draft', 'feeStatus': 'verified'}),

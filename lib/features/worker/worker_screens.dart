@@ -3,7 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
-import '../../core/data/journey_logic.dart' show offerDocShape;
+import '../../core/data/journey_logic.dart'
+    show feeStatusInfo, offerDocShape, statusLabel;
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart' show firebaseReady;
 import '../../core/theme/app_colors.dart';
@@ -82,8 +83,9 @@ class WorkerDashboardScreen extends StatelessWidget {
           : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: _db.collection('workers').doc(me).snapshots(),
               builder: (context, snap) {
-                if (snap.hasError)
+                if (snap.hasError) {
                   logLoadError('worker dashboard', snap.error!);
+                }
                 if (!snap.hasData && !snap.hasError) {
                   return const Center(child: CircularProgressIndicator());
                 }
@@ -114,7 +116,7 @@ class WorkerDashboardScreen extends StatelessWidget {
                                   ]),
                                   subtitle: Text(
                                       'Electrician • Johar Town, Lahore\n'
-                                      'Application: approved • Fee: verified'),
+                                      'Worker • Application: Approved • Fee: Paid'),
                                   isThreeLine: true,
                                 )),
                                 const SizedBox(height: 10),
@@ -148,7 +150,7 @@ class WorkerDashboardScreen extends StatelessWidget {
                       ]);
                 }
                 final status = m['status'] as String? ?? 'draft';
-                final fee = m['feeStatus'] as String? ?? 'unpaid';
+                final fee = feeStatusInfo(m);
                 return ListView(padding: const EdgeInsets.all(16), children: [
                   Card(
                       child: ListTile(
@@ -156,7 +158,9 @@ class WorkerDashboardScreen extends StatelessWidget {
                         style: const TextStyle(
                             fontWeight: FontWeight.w700, fontSize: 17)),
                     subtitle: Text(
-                        '${m['mainTrade'] ?? ''} • ${m['areaLabel'] ?? ''}\nApplication: $status • Fee: $fee'),
+                        'Worker • ${m['mainTrade'] ?? ''} • ${m['areaLabel'] ?? ''}\n'
+                        'Application: ${statusLabel(status)} • Fee: ${fee.label}'
+                        '${status == 'approved' && fee.needsOverride ? '\nApproved before fee verification — the fee is still ${fee.label.toLowerCase()}.' : ''}'),
                     isThreeLine: true,
                   )),
                   const SizedBox(height: 10),
@@ -404,8 +408,29 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
 
   Future<void> _submitFee() async {
     final me = _uid;
+    if (_feeStatus == 'verified') {
+      _snack(context, 'Your registration fee is already paid.');
+      return;
+    }
+    if (_feeStatus == 'pending') {
+      _snack(context,
+          'Your fee payment is already sent and waiting for verification.');
+      return;
+    }
     if (me == null || _payRef.text.trim().isEmpty) {
       _snack(context, 'Enter the payment reference from your transfer.');
+      return;
+    }
+    // The fee write merges into the worker document; without a saved
+    // profile first it would create a broken partial document (and
+    // the rules refuse it), so ask for the profile first.
+    final profileExists =
+        (await _db.collection('workers').doc(me).get()).exists;
+    if (!profileExists) {
+      if (mounted) {
+        _snack(context,
+            'Save your worker profile first, then send the fee payment.');
+      }
       return;
     }
     setState(() => _busy = true);
@@ -450,8 +475,10 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
                     child: ListTile(
                   leading: const Icon(Icons.badge_outlined,
                       color: AppColors.primary),
-                  title: Text('Application: $_status'),
-                  subtitle: Text('Registration fee: $_feeStatus'),
+                  title: Text('Worker • Application: ${statusLabel(_status)}'),
+                  subtitle: Text('Registration fee: ${feeStatusInfo({
+                        'feeStatus': _feeStatus
+                      }).label}'),
                 )),
                 const SizedBox(height: 14),
                 OutlineButtonX(
@@ -535,7 +562,7 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
                         TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                 const SizedBox(height: 6),
                 const Text(
-                    'Pay the registration fee to the merchant account shown by admin, then send the transfer reference here. An admin verifies it against the statement. Approval comes after the fee is verified: submit your profile, send the fee, then the admin approves and you can switch Available on.',
+                    'Pay the registration fee to the merchant account shown by admin, then send the transfer reference here. The admin sees your fee status (Paid, Pending or Unpaid) and verifies it against the statement. Approval is the admin decision and is not blocked by the fee: submit your profile, send the fee, and once approved you can switch Available on.',
                     style: TextStyle(
                         color: AppColors.textSecondary, fontSize: 13)),
                 const SizedBox(height: 10),
@@ -966,7 +993,8 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                           padding: EdgeInsets.only(left: 6),
                           child: DemoBadge()),
                     ]),
-                    subtitle: Text('Status: ${b.status} • ${b.workerName}'),
+                    subtitle: Text(
+                        'Status: ${statusLabel(b.status)} • ${b.workerName}'),
                     trailing: Text(pkr(b.price),
                         style: const TextStyle(
                             fontWeight: FontWeight.w700,
@@ -1040,7 +1068,8 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                             title: Text(b['category'] as String? ?? 'Job',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700)),
-                            subtitle: Text('Status: ${b['status'] ?? ''}'),
+                            subtitle:
+                                Text('Status: ${statusLabel(b['status'])}'),
                             trailing: Text(pkr((b['agreedPrice'] as num?) ?? 0),
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700,

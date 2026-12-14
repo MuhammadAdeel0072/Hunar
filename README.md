@@ -1,6 +1,6 @@
 # Hunar Near Me
 
-**Version 5.1.7** · Local Skill & Talent
+**Version 5.1.10** · Local Skill & Talent
 
 Hunar Near Me is a mobile marketplace for Pakistan that helps customers find,
 compare, negotiate with, book and chat with local skilled workers —
@@ -11,9 +11,10 @@ there is no separate web admin panel).
 
 ## Highlights
 
-- **Dual verification** — register and sign in with email (verification link)
-  or mobile number (SMS one-time code sent to whatever number the user
-  enters, via Firebase Phone Auth). Both methods can be linked on one account.
+- **Dual verification** — register and sign in with email (one-time code
+  or verification link) or mobile number (SMS one-time code sent to
+  whatever number the user enters, via Firebase Phone Auth). Both methods
+  can be linked on one account.
 - **Map-first discovery** — Google-Maps-style full-screen map with place
   suggestions while typing, category chips, worker pins and a nearby list.
   No Google API key required (CARTO/OpenStreetMap tiles, Nominatim search).
@@ -27,7 +28,12 @@ there is no separate web admin panel).
 - **Admin dashboard** — KPIs, worker approvals, registration-fee review,
   users, requests/bookings, categories, areas, support and moderation,
   announcements, admin accounts and roles, audit log, analytics, settings,
-  and a Branding module to change the in-app logo.
+  and a Branding module to change the in-app logo and app name. The admin
+  always sees each worker's fee status (Paid, Pending or Unpaid, with
+  amount, method and date), and payment never blocks approval: approving
+  before fee verification is an explicit, audit-logged "Approve anyway".
+- **Profile roles** — every profile shows its own role (Customer, Worker
+  or Admin).
 - **Support** — call or WhatsApp **0326 2630381** from Help and support.
 - English-only interface with a consistent design system.
 
