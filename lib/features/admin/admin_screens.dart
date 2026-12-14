@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/data/support_logic.dart';
 import '../../core/data/journey_logic.dart'
     show approvalNeedsFeeOverride, feeStatusInfo, paymentStatusInfo;
 import '../../core/demo/demo_store.dart';
@@ -66,6 +67,8 @@ Future<AdminDashboardData> _loadDashboard() async {
         .collection('bookings')
         .where('status', whereIn: ['booked', 'on_the_way', 'in_progress'])),
     count(db.collection('bookings').where('status', isEqualTo: 'completed')),
+    count(db.collection('disputes').where('status', isEqualTo: 'open')),
+    count(db.collection('supportTickets').where('status', whereIn: ['open', 'pending', 'in_progress'])),
     docs(db
         .collection('feePayments')
         .where('status', whereIn: ['verified', 'approved']).limit(500)),
@@ -80,7 +83,7 @@ Future<AdminDashboardData> _loadDashboard() async {
         .orderBy('createdAt', descending: true)
         .limit(5)),
   ]);
-  const totalQueries = 11;
+  const totalQueries = 13;
   if (failures >= totalQueries) {
     // Firestore unreachable / rules refusing everything: labelled
     // demo with retry, never silent zeros.
@@ -88,10 +91,10 @@ Future<AdminDashboardData> _loadDashboard() async {
   }
 
   final fees =
-      ((results[8] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [])
+      ((results[12] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [])
           .fold<num>(0, (total, d) => total + adminNum(d.data(), 'amount'));
   final recentRequests =
-      (results[9] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [];
+      (results[11] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [];
 
   const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   final perDay = <(String, num)>[];
@@ -118,7 +121,7 @@ Future<AdminDashboardData> _loadDashboard() async {
       .toList();
 
   final auditDocs =
-      (results[10] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [];
+      (results[12] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [];
   final activity = auditDocs.isNotEmpty
       ? auditDocs
           .map((d) => (
@@ -148,6 +151,8 @@ Future<AdminDashboardData> _loadDashboard() async {
     openRequests: results[5] as int,
     activeBookings: results[6] as int,
     completedJobs: results[7] as int,
+    openDisputes: results[8] as int,
+    openTickets: results[9] as int,
     feesCollected: fees,
     requestsLast7Days: perDay,
     requestsByCategory: byCategory,
@@ -244,6 +249,18 @@ class AdminDashboardBody extends StatelessWidget {
                   label: 'Active bookings',
                   value: '${data.activeBookings}',
                   onTap: () => context.push('/admin/bookings')),
+              AdminKpiCard(
+                  icon: Icons.gavel_outlined,
+                  label: 'Open disputes',
+                  value: '${data.openDisputes}',
+                  warn: data.openDisputes > 0,
+                  onTap: () => context.push('/admin/disputes')),
+              AdminKpiCard(
+                  icon: Icons.confirmation_number_outlined,
+                  label: 'Open tickets',
+                  value: '${data.openTickets}',
+                  warn: data.openTickets > 0,
+                  onTap: () => context.go('/admin/support')),
               AdminKpiCard(
                   icon: Icons.task_alt_outlined,
                   label: 'Completed jobs',
@@ -382,6 +399,7 @@ class AdminApprovalsScreen extends StatefulWidget {
 
 class _AdminApprovalsState extends State<AdminApprovalsScreen> {
   String _q = '';
+  String _filter = 'all';
   int _retry = 0;
 
   /// Real items decided in this session: hidden immediately
@@ -407,6 +425,38 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
 
   void _onDemoChanged() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _act(Map<String, dynamic> m, DocumentReference ref, String status, {String? reply}) async {
+    if (!ticketTransitionAllowed(adminStr(m, 'status', 'open'), status) && status != adminStr(m, 'status', 'open')) {
+      adminSnack(context, 'That ticket transition is not allowed.');
+      return;
+    }
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    try {
+      await ref.update({
+        'status': status,
+        if (reply != null) 'reply': reply,
+        'assignedTo': uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (status == 'resolved' || status == 'closed') 'resolvedBy': uid,
+        if (status == 'resolved' || status == 'closed') 'resolvedAt': FieldValue.serverTimestamp(),
+      });
+      await ref.collection('history').add({
+        ...ticketHistoryEntry(action: status, actorId: uid, note: reply ?? ''),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await auditAdmin('support_$status');
+      if (mounted) adminSnack(context, 'Ticket updated.');
+    } catch (_) {
+      if (mounted) adminSnack(context, 'Could not update ticket.');
+    }
+  }
+
+  Future<void> _respond(Map<String, dynamic> m, DocumentReference ref) async {
+    final reply = await promptReason(context, title: 'Reply to ticket', hint: 'Response to user', required: true);
+    if (reply == null || !mounted) return;
+    await _act(m, ref, 'pending', reply: reply);
   }
 
   bool _matches(Map<String, dynamic> m) =>
@@ -634,6 +684,7 @@ class AdminPaymentsScreen extends StatefulWidget {
 
 class _AdminPaymentsState extends State<AdminPaymentsScreen> {
   String _q = '';
+  String _filter = 'all';
   int _retry = 0;
   final Set<String> _hidden = {};
   List<AdminDemoRow> get _demo => demoPendingPayments();
@@ -653,6 +704,38 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
 
   void _onDemoChanged() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _act(Map<String, dynamic> m, DocumentReference ref, String status, {String? reply}) async {
+    if (!ticketTransitionAllowed(adminStr(m, 'status', 'open'), status) && status != adminStr(m, 'status', 'open')) {
+      adminSnack(context, 'That ticket transition is not allowed.');
+      return;
+    }
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    try {
+      await ref.update({
+        'status': status,
+        if (reply != null) 'reply': reply,
+        'assignedTo': uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (status == 'resolved' || status == 'closed') 'resolvedBy': uid,
+        if (status == 'resolved' || status == 'closed') 'resolvedAt': FieldValue.serverTimestamp(),
+      });
+      await ref.collection('history').add({
+        ...ticketHistoryEntry(action: status, actorId: uid, note: reply ?? ''),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await auditAdmin('support_$status');
+      if (mounted) adminSnack(context, 'Ticket updated.');
+    } catch (_) {
+      if (mounted) adminSnack(context, 'Could not update ticket.');
+    }
+  }
+
+  Future<void> _respond(Map<String, dynamic> m, DocumentReference ref) async {
+    final reply = await promptReason(context, title: 'Reply to ticket', hint: 'Response to user', required: true);
+    if (reply == null || !mounted) return;
+    await _act(m, ref, 'pending', reply: reply);
   }
 
   bool _matches(Map<String, dynamic> m) =>
@@ -859,6 +942,7 @@ class AdminCategoriesScreen extends StatefulWidget {
 
 class _AdminCategoriesState extends State<AdminCategoriesScreen> {
   String _q = '';
+  String _filter = 'all';
   int _retry = 0;
   final List<AdminDemoRow> _demo = demoCategories();
 
@@ -1247,6 +1331,7 @@ class AdminSupportScreen extends StatefulWidget {
 
 class _AdminSupportState extends State<AdminSupportScreen> {
   String _q = '';
+  String _filter = 'all';
   int _retry = 0;
   final Set<String> _hidden = {};
   List<AdminDemoRow> get _demo => demoTickets();
@@ -1297,6 +1382,38 @@ class _AdminSupportState extends State<AdminSupportScreen> {
     }
   }
 
+  Future<void> _act(Map<String, dynamic> m, DocumentReference ref, String status, {String? reply}) async {
+    if (!ticketTransitionAllowed(adminStr(m, 'status', 'open'), status) && status != adminStr(m, 'status', 'open')) {
+      adminSnack(context, 'That ticket transition is not allowed.');
+      return;
+    }
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    try {
+      await ref.update({
+        'status': status,
+        if (reply != null) 'reply': reply,
+        'assignedTo': uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (status == 'resolved' || status == 'closed') 'resolvedBy': uid,
+        if (status == 'resolved' || status == 'closed') 'resolvedAt': FieldValue.serverTimestamp(),
+      });
+      await ref.collection('history').add({
+        ...ticketHistoryEntry(action: status, actorId: uid, note: reply ?? ''),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await auditAdmin('support_$status');
+      if (mounted) adminSnack(context, 'Ticket updated.');
+    } catch (_) {
+      if (mounted) adminSnack(context, 'Could not update ticket.');
+    }
+  }
+
+  Future<void> _respond(Map<String, dynamic> m, DocumentReference ref) async {
+    final reply = await promptReason(context, title: 'Reply to ticket', hint: 'Response to user', required: true);
+    if (reply == null || !mounted) return;
+    await _act(m, ref, 'pending', reply: reply);
+  }
+
   bool _matches(Map<String, dynamic> m) =>
       _q.isEmpty ||
       '${m['subject']} ${m['message']}'
@@ -1337,15 +1454,29 @@ class _AdminSupportState extends State<AdminSupportScreen> {
             : Text(adminStr(m, 'subject', 'Ticket'),
                 style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text([
+          '${adminStr(m, 'category', 'other')} • ${adminStr(m, 'priority', 'normal')} • $status',
           adminStr(m, 'message'),
           if (fmtAdminDate(m['createdAt']).isNotEmpty)
             fmtAdminDate(m['createdAt']),
         ].where((s) => s.isNotEmpty).join('\n')),
-        trailing: status == 'resolved'
-            ? const AdminStatusChip('resolved')
-            : TextButton(
-                onPressed: () => _resolve(m, isDemo: isDemo, ref: ref),
-                child: const Text('Resolve')),
+        trailing: isDemo || ref == null
+            ? (status == 'resolved'
+                ? const AdminStatusChip('resolved')
+                : TextButton(onPressed: () => _resolve(m, isDemo: isDemo, ref: ref), child: const Text('Resolve')))
+            : PopupMenuButton<String>(
+                onSelected: (v) {
+                  if (v == 'assign') _act(m, ref, 'in_progress');
+                  if (v == 'respond') _respond(m, ref);
+                  if (v == 'resolve') _act(m, ref, 'resolved');
+                  if (v == 'close') _act(m, ref, 'closed');
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'assign', child: Text('Assign to me')),
+                  PopupMenuItem(value: 'respond', child: Text('Respond')),
+                  PopupMenuItem(value: 'resolve', child: Text('Resolve')),
+                  PopupMenuItem(value: 'close', child: Text('Close')),
+                ],
+              ),
       ),
     );
   }
@@ -1358,10 +1489,17 @@ class _AdminSupportState extends State<AdminSupportScreen> {
           child: AdminSearchField(
               hint: 'Search tickets', onChanged: (v) => setState(() => _q = v)),
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(spacing: 8, children: [
+            for (final f in ['all', 'open', 'pending', 'resolved', 'closed'])
+              ChoiceChip(label: Text(f), selected: _filter == f, onSelected: (_) => setState(() => _filter = f)),
+          ]),
+        ),
         if (tickets.isEmpty)
           const Padding(
               padding: EdgeInsets.all(24),
-              child: Text('No open support tickets.',
+              child: Text('No support tickets in this filter.',
                   textAlign: TextAlign.center)),
         for (final t in tickets)
           Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: t),
@@ -1386,8 +1524,7 @@ class _AdminSupportState extends State<AdminSupportScreen> {
                   key: ValueKey(_retry),
                   stream: FirebaseFirestore.instance
                       .collection('supportTickets')
-                      .where('status', isEqualTo: 'open')
-                      .limit(50)
+                      .limit(100)
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
@@ -1404,7 +1541,7 @@ class _AdminSupportState extends State<AdminSupportScreen> {
                     }
                     final tickets = snap.data!.docs
                         .where((d) =>
-                            d.data()['status'] == 'open' &&
+                            ticketMatchesFilter(d.data(), _filter) &&
                             !_hidden.contains(d.id))
                         .where((d) => _matches(d.data()))
                         .map((d) => _ticketCard({...d.data(), 'id': d.id},

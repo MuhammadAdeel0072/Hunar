@@ -465,6 +465,14 @@ class HelpScreen extends StatelessWidget {
                 'Use an e-mail verification link or a mobile OTP — whichever '
                 'you prefer. You can link the other method later from Profile.'),
           )),
+          Card(
+              child: ListTile(
+            leading: const Icon(Icons.confirmation_number_outlined, color: AppColors.primary),
+            title: const Text('Support tickets'),
+            subtitle: const Text('Submit and track a support ticket'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/support'),
+          )),
           const Card(
               child: ListTile(
             leading: Icon(Icons.support_agent, color: AppColors.primary),

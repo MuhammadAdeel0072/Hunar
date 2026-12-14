@@ -51,3 +51,7 @@ without trusted server verification.
 - `walletTransactions/{deterministicId}`: workerId, type, amountPaisa, currency, status, reference/bookingId/fundingRequestId, actorId, createdAt. Append-only.
 - `walletFundingRequests/{workerId_reference}`: method bank_transfer|safepay, amountPaisa, reference, senderName, status pending|pending_verification|approved|rejected, reviewer fields.
 - `settings/system.commissionBps`: global commission basis points, default 500 (5%).
+
+## Phase 9 support tickets
+
+`supportTickets/{id}`: userId, category, subject, description, priority, status (open/pending/in_progress/resolved/closed), reply, assignedTo, resolvedBy/At, createdAt/updatedAt. Immutable `history/{hid}` audit entries.

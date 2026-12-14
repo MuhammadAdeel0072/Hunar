@@ -17,6 +17,7 @@ import '../../features/journey/journey_screens.dart';
 import '../../features/location/location_picker.dart';
 import '../../features/profile/profile_extras.dart';
 import '../../features/profile/profile_screen.dart';
+import '../../features/profile/support_tickets_screen.dart';
 import '../../features/request/request_screens.dart';
 import '../../features/worker/worker_screens.dart';
 import '../../features/worker/wallet_screen.dart';
@@ -258,6 +259,7 @@ List<RouteBase> _baseRoutes() => [
           path: '/favourites', builder: (_, __) => const FavouritesScreen()),
       GoRoute(path: '/settings', builder: (_, __) => const SettingsScreen()),
       GoRoute(path: '/help', builder: (_, __) => const HelpScreen()),
+      GoRoute(path: '/support', builder: (_, __) => const SupportTicketsScreen()),
       GoRoute(path: '/terms', builder: (_, __) => const TermsScreen()),
       GoRoute(
           path: '/notifications',

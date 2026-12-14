@@ -32,6 +32,8 @@ class AdminDashboardData {
     required this.requestsLast7Days,
     required this.requestsByCategory,
     required this.activity,
+    this.openDisputes = 0,
+    this.openTickets = 0,
     this.isDemo = false,
     this.partialNote = '',
   });
@@ -45,6 +47,8 @@ class AdminDashboardData {
   final int activeBookings;
   final int completedJobs;
   final num feesCollected;
+  final int openDisputes;
+  final int openTickets;
 
   /// (day label, count) oldest → today.
   final List<(String, num)> requestsLast7Days;

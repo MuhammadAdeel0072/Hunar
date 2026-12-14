@@ -300,18 +300,40 @@ service cloud.firestore {
     // No other appConfig documents exist yet; keep the rest closed.
     match /appConfig/{id} { allow read, write: if false; }
     match /supportTickets/{id} {
+      // Phase 9: owner submits validated ticket; admin support module
+      // assigns/responds/resolves/closes with history. Owner cannot
+      // change status, reply, assignment or priority after creation.
       allow create: if contactVerified()
-        && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
-        && request.resource.data.get('status', 'open') == 'open';
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.category in ['account','booking','payment','technical','other']
+        && request.resource.data.priority in ['low','normal','high']
+        && request.resource.data.subject is string
+        && request.resource.data.subject.size() >= 3
+        && request.resource.data.subject.size() <= 120
+        && request.resource.data.description is string
+        && request.resource.data.description.size() >= 10
+        && request.resource.data.description.size() <= 2000
+        && !('reply' in request.resource.data)
+        && !('assignedTo' in request.resource.data);
       allow read: if signedIn() && (resource.data.get('userId', '') == request.auth.uid
         || hasModule('support'));
-      // Support resolves/replies; the ticket itself is never rewritten.
       allow update: if hasModule('support')
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reply', 'resolvedBy', 'resolvedAt', 'updatedAt'])
+             .hasOnly(['status', 'reply', 'assignedTo', 'resolvedBy', 'resolvedAt', 'updatedAt'])
         && request.resource.data.get('status', 'open')
-             in ['open', 'in_progress', 'resolved'];
+             in ['open', 'pending', 'in_progress', 'resolved', 'closed']
+        && !(resource.data.get('status', 'open') == 'closed')
+        && request.resource.data.get('userId', '') == resource.data.get('userId', '')
+        && request.resource.data.get('subject', '') == resource.data.get('subject', '');
       allow delete: if false;
+      match /history/{hid} {
+        allow read: if signedIn() && (get(/databases/$(db)/documents/supportTickets/$(id)).data.get('userId','') == request.auth.uid || hasModule('support'));
+        allow create: if hasModule('support')
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.action in ['pending','in_progress','resolved','closed','open'];
+        allow update, delete: if false;
+      }
     }
 
     match /requests/{id} {
