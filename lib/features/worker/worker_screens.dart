@@ -12,6 +12,7 @@ import '../../core/demo/demo_store.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat;
+import '../profile/local_profile.dart';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 String? get _uid =>
@@ -154,6 +155,9 @@ class WorkerDashboardScreen extends StatelessWidget {
                 return ListView(padding: const EdgeInsets.all(16), children: [
                   Card(
                       child: ListTile(
+                    leading: ProfileAvatar(
+                        name: m['displayName'] as String? ?? 'Worker',
+                        radius: 24),
                     title: Text(m['displayName'] as String? ?? 'Worker',
                         style: const TextStyle(
                             fontWeight: FontWeight.w700, fontSize: 17)),
@@ -369,6 +373,9 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
         'radiusKm': double.tryParse(_radius.text.trim()) ?? 10,
         'experienceYears': int.tryParse(_experience.text.trim()) ?? 0,
         'services': _parseServices(),
+        // Synced account photo on the public worker listing (v5.1.11).
+        if (LocalProfile.instance.photoData != null)
+          'photoData': LocalProfile.instance.photoData,
         'updatedAt': FieldValue.serverTimestamp(),
       };
       if (!exists) {

@@ -9,7 +9,9 @@ import '../../core/theme/app_colors.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../core/profile_photo.dart';
 import '../auth/profile_sync_banner.dart';
+import '../profile/local_profile.dart';
 import 'map_search_screen.dart';
 
 /// Worker card used on Home and Search (SRS FR-SRCH-05).
@@ -27,21 +29,13 @@ class WorkerCard extends StatelessWidget {
             child: Column(children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Stack(children: [
-                  CircleAvatar(
+                  PhotoAvatar(
+                      name: w.name,
+                      photoData: w.photoData,
+                      photoUrl: w.photoUrl,
                       radius: 26,
                       backgroundColor: AppColors.tint,
-                      backgroundImage:
-                          (w.photoUrl != null && w.photoUrl!.startsWith('http'))
-                              ? NetworkImage(w.photoUrl!)
-                              : null,
-                      child:
-                          (w.photoUrl != null && w.photoUrl!.startsWith('http'))
-                              ? null
-                              : Text(w.name.isEmpty ? '?' : w.name[0],
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 18,
-                                      color: AppColors.primaryPressed))),
+                      foregroundColor: AppColors.primaryPressed),
                   Positioned(
                       right: 0,
                       bottom: 0,
@@ -152,6 +146,9 @@ class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Account photo/profile sync on entry: a photo set on another
+    // device appears here after sign-in (v5.1.11).
+    LocalProfile.instance.syncWithFirestore();
     final loc = ref.watch(selectedLocationProvider);
     final cat = ref.watch(selectedCategoryProvider);
     final workers = ref.watch(workersProvider(cat));
@@ -177,10 +174,10 @@ class HomeScreen extends ConsumerWidget {
               borderRadius: BorderRadius.vertical(bottom: Radius.circular(24))),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Row(children: [
-              BrandingLogo(size: 40),
-              SizedBox(width: 10),
-              Expanded(
+            Row(children: [
+              const BrandingLogo(size: 40),
+              const SizedBox(width: 10),
+              const Expanded(
                   child: BrandingAppName(
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -188,6 +185,18 @@ class HomeScreen extends ConsumerWidget {
                           color: Colors.white,
                           fontSize: 18,
                           fontWeight: FontWeight.w700))),
+              const SizedBox(width: 10),
+              // Own synced photo; tap opens Profile.
+              GestureDetector(
+                onTap: () => context.go('/profile'),
+                child: ListenableBuilder(
+                  listenable: LocalProfile.instance,
+                  builder: (_, __) => ProfileAvatar(
+                      name: LocalProfile.instance.name,
+                      radius: 20,
+                      onDark: true),
+                ),
+              ),
             ]),
             const SizedBox(height: 14),
             GestureDetector(

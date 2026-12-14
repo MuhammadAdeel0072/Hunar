@@ -25,11 +25,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../core/data/providers.dart';
+import '../../core/profile_photo.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
+import '../profile/local_profile.dart';
 import 'chat_models.dart';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
@@ -67,6 +69,7 @@ Future<void> openChat(BuildContext context, String otherUid,
   }
   final chatId = chatIdForPair(me, otherUid);
   try {
+    await LocalProfile.instance.syncWithFirestore();
     final ref = _db.collection('chats').doc(chatId);
     final snap = await ref.get();
     if (!snap.exists) {
@@ -85,11 +88,20 @@ Future<void> openChat(BuildContext context, String otherUid,
           }
         } catch (_) {}
       }
+      // Other side's synced photo from their public worker doc.
+      String? otherPhoto;
+      try {
+        final w = await _db.collection('workers').doc(otherUid).get();
+        otherPhoto = w.data()?['photoData'] as String?;
+      } catch (_) {}
       await ref.set({
         ...chatDocShape(
             me: me,
             otherUid: otherUid,
+            myName: LocalProfile.instance.name,
             otherName: otherName,
+            myPhotoData: LocalProfile.instance.photoData,
+            otherPhotoData: otherPhoto,
             requestId: requestId,
             bookingId: bookingId,
             customerId: customerId,
@@ -98,6 +110,17 @@ Future<void> openChat(BuildContext context, String otherUid,
         'updatedAt': FieldValue.serverTimestamp(),
         'lastMessageAt': FieldValue.serverTimestamp(),
       });
+    }
+    if (snap.exists) {
+      // Keep my name/photo entry current for the other side.
+      final photos =
+          (snap.data()?['participantPhotos'] as Map?) ?? const {};
+      final mine = LocalProfile.instance.photoData ?? '';
+      if (photos[me] != mine) {
+        try {
+          await ref.update({'participantPhotos.$me': mine});
+        } catch (_) {}
+      }
     }
     if (context.mounted) context.push('/chat/$chatId');
   } catch (e) {
@@ -124,11 +147,13 @@ class _InboxRow {
     required this.muted,
     required this.archived,
     required this.isDemo,
+    this.photoData,
   });
   final String id, title, subtitle;
   final DateTime time;
   final int unread;
   final bool pinned, muted, archived, isDemo;
+  final String? photoData;
 }
 
 /// SCR-074 Chat inbox: search, pin/mute/archive, unread badges (FR-CHAT-20).
@@ -244,12 +269,11 @@ class _ChatInboxState extends State<ChatInboxScreen> {
 
   Widget _rowTile(_InboxRow r) => Card(
         child: ListTile(
-          leading: CircleAvatar(
+          leading: PhotoAvatar(
+              name: r.title,
+              photoData: r.photoData,
               backgroundColor: AppColors.tint,
-              child: Text(r.title.isEmpty ? '?' : r.title[0],
-                  style: const TextStyle(
-                      color: AppColors.primaryPressed,
-                      fontWeight: FontWeight.w700))),
+              foregroundColor: AppColors.primaryPressed),
           title: Row(children: [
             Flexible(
                 child: Text(r.title,
@@ -410,9 +434,12 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                                   0;
                           bool has(String f) =>
                               ((m[f] as List?) ?? const []).contains(me);
+                          final photos =
+                              (m['participantPhotos'] as Map?) ?? const {};
                           return _InboxRow(
                             id: d.id,
                             title: title,
+                            photoData: photos[other] as String?,
                             subtitle: m['lastMessage'] as String? ?? '',
                             time:
                                 ts is Timestamp ? ts.toDate() : DateTime(2000),
@@ -513,6 +540,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   _Msg? _replyTo;
   String _otherName = 'Chat';
   String _otherUid = '';
+  String? _otherPhoto;
+  bool _otherPhotoTried = false;
   bool _blocked = false;
   bool _recording = false;
   DateTime? _recordStart;
@@ -933,7 +962,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   // ---- calls (honest: media needs TURN + two devices) ----
   void _openCall({required bool video}) {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => _CallScreen(name: _otherName, video: video),
+      builder: (_) =>
+          _CallScreen(name: _otherName, video: video, photoData: _otherPhoto),
     ));
   }
 
@@ -1510,6 +1540,28 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           final names = (cm['participantNames'] as Map?) ?? const {};
           final n = names[_otherUid] as String?;
           if (n != null && n.isNotEmpty) _otherName = n;
+          final photos = (cm['participantPhotos'] as Map?) ?? const {};
+          final op = photos[_otherUid] as String?;
+          if (op != null && op.isNotEmpty) _otherPhoto = op;
+          // Refresh my own photo entry for the other side, and fall
+          // back to the other side's public worker photo when the
+          // chat document has none yet.
+          final mine = LocalProfile.instance.photoData ?? '';
+          if (me != null && photos[me] != mine) {
+            _chatRef
+                .update({'participantPhotos.$me': mine}).catchError((_) {});
+          }
+          if ((_otherPhoto == null || _otherPhoto!.isEmpty) &&
+              !_otherPhotoTried &&
+              _otherUid.isNotEmpty) {
+            _otherPhotoTried = true;
+            _db.collection('workers').doc(_otherUid).get().then((w) {
+              final wp = w.data()?['photoData'] as String?;
+              if (wp != null && wp.isNotEmpty && mounted) {
+                setState(() => _otherPhoto = wp);
+              }
+            }).catchError((_) {});
+          }
           _blocked = ((cm['blockedBy'] as List?) ?? const []).contains(me);
           final typing = (cm['typing'] as Map?) ?? const {};
           final otherTyping = typing[_otherUid] is Timestamp &&
@@ -1830,13 +1882,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       appBar: AppBar(
         leading: const AppBackButton(fallback: '/chats'),
         title: Row(children: [
-          CircleAvatar(
+          PhotoAvatar(
+              name: title,
+              photoData: _isDemo ? null : _otherPhoto,
               radius: 17,
               backgroundColor: AppColors.tint,
-              child: Text(title.isEmpty ? '?' : title[0],
-                  style: const TextStyle(
-                      color: AppColors.primaryPressed,
-                      fontWeight: FontWeight.w700))),
+              foregroundColor: AppColors.primaryPressed),
           const SizedBox(width: 9),
           Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
           if (_isDemo)
@@ -1882,9 +1933,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 /// devices (SRS FR-CHAT-16); until that is deployed this screen says so
 /// plainly instead of faking a connected call.
 class _CallScreen extends StatefulWidget {
-  const _CallScreen({required this.name, required this.video});
+  const _CallScreen({required this.name, required this.video, this.photoData});
   final String name;
   final bool video;
+  final String? photoData;
   @override
   State<_CallScreen> createState() => _CallScreenState();
 }
@@ -1900,14 +1952,12 @@ class _CallScreenState extends State<_CallScreen> {
         body: SafeArea(
           child: Column(children: [
             const Spacer(),
-            CircleAvatar(
+            PhotoAvatar(
+                name: widget.name,
+                photoData: widget.photoData,
                 radius: 52,
                 backgroundColor: AppColors.tint,
-                child: Text(widget.name.isEmpty ? '?' : widget.name[0],
-                    style: const TextStyle(
-                        fontSize: 40,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primaryPressed))),
+                foregroundColor: AppColors.primaryPressed),
             const SizedBox(height: 16),
             Text(widget.name,
                 style: const TextStyle(

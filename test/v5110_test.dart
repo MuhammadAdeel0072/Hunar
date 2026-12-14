@@ -199,8 +199,8 @@ void main() {
     });
   });
 
-  test('version is 5.1.10', () {
-    expect(AppConfig.appVersion, '5.1.10');
-    expect(AppConfig.versionLabel, 'Version 5.1.10');
+  test('version is 5.1.11', () {
+    expect(AppConfig.appVersion, '5.1.11');
+    expect(AppConfig.versionLabel, 'Version 5.1.11');
   });
 }

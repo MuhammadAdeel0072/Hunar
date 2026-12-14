@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/demo/demo_store.dart';
+import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import 'admin_core.dart';
@@ -87,12 +88,12 @@ class _AdminUsersState extends State<AdminUsersScreen>
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            CircleAvatar(
+            PhotoAvatar(
+                name: name,
+                photoData: m['photoData'] as String?,
+                photoUrl: m['photoUrl'] as String?,
                 backgroundColor: AppColors.tint,
-                child: Text(name.isEmpty ? '?' : name[0].toUpperCase(),
-                    style: const TextStyle(
-                        color: AppColors.primaryPressed,
-                        fontWeight: FontWeight.w700))),
+                foregroundColor: AppColors.primaryPressed),
             const SizedBox(width: 12),
             Expanded(
                 child: Column(
@@ -296,12 +297,12 @@ class _AdminWorkersState extends State<AdminWorkersScreen>
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            CircleAvatar(
+            PhotoAvatar(
+                name: name,
+                photoData: m['photoData'] as String?,
+                photoUrl: m['photoUrl'] as String?,
                 backgroundColor: AppColors.tint,
-                child: Text(name.isEmpty ? '?' : name[0].toUpperCase(),
-                    style: const TextStyle(
-                        color: AppColors.primaryPressed,
-                        fontWeight: FontWeight.w700))),
+                foregroundColor: AppColors.primaryPressed),
             const SizedBox(width: 12),
             Expanded(
                 child: Column(

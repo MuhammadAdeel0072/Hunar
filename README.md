@@ -1,6 +1,6 @@
 # Hunar Near Me
 
-**Version 5.1.10** · Local Skill & Talent
+**Version 5.1.11** · Local Skill & Talent
 
 Hunar Near Me is a mobile marketplace for Pakistan that helps customers find,
 compare, negotiate with, book and chat with local skilled workers —
@@ -25,6 +25,10 @@ there is no separate web admin panel).
   notes, location sharing, replies, reactions, typing and read ticks.
 - **Worker profiles** — photo, services and base fees, portfolio, ratings,
   availability and service radius, editable in the app.
+- **Synced profile photo** — set once in Edit profile and it follows the
+  account to any device (customer, worker and Admin), showing on the home
+  header, profile, worker cards/profiles and chat. The photo is compressed
+  on the phone and stored in Firestore, so no paid storage plan is needed.
 - **Admin dashboard** — KPIs, worker approvals, registration-fee review,
   users, requests/bookings, categories, areas, support and moderation,
   announcements, admin accounts and roles, audit log, analytics, settings,

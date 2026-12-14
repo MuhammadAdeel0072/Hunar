@@ -8,6 +8,7 @@ import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/models/models.dart';
+import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -33,16 +34,17 @@ Widget _workerHeader({
   required bool available,
   required bool verified,
   bool isDemo = false,
+  String? photoData,
+  String? photoUrl,
 }) =>
     Row(children: [
-      CircleAvatar(
+      PhotoAvatar(
+          name: name,
+          photoData: photoData,
+          photoUrl: photoUrl,
           radius: 32,
           backgroundColor: AppColors.tint,
-          child: Text(name.isEmpty ? '?' : name[0],
-              style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primaryPressed))),
+          foregroundColor: AppColors.primaryPressed),
       const SizedBox(width: 14),
       Expanded(
           child:
@@ -104,7 +106,9 @@ class WorkerProfileScreen extends ConsumerWidget {
               reviews: w.reviewCount,
               available: w.available,
               verified: w.verified,
-              isDemo: true),
+              isDemo: true,
+              photoData: w.photoData,
+              photoUrl: w.photoUrl),
           const SizedBox(height: 16),
           Card(
               child: ListTile(
@@ -253,7 +257,9 @@ class WorkerProfileScreen extends ConsumerWidget {
                 rating: ((m['ratingAvg'] as num?) ?? 0).toDouble(),
                 reviews: ((m['reviewCount'] as num?) ?? 0).toInt(),
                 available: m['available'] == true,
-                verified: m['verifiedId'] == true),
+                verified: m['verifiedId'] == true,
+                photoData: m['photoData'] as String?,
+                photoUrl: m['photoUrl'] as String?),
             const SizedBox(height: 16),
             Card(
                 child: ListTile(

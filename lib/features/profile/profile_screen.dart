@@ -85,6 +85,10 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
   Widget _body(Map<String, dynamic>? m, {bool loadFailed = false}) {
     // Addresses/favourites/preferences merge with Firestore on entry.
     LocalProfile.instance.syncWithFirestore();
+    // Live-adopt a photo changed/removed on another device.
+    if (m != null && m.containsKey('photoData')) {
+      LocalProfile.instance.adoptRemotePhotoData(m['photoData']);
+    }
     // Admin entry exists only in the private Admin build; in the
     // public build this branch is const-false and tree-shakes out,
     // and the claims provider is not even watched (v5.1.2).
@@ -144,7 +148,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                   color: AppColors.primary,
                   borderRadius: BorderRadius.circular(20)),
               child: Column(children: [
-                ProfileAvatar(name: displayName, radius: 38),
+                ProfileAvatar(name: displayName, radius: 38, onDark: true),
                 const SizedBox(height: 10),
                 Text(displayName,
                     textAlign: TextAlign.center,

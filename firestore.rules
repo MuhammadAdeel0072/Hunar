@@ -60,6 +60,17 @@ service cloud.firestore {
     function unchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
+    // Synced profile photo (v5.1.11): a capped base64 JPEG data URI
+    // stored in the document itself (no Storage/Blaze needed), or ''
+    // when the photo was removed. 204823 = prefix + base64(150 KB),
+    // the same cap the app compresses to before writing.
+    function photoValueOk(v) {
+      return v is string && v.size() <= 204823
+        && (v == '' || v.matches('data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}'));
+    }
+    function photoDataOk(d) {
+      return photoValueOk(d.get('photoData', ''));
+    }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || hasModule('customers'));
@@ -76,6 +87,7 @@ service cloud.firestore {
                 && request.resource.data.get('email', '') == request.auth.token.email))
         && request.resource.data.get('roles', []).hasOnly(['customer', 'worker'])
         && request.resource.data.get('status', 'active') == 'active'
+        && photoDataOk(request.resource.data)
         && !request.resource.data.keys().hasAny(['adminRole', 'adminModules', 'isAdmin']);
       // Users can edit their own profile. Roles may only ever GAIN a
       // public role (customer becomes worker from Profile); a role
@@ -86,6 +98,7 @@ service cloud.firestore {
       // method may set mobile/e-mail, but only to the value the token
       // has actually verified.
       allow update: if signedIn() && request.auth.uid == uid
+        && photoDataOk(request.resource.data)
         && !request.resource.data.keys()
              .hasAny(['adminRole', 'adminModules', 'isAdmin'])
         && request.resource.data.get('roles', [])
@@ -133,12 +146,14 @@ service cloud.firestore {
         && request.resource.data.get('reviewCount', 0) == 0
         && request.resource.data.get('verifiedId', false) == false
         && request.resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'pending']
+        && photoDataOk(request.resource.data)
         && request.resource.data.get('feeRequired', true) == true;
       // Workers edit their own profile, but approval state, ratings, the
       // verified badge and the fee state are admin/Cloud-Function only.
       // In particular a worker can never mark their own fee as verified
       // (FR-FEE-06 gate) or approve themselves.
       allow update: if signedIn() && request.auth.uid == uid
+        && photoDataOk(request.resource.data)
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt',
                       'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
@@ -148,6 +163,7 @@ service cloud.firestore {
       // for review once the fee is verified, or reopen a rejected profile
       // as a draft to fix it. Approval itself stays admin-only.
       allow update: if signedIn() && request.auth.uid == uid
+        && photoDataOk(request.resource.data)
         && unchanged(['ratingAvg', 'reviewCount', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'createdAt'])
         && ((resource.data.status in ['draft', 'rejected']
@@ -157,6 +173,7 @@ service cloud.firestore {
       // Worker may mark their own fee as submitted (pending) after paying;
       // verification is admin-only below (FR-FEE-06).
       allow update: if signedIn() && request.auth.uid == uid
+        && photoDataOk(request.resource.data)
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
                       'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
         && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
@@ -466,6 +483,7 @@ service cloud.firestore {
       function chatFieldTypesOk(d) {
         return d.get('participantNames', {}) is map
           && d.get('participantPhotos', {}) is map
+          && d.get('participantPhotos', {}).size() <= 2
           && d.get('unreadCounts', {}) is map
           && d.get('typing', {}) is map
           && d.get('pinnedBy', []) is list
@@ -509,6 +527,10 @@ service cloud.firestore {
              in request.resource.data.participants
         && request.resource.data.customerId != request.resource.data.workerId
         && chatFieldTypesOk(request.resource.data)
+        && photoValueOk(request.resource.data.get('participantPhotos', {})
+             .get(request.resource.data.participants[0], ''))
+        && photoValueOk(request.resource.data.get('participantPhotos', {})
+             .get(request.resource.data.participants[1], ''))
         && chatMembersOnly(request.resource.data);
       // Participants may move only the live thread state. Identity fields
       // (participants, participantIds, customerId, workerId, createdAt)
@@ -521,6 +543,8 @@ service cloud.firestore {
                        'participantPhotos', 'updatedAt', 'bookingId',
                        'requestId', 'reported'])
         && chatFieldTypesOk(request.resource.data)
+        && photoValueOk(request.resource.data.get('participantPhotos', {})
+             .get(request.auth.uid, ''))
         && chatMembersOnly(request.resource.data)
         // Nobody may attribute the last message to the other side.
         && (!('lastSenderId' in request.resource.data.diff(resource.data)

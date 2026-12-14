@@ -1,18 +1,13 @@
-import 'dart:convert';
 import '../../core/branding.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_config.dart';
-import '../../core/data/journey_logic.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/models/models.dart';
@@ -21,227 +16,9 @@ import '../../core/widgets/connection_status.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show WorkerCard;
+import 'local_profile.dart';
 
-/// On-phone profile extras (v5.1.5): profile photo, bio/city,
-/// favourite workers, saved addresses and notification preferences.
-/// Stored locally first so everything works immediately on the phone
-/// (photo shows at once and survives restart), then synced to
-/// Firestore/Storage best-effort when the backend is set up.
-class LocalProfile extends ChangeNotifier {
-  LocalProfile._();
-  static final LocalProfile instance = LocalProfile._();
-  static const _key = 'hunar_local_profile_v1';
-  bool _loaded = false;
-
-  String name = '';
-  String bio = '';
-  String city = '';
-
-  /// App language. English only; any stored value from older
-  /// versions (e.g. 'ur') is ignored and forced back to 'en'.
-  String language = 'en';
-  String? photoBase64;
-  String? photoUrl;
-  final Set<String> favourites = {};
-  final List<Map<String, String>> addresses = [];
-  bool notifyOffers = true;
-  bool notifyChat = true;
-  bool notifyBookings = true;
-
-  Uint8List? get photoBytes =>
-      photoBase64 == null ? null : base64Decode(photoBase64!);
-
-  Future<void> ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_key);
-      if (raw != null) {
-        final j = jsonDecode(raw) as Map<String, dynamic>;
-        name = j['name'] as String? ?? '';
-        bio = j['bio'] as String? ?? '';
-        city = j['city'] as String? ?? '';
-        language = 'en'; // English only; ignore stored value
-        photoBase64 = j['photoBase64'] as String?;
-        photoUrl = j['photoUrl'] as String?;
-        favourites
-            .addAll(((j['favourites'] as List?) ?? const []).map((e) => '$e'));
-        addresses.addAll(((j['addresses'] as List?) ?? const [])
-            .whereType<Map>()
-            .map((m) => m.map((k, v) => MapEntry('$k', '$v'))));
-        notifyOffers = j['notifyOffers'] != false;
-        notifyChat = j['notifyChat'] != false;
-        notifyBookings = j['notifyBookings'] != false;
-      }
-    } catch (e) {
-      debugPrint('LocalProfile load failed: $e');
-    }
-    notifyListeners();
-  }
-
-  Future<void> save() async {
-    language = 'en'; // English only
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-          _key,
-          jsonEncode({
-            'name': name,
-            'bio': bio,
-            'city': city,
-            'language': language,
-            'photoBase64': photoBase64,
-            'photoUrl': photoUrl,
-            'favourites': favourites.toList(),
-            'addresses': addresses,
-            'notifyOffers': notifyOffers,
-            'notifyChat': notifyChat,
-            'notifyBookings': notifyBookings,
-          }));
-    } catch (e) {
-      debugPrint('LocalProfile save failed: $e');
-    }
-  }
-
-  bool isFavourite(String workerId) => favourites.contains(workerId);
-
-  /// Writes profile-extra fields to users/{uid} with update() only:
-  /// a merge-set here could create a partial profile document that
-  /// then blocks real registration. When the profile document does
-  /// not exist yet the local cache keeps the data and
-  /// [syncWithFirestore] pushes it after registration completes.
-  Future<bool> _pushToFirestore(Map<String, dynamic> fields) async {
-    if (!firebaseReady) return false;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return false;
-    try {
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .update(fields);
-      return true;
-    } catch (e) {
-      debugPrint('LocalProfile Firestore sync pending: $e');
-      return false;
-    }
-  }
-
-  Future<void> toggleFavourite(String workerId) async {
-    favourites.contains(workerId)
-        ? favourites.remove(workerId)
-        : favourites.add(workerId);
-    await save();
-    await _pushToFirestore({'favouriteWorkerIds': favourites.toList()});
-  }
-
-  Future<void> syncAddresses() async {
-    await save();
-    await _pushToFirestore({'savedAddresses': addressesToFirestore(addresses)});
-  }
-
-  Future<void> syncNotificationPrefs() async {
-    await save();
-    await _pushToFirestore({
-      'notifyOffers': notifyOffers,
-      'notifyChat': notifyChat,
-      'notifyBookings': notifyBookings,
-    });
-  }
-
-  bool _syncing = false;
-  String? _syncedForUid;
-
-  /// Firestore is the source when signed in (v5.1.8): pull
-  /// favourites/addresses/preferences from users/{uid}, merge with
-  /// anything added locally (offline or before sign-in), then push
-  /// the merged result back so both sides agree.
-  Future<void> syncWithFirestore() async {
-    if (_syncing || !firebaseReady) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null || _syncedForUid == uid) return;
-    _syncing = true;
-    try {
-      await ensureLoaded();
-      final doc =
-          await FirebaseFirestore.instance.collection('users').doc(uid).get();
-      final m = doc.data();
-      if (m == null) return; // profile not created yet; local cache holds
-      final mergedFavourites =
-          mergeFavourites(favourites, m['favouriteWorkerIds']);
-      final mergedAddresses = mergeAddresses(
-          addresses, addressesFromFirestore(m['savedAddresses']));
-      favourites
-        ..clear()
-        ..addAll(mergedFavourites);
-      addresses
-        ..clear()
-        ..addAll(mergedAddresses);
-      if (m['notifyOffers'] is bool) notifyOffers = m['notifyOffers'] as bool;
-      if (m['notifyChat'] is bool) notifyChat = m['notifyChat'] as bool;
-      if (m['notifyBookings'] is bool) {
-        notifyBookings = m['notifyBookings'] as bool;
-      }
-      await save();
-      await _pushToFirestore({
-        'favouriteWorkerIds': favourites.toList(),
-        'savedAddresses': addressesToFirestore(addresses),
-        'notifyOffers': notifyOffers,
-        'notifyChat': notifyChat,
-        'notifyBookings': notifyBookings,
-      });
-      _syncedForUid = uid;
-    } catch (e) {
-      debugPrint('LocalProfile syncWithFirestore pending: $e');
-    } finally {
-      _syncing = false;
-    }
-  }
-
-  Future<void> resetForTest() async {
-    name = bio = city = '';
-    language = 'en';
-    photoBase64 = photoUrl = null;
-    favourites.clear();
-    addresses.clear();
-    _loaded = true;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_key);
-    notifyListeners();
-  }
-}
-
-/// Avatar that shows the user's own photo (local bytes or URL) or initial.
-class ProfileAvatar extends StatelessWidget {
-  const ProfileAvatar({super.key, required this.name, this.radius = 34});
-  final String name;
-  final double radius;
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: LocalProfile.instance,
-        builder: (_, __) {
-          final bytes = LocalProfile.instance.photoBytes;
-          final url = LocalProfile.instance.photoUrl;
-          return CircleAvatar(
-            radius: radius,
-            backgroundColor: Colors.white24,
-            backgroundImage: bytes != null
-                ? MemoryImage(bytes)
-                : (url != null && url.startsWith('http')
-                    ? NetworkImage(url)
-                    : null),
-            child: (bytes != null || (url?.startsWith('http') ?? false))
-                ? null
-                : Text(name.isEmpty ? '?' : name[0].toUpperCase(),
-                    style: TextStyle(
-                        fontSize: radius * 0.8,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white)),
-          );
-        },
-      );
-}
+export 'local_profile.dart';
 
 /// Heart toggle used on worker cards/profile.
 class FavouriteButton extends StatelessWidget {
@@ -287,6 +64,8 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
   void initState() {
     super.initState();
     final lp = LocalProfile.instance;
+    // Pull the account photo/profile from the server (other device).
+    lp.syncWithFirestore();
     lp.ensureLoaded().then((_) {
       if (!mounted) return;
       final profile = ref.read(myProfileProvider).valueOrNull;
@@ -301,15 +80,18 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
   Future<void> _pickPhoto(ImageSource source) async {
     try {
       final picked = await ImagePicker().pickImage(
-          source: source, maxWidth: 800, maxHeight: 800, imageQuality: 82);
+          source: source, maxWidth: 1024, maxHeight: 1024, imageQuality: 90);
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
-      LocalProfile.instance.photoBase64 = base64Encode(bytes);
-      await LocalProfile.instance.save();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Profile photo added. Tap Save to keep it.')));
-      }
+      // Compressed on the phone to a capped JPEG so it can sync
+      // inside Firestore on any device (v5.1.11).
+      final ok = await LocalProfile.instance.setPhotoFromBytes(bytes);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok
+              ? 'Profile photo added. Tap Save to sync it to your account.'
+              : 'That file is not a readable photo. Please choose '
+                  'another image.\nCode: invalid-image')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -340,15 +122,18 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
               _pickPhoto(ImageSource.camera);
             },
           ),
-          if (LocalProfile.instance.photoBase64 != null)
+          if (LocalProfile.instance.hasPhoto)
             ListTile(
               leading: const Icon(Icons.delete_outline, color: Colors.red),
               title: const Text('Remove photo'),
               onTap: () async {
                 Navigator.pop(sheet);
-                LocalProfile.instance.photoBase64 = null;
-                LocalProfile.instance.photoUrl = null;
-                await LocalProfile.instance.save();
+                await LocalProfile.instance.clearPhoto();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text(
+                          'Photo removed. Tap Save to sync the removal.')));
+                }
               },
             ),
         ]),
@@ -369,47 +154,58 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
     lp.city = _city.text.trim();
     await lp.save();
     var synced = false;
+    var syncCode = 'not-signed-in';
     try {
-      final user = FirebaseAuth.instance.currentUser;
+      final user = firebaseReady ? FirebaseAuth.instance.currentUser : null;
       if (user != null) {
-        String? url = lp.photoUrl;
-        final bytes = lp.photoBytes;
-        if (bytes != null) {
-          try {
-            final ref =
-                FirebaseStorage.instance.ref('profile_photos/${user.uid}.jpg');
-            await ref.putData(
-                bytes, SettableMetadata(contentType: 'image/jpeg'));
-            url = await ref.getDownloadURL();
-            lp.photoUrl = url;
-            await lp.save();
-          } catch (_) {
-            // Storage not set up yet: photo stays on phone, shown locally.
-          }
-        }
-        // update() only: a merge-set could create a partial profile
-        // document and block real registration (v5.1.8).
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(user.uid)
-            .update({
+        // The photo syncs inside Firestore as capped base64 JPEG
+        // (users/{uid}.photoData, '' when removed) — no Storage
+        // needed, so it reaches every device incl. the Admin phone.
+        final fields = <String, dynamic>{
           'name': lp.name,
-          if (lp.bio.isNotEmpty) 'bio': lp.bio,
-          if (lp.city.isNotEmpty) 'city': lp.city,
-          if (url != null) 'photoUrl': url,
-        });
+          'bio': lp.bio,
+          'city': lp.city,
+          'photoData': lp.photoData ?? '',
+          'photoUrl': lp.photoUrl ?? '',
+        };
+        final docRef =
+            FirebaseFirestore.instance.collection('users').doc(user.uid);
+        try {
+          await docRef.update(fields);
+        } on FirebaseException catch (e) {
+          if (e.code != 'not-found') rethrow;
+          // No profile document yet (e.g. the owner Admin account):
+          // create a complete minimal one. Only verified contact
+          // values are written, exactly as firestore.rules requires.
+          await docRef.set({
+            ...fields,
+            'email': user.emailVerified ? (user.email ?? '') : '',
+            'mobile': user.phoneNumber ?? '',
+            'emailVerified': user.emailVerified,
+            'phoneVerified': user.phoneNumber != null,
+            'roles': ['customer'],
+            'status': 'active',
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+        await lp.mirrorPhotoToWorkerDoc();
         synced = true;
         ref.invalidate(myProfileProvider);
       }
+    } on FirebaseException catch (e) {
+      syncCode = e.code;
+      logLoadError('edit profile sync', e);
     } catch (e) {
+      syncCode = 'unknown';
       logLoadError('edit profile sync', e);
     }
     if (!mounted) return;
     setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(synced
-            ? 'Profile saved.'
-            : 'Profile saved on this phone. Server sync is still pending.')));
+            ? 'Profile saved and synced to your account.'
+            : 'Profile saved on this phone. Server sync is still '
+                'pending.\nCode: $syncCode')));
     if (Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 

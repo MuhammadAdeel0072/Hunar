@@ -49,7 +49,8 @@ class Worker {
       required this.available,
       required this.verified,
       this.isDemo = false,
-      this.photoUrl});
+      this.photoUrl,
+      this.photoData});
   final String id, name, service, areaLabel;
   final double rating, lat, lng, radiusKm;
   final int reviewCount, baseFee;
@@ -57,6 +58,8 @@ class Worker {
   /// True only for on-phone demo seed data (v5.1.1); UI must label it.
   final bool isDemo;
   final String? photoUrl;
+  /// Synced profile photo (base64 JPEG data URI, v5.1.11).
+  final String? photoData;
   double? distanceKm; // filled by the client (Haversine, approximate)
   Worker copyWith({double? lat, double? lng, String? areaLabel}) => Worker(
       id: id, name: name, service: service,
@@ -64,7 +67,7 @@ class Worker {
       reviewCount: reviewCount, baseFee: baseFee,
       lat: lat ?? this.lat, lng: lng ?? this.lng, radiusKm: radiusKm,
       available: available, verified: verified, isDemo: isDemo,
-      photoUrl: photoUrl);
+      photoUrl: photoUrl, photoData: photoData);
   factory Worker.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const <String, dynamic>{};
     final g =
@@ -82,7 +85,8 @@ class Worker {
         radiusKm: (m['radiusKm'] ?? 10).toDouble(),
         available: m['available'] ?? false,
         verified: m['verifiedId'] ?? false,
-        photoUrl: m['photoUrl'] as String?);
+        photoUrl: m['photoUrl'] as String?,
+        photoData: m['photoData'] as String?);
   }
 }
 

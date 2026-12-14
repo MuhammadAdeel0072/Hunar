@@ -20,6 +20,8 @@ Map<String, dynamic> chatDocShape({
   required String otherUid,
   String myName = '',
   String otherName = '',
+  String? myPhotoData,
+  String? otherPhotoData,
   String? requestId,
   String? bookingId,
   String? customerId,
@@ -30,7 +32,14 @@ Map<String, dynamic> chatDocShape({
     'participants': pair,
     'participantIds': pair,
     'participantNames': {me: myName, otherUid: otherName},
-    'participantPhotos': <String, String>{},
+    // Synced profile photos (base64 JPEG data URIs, v5.1.11) so both
+    // sides see each other's photo in inbox/thread. Each side also
+    // refreshes its own entry when opening the thread.
+    'participantPhotos': <String, String>{
+      if (myPhotoData != null && myPhotoData.isNotEmpty) me: myPhotoData,
+      if (otherPhotoData != null && otherPhotoData.isNotEmpty)
+        otherUid: otherPhotoData,
+    },
     'customerId': customerId ?? me,
     'workerId': workerId ?? otherUid,
     if (requestId != null) 'requestId': requestId,

@@ -11,10 +11,12 @@ import '../../core/demo/demo_store.dart';
 import '../../core/location/place_suggestions.dart';
 import '../../core/location/suggestion_dropdown.dart';
 import '../../core/models/models.dart';
+import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat;
+import '../profile/local_profile.dart';
 import 'home_screens.dart' show CustomerNav, WorkerCard;
 
 /// Google-Maps-style search screen (v5.1.1).
@@ -410,13 +412,18 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                       ),
                       GestureDetector(
                         onTap: () => context.go('/profile'),
-                        child: const Padding(
-                          padding: EdgeInsets.only(right: 10),
-                          child: CircleAvatar(
-                              radius: 16,
-                              backgroundColor: AppColors.primary,
-                              child: Icon(Icons.person,
-                                  size: 18, color: Colors.white)),
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: ListenableBuilder(
+                            listenable: LocalProfile.instance,
+                            builder: (_, __) => PhotoAvatar(
+                                name: LocalProfile.instance.name,
+                                photoBytes: LocalProfile.instance.photoBytes,
+                                photoUrl: LocalProfile.instance.photoUrl,
+                                radius: 16,
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: Colors.white),
+                          ),
                         ),
                       ),
                     ]),
