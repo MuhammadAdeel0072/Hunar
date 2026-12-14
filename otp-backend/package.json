@@ -1,10 +1,9 @@
 {
   "description": "Hunar Near Me email OTP backend for Vercel serverless (Brevo transactional email, zero dependencies)",
   "engines": {
-    "node": ">=18"
+    "node": "20.x"
   },
   "license": "UNLICENSED",
-  "main": "server.js",
   "name": "hunar-otp-backend",
   "private": true,
   "scripts": {
