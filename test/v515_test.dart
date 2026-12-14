@@ -7,7 +7,6 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hunar_near_me/core/demo/demo_store.dart';
-import 'package:hunar_near_me/features/chat/chat_screens.dart';
 import 'package:hunar_near_me/features/home/home_screens.dart';
 import 'package:hunar_near_me/features/home/map_search_screen.dart';
 import 'package:hunar_near_me/features/journey/journey_screens.dart';
@@ -57,6 +56,24 @@ void main() {
       expect(find.text('Top rated near you'), findsOneWidget);
       expect(find.text('Bilal Hussain'), findsOneWidget);
       expect(find.text('Demo'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home request card opens the request flow', (tester) async {
+      _phoneSize(tester);
+      final router = GoRouter(routes: [
+        GoRoute(path: '/', builder: (_, __) => const HomeScreen()),
+        GoRoute(
+            path: '/request/new',
+            builder: (_, __) =>
+                const Scaffold(body: Center(child: Text('New request form')))),
+      ]);
+      await tester.pumpWidget(
+          ProviderScope(child: MaterialApp.router(routerConfig: router)));
+      await tester.pump();
+      await tester.tap(find.text('Post a request and get offers'));
+      await tester.pumpAndSettle();
+      expect(find.text('New request form'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
