@@ -9,7 +9,7 @@ const {
   hashOtp,
   createBrevoSender,
   buildOtpEmail,
-} = require('../server');
+} = require('../local-server');
 
 /** Start a server on an ephemeral port with a fake clock + captured sender. */
 async function startTestServer(overrides = {}) {

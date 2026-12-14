@@ -3,7 +3,7 @@
 A small, **zero-dependency** Node.js service that emails a 6-digit
 verification code (OTP) through [Brevo](https://www.brevo.com/)
 transactional email and verifies it. Production hosting is **Vercel
-serverless functions**; `server.js` remains only as a local/legacy
+serverless functions**; `local-server.js` remains only as a local/legacy
 single-process alternative.
 
 The Brevo API key and OTP signing secret live only in Vercel environment
@@ -145,7 +145,7 @@ otp-backend/
   lib/brevo.js              Brevo API sender
   lib/email-template.js     Branded OTP email
   lib/otp-store.js          Shared validation/constants + legacy store
-  server.js                 Local/legacy single-process server
+  local-server.js                 Local/legacy single-process server
   test/otp.test.js          Legacy server tests
   test/vercel.test.js       Serverless handler tests (Brevo mocked)
   vercel.json               Clean-path rewrites
