@@ -584,8 +584,14 @@ service cloud.firestore {
         && request.resource.data.rating is number
         && request.resource.data.rating >= 1
         && request.resource.data.rating <= 5
+        && id == 'review_' + request.resource.data.bookingId
+        && request.resource.data.get('text', '') is string
+        && request.resource.data.get('text', '').size() <= 500
+        && request.resource.data.get('createdAt', null) == request.time
         && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId == request.auth.uid
-        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status == 'completed';
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId == request.resource.data.workerId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status == 'completed'
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('reviewed', false) != true;
       // Moderation hide/unhide without Cloud Functions: only the
       // visibility fields may move (mirrors adminModerateReview).
       allow update: if hasModule('moderation')
@@ -972,7 +978,44 @@ service cloud.firestore {
       allow delete: if false;
     }
     match /transactions/{id} { allow read, write: if false; }
-    match /disputes/{id} { allow read, write: if false; }
+    // Phase 8 disputes: deterministic id prevents duplicates; customer
+    // creates within 12h of completion; admin (bookings module) decides
+    // with reason; no refund/reversal fields are writable.
+    match /disputes/{id} {
+      allow read: if signedIn() && (resource.data.customerId == request.auth.uid
+        || resource.data.workerId == request.auth.uid || hasModule('bookings'));
+      allow create: if contactVerified()
+        && id == 'dispute_' + request.resource.data.bookingId
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.get('reason', '') is string
+        && request.resource.data.get('reason', '').size() > 0
+        && request.resource.data.get('reason', '').size() <= 1000
+        && request.resource.data.get('createdAt', null) == request.time
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId == request.resource.data.workerId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status in ['completed', 'disputed']
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('completedAt', request.time)
+             + duration.value(12, 'h') >= request.time;
+      allow update: if hasModule('bookings')
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'decided'
+        && request.resource.data.get('decision', '') in ['customer_upheld', 'professional_upheld', 'no_action']
+        && request.resource.data.get('decisionReason', '') is string
+        && request.resource.data.get('decisionReason', '').size() > 0
+        && request.resource.data.get('decidedBy', '') == request.auth.uid
+        && request.resource.data.get('decidedAt', null) == request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'decision', 'decisionReason', 'decidedBy', 'decidedAt']);
+      allow delete: if false;
+      match /history/{hid} {
+        allow read: if hasModule('bookings');
+        allow create: if hasModule('bookings') && hid == 'decision'
+          && request.resource.data.get('actorId', '') == request.auth.uid
+          && request.resource.data.get('createdAt', null) == request.time;
+        allow update, delete: if false;
+      }
+    }
 
     match /{document=**} { allow read, write: if false; }
   }

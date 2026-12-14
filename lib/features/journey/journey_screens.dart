@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
 import '../../core/data/booking_logic.dart';
+import '../../core/data/dispute_logic.dart';
 import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
 import '../../core/data/notifications.dart';
 import '../../core/data/wallet_logic.dart';
@@ -1267,9 +1268,30 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                           ],
                         ),
                       );
-                      if (ok == true && ctrl.text.trim().isNotEmpty) {
-                        await _setStatus('disputed',
-                            extra: {'disputeReason': ctrl.text.trim()});
+                      if (ok == true && validDisputeReason(ctrl.text)) {
+                        try {
+                          final batch = _db.batch();
+                          batch.update(_db.collection('bookings').doc(widget.bookingId), {
+                            'status': 'disputed',
+                            'disputedAt': FieldValue.serverTimestamp(),
+                            'disputeReason': ctrl.text.trim(),
+                            'statusUpdatedAt': FieldValue.serverTimestamp(),
+                          });
+                          batch.set(_db.collection('disputes').doc(disputeDocId(widget.bookingId)), {
+                            'bookingId': widget.bookingId,
+                            'customerId': _uid,
+                            'workerId': m['workerId'],
+                            'reason': ctrl.text.trim(),
+                            'status': 'open',
+                            'commissionState': 'deducted_frozen',
+                            'createdAt': FieldValue.serverTimestamp(),
+                          });
+                          await batch.commit();
+                          if (mounted) _snack(context, 'Dispute submitted for admin review.');
+                        } catch (e) {
+                          logLoadError('dispute', e);
+                          if (mounted) _snack(context, 'Could not submit dispute (window may have closed).');
+                        }
                       }
                     },
                     onChat: otherUid == null
@@ -1305,11 +1327,15 @@ class _ReviewState extends State<ReviewScreen> {
     }
     setState(() => _busy = true);
     try {
+      if (!validReview(_rating, _text.text)) throw StateError('invalid review');
       final booking =
           await _db.collection('bookings').doc(widget.bookingId).get();
       final b = booking.data() ?? {};
+      if (!reviewEligible(status: '${b['status']}', isCustomer: b['customerId'] == _uid, alreadyReviewed: b['reviewed'] == true)) {
+        throw StateError('not eligible');
+      }
       final me = await _db.collection('users').doc(_uid).get();
-      await _db.collection('reviews').add({
+      await _db.collection('reviews').doc(reviewDocId(widget.bookingId)).set({
         'bookingId': widget.bookingId,
         'workerId': b['workerId'],
         'customerId': _uid,

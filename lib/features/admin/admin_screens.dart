@@ -1306,6 +1306,11 @@ class _AdminSupportState extends State<AdminSupportScreen> {
   Widget _moderationLinks() => const Column(children: [
         AdminSectionTitle('Moderation'),
         AdminModuleTile(
+            icon: Icons.gavel_outlined,
+            title: 'Disputes',
+            subtitle: 'Review and decide disputes',
+            route: '/admin/disputes'),
+        AdminModuleTile(
             icon: Icons.rate_review_outlined,
             title: 'Review moderation',
             subtitle: 'Hide or unhide reviews',

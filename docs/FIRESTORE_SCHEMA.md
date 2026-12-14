@@ -18,7 +18,8 @@ directly, Hunar never holds service payments.
 | Bids | `offers/{requestId}_{workerId}` | Phase 5: deterministic bid id (one bid doc per professional/request), price/message/status/counterPrice/counterAccepted; requests carry bidDurationHours/extensionUsed/publishedAt/expiresAt; bookings use deterministic `booking_{requestId}` + offerId. Admin presets in `settings/system` (bidDurationPresetsHours, defaultBidDurationHours). |
 | Bookings & scheduling | `bookings/{id}` | Phase 6: deterministic `booking_{requestId}`, awaiting_acceptance → booked → on_the_way → in_progress → completed → disputed (12h window), declined/cancelled terminal; agreedPrice/offerId frozen, scheduledAt copied from request, proposedScheduledAt/proposedBy consented reschedule, server timestamps. Chats require requestId (bid) or bookingId context; losing bids reject new messages. Notifications use deterministic dedupe ids for subject events. |
 | Conversations & messages | `chats/{id}`, `chats/{id}/messages/{mid}` | Text chat after a bid; participant-only access. Media deferred (Spark). |
-| Reviews | `reviews/{id}` | Only after eligible completed service (Phase 8 integrity checks). |
+| Reviews | `reviews/review_{bookingId}` | Phase 8: deterministic one-per-booking, own completed unreviewed booking, worker matches booking, rating 1–5. |
+| Disputes | `disputes/dispute_{bookingId}`, `.../history/decision` | Phase 8: customer creates within 12h, commission deducted_frozen, admin decision + reason/maker/time, immutable history, no automatic refund/reversal. |
 | Notifications | `notifications/{id}` | In-app notifications, whitelisted shape, recipient-only read/update of read flag. FCM sending deferred. |
 | Admin settings | `settings/{id}`, `appConfig/branding`, `content/{id}`, `announcements/{id}`, `locations/{id}`, `popularAreas/{id}` | Admin-module writes; branding/content public read. |
 | Support / reports / audit | `supportTickets/{id}`, `reports/{id}`, `auditLog/{id}` | Reporter/owner + admin-module queues; audit log admin-create, super-admin read, immutable. |
@@ -27,11 +28,10 @@ directly, Hunar never holds service payments.
 
 ## Deferred collections (explicit deny in rules)
 
-Production wallet/commission and disputes are deferred under the Spark
-pilot. `wallets`, `walletTransactions`, `transactions`, and `disputes`
-are explicitly denied to all clients in `firestore.rules` until an
-owner-approved Phase 7/8 design exists. No client-side financial
-operations are introduced.
+`wallets`, `walletTransactions`, and `transactions` remain explicitly
+denied to all clients. Phase 7 wallet/commission and Phase 8 disputes
+use their own collections/rules; Safepay crediting remains fail-closed
+without trusted server verification.
 
 ## Security model
 

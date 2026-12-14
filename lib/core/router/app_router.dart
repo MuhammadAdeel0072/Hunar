@@ -150,6 +150,9 @@ List<RouteBase> adminRoutes() => [
           path: '/admin/analytics',
           builder: (_, __) => const AdminAnalyticsScreen()),
       GoRoute(
+          path: '/admin/disputes',
+          builder: (_, __) => const AdminDisputesScreen()),
+      GoRoute(
           path: '/admin/reviews',
           builder: (_, __) => const AdminReviewsScreen()),
       GoRoute(

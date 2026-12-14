@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/demo/demo_store.dart' show DemoStore;
@@ -1268,4 +1269,79 @@ class _AdminAnalyticsState extends State<AdminAnalyticsScreen> {
           bottomNavigationBar: const AdminNav(index: 4),
         ),
       );
+}
+
+// ------------------------------------------------------------ disputes (Phase 8)
+/// Admin dispute queue: decision records outcome/reason/maker/time and an
+/// audit history entry. No refund/reversal is performed (owner decision).
+class AdminDisputesScreen extends StatelessWidget {
+  const AdminDisputesScreen({super.key});
+  @override
+  Widget build(BuildContext context) => AdminGate(
+        module: 'bookings',
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: const Text('Disputes')),
+          body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('disputes')
+              .orderBy('createdAt', descending: true).snapshots(),
+          builder: (context, snap) {
+            if (snap.hasError) return const Center(child: Text('Could not load disputes.'));
+            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            final docs = snap.data!.docs;
+            if (docs.isEmpty) return const Center(child: Text('No disputes.'));
+            return ListView(children: [
+              for (final d in docs)
+                Card(child: ListTile(
+                  title: Text('Booking ${d.data()['bookingId']} — ${d.data()['status']}'),
+                  subtitle: Text('${d.data()['reason']}\nCommission: ${d.data()['commissionState'] ?? 'deducted_frozen'}'
+                      '${d.data()['decision'] != null ? '\nDecision: ${d.data()['decision']} — ${d.data()['decisionReason']}' : ''}'),
+                  isThreeLine: true,
+                  trailing: d.data()['status'] == 'open'
+                      ? FilledButton(onPressed: () => _decide(context, d), child: const Text('Decide'))
+                      : null,
+                )),
+            ]);
+          },
+        ),
+        ),
+      );
+
+  Future<void> _decide(BuildContext context, QueryDocumentSnapshot<Map<String, dynamic>> d) async {
+    var outcome = 'no_action';
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: const Text('Decide dispute'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButton<String>(value: outcome, isExpanded: true,
+            items: const [
+              DropdownMenuItem(value: 'customer_upheld', child: Text('Customer upheld')),
+              DropdownMenuItem(value: 'professional_upheld', child: Text('Professional upheld')),
+              DropdownMenuItem(value: 'no_action', child: Text('No action')),
+            ], onChanged: (v) => setState(() => outcome = v ?? outcome)),
+          TextField(controller: reason, maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Decision reason (required)')),
+          const Text('No refund or commission reversal is performed automatically.'),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Record decision')),
+        ],
+      )));
+    if (ok != true || reason.text.trim().isEmpty) return;
+    final db = FirebaseFirestore.instance;
+    final batch = db.batch();
+    batch.update(d.reference, {
+      'status': 'decided', 'decision': outcome,
+      'decisionReason': reason.text.trim(),
+      'decidedBy': FirebaseAuth.instance.currentUser?.uid ?? '',
+      'decidedAt': FieldValue.serverTimestamp(),
+    });
+    batch.set(d.reference.collection('history').doc('decision'), {
+      'action': 'decision', 'decision': outcome,
+      'reason': reason.text.trim(), 'actorId': FirebaseAuth.instance.currentUser?.uid ?? '',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+  }
 }
