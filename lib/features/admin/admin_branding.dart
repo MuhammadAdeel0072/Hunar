@@ -13,17 +13,20 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
 
-/// App logo / branding module (v5.1.7, private Admin build only,
-/// SuperAdmin). Pick any image from gallery or camera and apply it
-/// as the in-app logo for all users: the file goes to Firebase
-/// Storage `branding/logo_<timestamp>.jpg` and its URL to Firestore
-/// `appConfig/branding` (public read), which every install streams
-/// through [brandingProvider].
+/// App logo / branding module (v5.1.7 logo, v5.1.9 app name,
+/// private Admin build only, SuperAdmin). Pick any image from
+/// gallery or camera and apply it as the in-app logo for all users:
+/// the file goes to Firebase Storage `branding/logo_<timestamp>.jpg`
+/// and its URL to Firestore `appConfig/branding` (public read),
+/// which every install streams through [brandingProvider]. The app
+/// name is written to the same document (`appName`, merge) and
+/// streams to every install the same way.
 ///
 /// With no backend (demo preview, or the upload/write fails because
-/// server setup is not finished) the logo is saved on this device
-/// only, clearly labelled "Demo / this device only", and the app
-/// still shows it in-app on this phone. Nothing is faked as live.
+/// server setup is not finished) the logo and name are saved on
+/// this device only, clearly labelled "Demo / this device only",
+/// and the app still shows them in-app on this phone. Nothing is
+/// faked as live.
 
 String _errorCode(Object e) => e is FirebaseException ? e.code : 'internal';
 
@@ -37,6 +40,15 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
   Uint8List? _picked;
   bool _saving = false;
   bool _resetting = false;
+  bool _savingName = false;
+  bool _resettingName = false;
+
+  /// App-name field. Starts at the default and follows the live
+  /// branding value until the admin types; typing stops the sync so
+  /// a streamed update never overwrites an edit in progress.
+  final _nameController = TextEditingController(text: kDefaultAppName);
+  bool _nameEdited = false;
+  String? _nameError;
 
   /// Last problem, shown in a card with its real Code: line.
   String? _error;
@@ -44,7 +56,13 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
   /// Set when a save fell back to this device only.
   bool _savedLocalOnly = false;
 
-  bool get _busy => _saving || _resetting;
+  bool get _busy => _saving || _resetting || _savingName || _resettingName;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
 
   void _refreshBranding() => ref.read(brandingRefreshProvider.notifier).state++;
 
@@ -221,6 +239,128 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
     }
   }
 
+  /// Live Firestore writer for the app name (merge, so the logo
+  /// fields in the same document are untouched).
+  Future<void> _writeNameRemote(String appName) async {
+    final user = FirebaseAuth.instance.currentUser;
+    await FirebaseFirestore.instance
+        .collection(kBrandingCollection)
+        .doc(kBrandingDoc)
+        .set({
+      'appName': appName,
+      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedBy': user?.email ?? user?.uid ?? 'admin',
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> _saveName() async {
+    if (_busy) return;
+    final error = appNameError(_nameController.text);
+    if (error != null) {
+      setState(() => _nameError = error);
+      return;
+    }
+    setState(() {
+      _savingName = true;
+      _error = null;
+      _nameError = null;
+      _savedLocalOnly = false;
+    });
+    try {
+      if (adminBackendReady && (!await ensureStepUp(context) || !mounted)) {
+        return;
+      }
+      final result = await saveBrandingAppName(
+        rawName: _nameController.text,
+        writeRemote: adminBackendReady ? _writeNameRemote : null,
+      );
+      if (result.isLive) await auditAdmin('branding_name_change');
+      _refreshBranding();
+      if (!mounted) return;
+      setState(() {
+        _nameController.text = result.appName;
+        _nameEdited = false;
+        _savedLocalOnly = result.isLocalDemo;
+        if (result.error != null) {
+          logLoadError('admin branding name save', result.error!);
+          _error =
+              'Could not save the app name for all users. Check the server '
+              'setup (Firestore rules) and your connection. The name is '
+              'saved on this device only (Demo) for now.\n'
+              'Code: ${_errorCode(result.error!)}';
+        }
+      });
+      adminSnack(
+          context,
+          result.isLive
+              ? 'App name applied. The in-app name now updates for all users.'
+              : result.error == null
+                  ? 'Demo: app name saved on this device only. It will go '
+                      'live for all users after server setup.'
+                  : 'App name saved on this device only (Demo) for now.');
+    } finally {
+      if (mounted) setState(() => _savingName = false);
+    }
+  }
+
+  Future<void> _resetName() async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Reset to default app name?'),
+        content: const Text('The custom app name will be removed and '
+            '"$kDefaultAppName" will show again for all users.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Reset name')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _resettingName = true;
+      _error = null;
+      _nameError = null;
+    });
+    try {
+      if (adminBackendReady && (!await ensureStepUp(context) || !mounted)) {
+        return;
+      }
+      final result = await resetBrandingAppName(
+        writeRemote: adminBackendReady ? _writeNameRemote : null,
+      );
+      if (result.isLive) await auditAdmin('branding_name_reset');
+      _refreshBranding();
+      if (!mounted) return;
+      setState(() {
+        _nameController.text = kDefaultAppName;
+        _nameEdited = false;
+        _savedLocalOnly = result.isLocalDemo && result.error != null;
+        if (result.error != null) {
+          logLoadError('admin branding name reset', result.error!);
+          _error = 'Could not reset the app name for all users. Check the '
+              'server setup and your connection. This device now shows '
+              'the default name.\nCode: ${_errorCode(result.error!)}';
+        }
+      });
+      adminSnack(
+          context,
+          result.isLive
+              ? 'Default app name restored for all users.'
+              : result.error == null
+                  ? 'Demo: app name cleared on this device. '
+                      'Default name restored.'
+                  : 'Default name restored on this device only (Demo).');
+    } finally {
+      if (mounted) setState(() => _resettingName = false);
+    }
+  }
+
   Widget _previewCard(BrandingConfig config) => Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -239,6 +379,17 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
               ),
               child: const BrandingLogo(size: 136),
             ),
+            const SizedBox(height: 12),
+            Text(config.appName,
+                textAlign: TextAlign.center,
+                style:
+                    const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            const SizedBox(height: 4),
+            Text(config.appNameSourceLabel,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600)),
             const SizedBox(height: 12),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               if (config.isLocalDemo) ...[
@@ -259,8 +410,19 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Keep the name field on the live value until the admin types.
+    ref.listen(brandingProvider, (_, next) {
+      final name = next.valueOrNull?.appName;
+      if (!_nameEdited && name != null && _nameController.text != name) {
+        _nameController.text = name;
+      }
+    });
     final config =
         ref.watch(brandingProvider).valueOrNull ?? BrandingConfig.defaultConfig;
+    final previewName = _nameEdited
+        ? (normalizeAppName(_nameController.text) ??
+            _nameController.text.trim())
+        : config.appName;
     final demoMode = !adminBackendReady || _savedLocalOnly;
     return AdminGate(
       module: 'settings',
@@ -286,9 +448,9 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
                     Expanded(
                       child: Text(
                         'Demo / this device only: server setup is not '
-                        'complete, so a logo saved here shows in the app '
-                        'on this phone only. After server setup, saving '
-                        'here updates the logo for all users.',
+                        'complete, so a logo or app name saved here shows '
+                        'in the app on this phone only. After server '
+                        'setup, saving here updates them for all users.',
                         style: TextStyle(fontSize: 13, height: 1.4),
                       ),
                     ),
@@ -297,7 +459,134 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
             const SizedBox(height: 14),
           ],
           _previewCard(config),
-          const SizedBox(height: 16),
+          if (_error != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFDECEA),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFF2B8B2)),
+              ),
+              child:
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Icon(Icons.error_outline,
+                    size: 20, color: AppColors.danger),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(_error!,
+                      style: const TextStyle(fontSize: 13, height: 1.4)),
+                ),
+                TextButton(
+                  onPressed: () {
+                    setState(() => _error = null);
+                    _refreshBranding();
+                  },
+                  child: const Text('Retry'),
+                ),
+              ]),
+            ),
+          ],
+          const SizedBox(height: 20),
+          const Text('App name',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          const SizedBox(height: 6),
+          const Text(
+            'This name shows on the welcome, login, home and '
+            'about/settings screens.',
+            style: TextStyle(color: AppColors.textSecondary, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('brandingAppNameField'),
+            controller: _nameController,
+            enabled: !_busy,
+            maxLength: kMaxAppNameLength,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              labelText: 'App name',
+              hintText: kDefaultAppName,
+              helperText:
+                  '$kMinAppNameLength to $kMaxAppNameLength characters.',
+              errorText: _nameError,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() {
+              _nameEdited = true;
+              _nameError = null;
+            }),
+            onSubmitted: (_) => _saveName(),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(children: [
+                const Text('Live preview',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                const SizedBox(height: 14),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  const BrandingLogo(size: 48),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      previewName.isEmpty ? kDefaultAppName : previewName,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 20),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Text(
+                  _nameEdited
+                      ? 'Preview only. This is not saved yet.'
+                      : config.appNameSourceLabel,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppColors.textSecondary),
+                ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 12),
+          PrimaryButton(
+            key: const Key('brandingSaveAppName'),
+            label: 'Save app name',
+            trailing: Icons.check_circle_outline,
+            loading: _savingName,
+            onPressed: _busy ? null : _saveName,
+          ),
+          const SizedBox(height: 10),
+          OutlineButtonX(
+            key: const Key('brandingResetAppName'),
+            label:
+                _resettingName ? 'Resetting...' : 'Reset to default app name',
+            icon: Icons.restart_alt_outlined,
+            onPressed: _busy ? null : _resetName,
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.tint,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, size: 20, color: AppColors.primary),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'The in-app name changes instantly for all users '
+                      'when the backend is live. The phone home-screen '
+                      'label changes only with a new APK build.',
+                      style: TextStyle(fontSize: 13, height: 1.4),
+                    ),
+                  ),
+                ]),
+          ),
+          const SizedBox(height: 20),
           const Text('Choose a new logo',
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
           const SizedBox(height: 6),
@@ -344,34 +633,6 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
                       style: TextStyle(color: AppColors.textSecondary)),
                 ]),
               ),
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFDECEA),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFF2B8B2)),
-              ),
-              child:
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Icon(Icons.error_outline,
-                    size: 20, color: AppColors.danger),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(_error!,
-                      style: const TextStyle(fontSize: 13, height: 1.4)),
-                ),
-                TextButton(
-                  onPressed: () {
-                    setState(() => _error = null);
-                    _refreshBranding();
-                  },
-                  child: const Text('Retry'),
-                ),
-              ]),
             ),
           ],
           const SizedBox(height: 18),

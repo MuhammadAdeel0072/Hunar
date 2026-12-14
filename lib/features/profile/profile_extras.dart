@@ -819,10 +819,12 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 24),
-          Center(child: BrandingLogo(size: 64)),
+          const Center(child: BrandingLogo(size: 64)),
           const SizedBox(height: 8),
           const Center(
-              child: Text('Hunar Near Me · ${AppConfig.versionLabel}',
+              child: BrandingAppName(
+                  suffix: ' · ${AppConfig.versionLabel}',
+                  textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary))),
         ]),
       ),

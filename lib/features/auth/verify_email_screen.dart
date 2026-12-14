@@ -6,7 +6,9 @@ import 'package:go_router/go_router.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
+import 'package:pinput/pinput.dart';
 import 'auth_repository.dart';
+import 'email_otp_service.dart';
 import 'email_verification.dart';
 import 'profile_sync.dart';
 
@@ -41,9 +43,11 @@ class VerifyEmailArgs {
   final SignupData? signupData;
 }
 
-enum _Phase { addForm, pending, verified }
+enum _Phase { addForm, otpEntry, pending, verified }
 
-/// Optional e-mail verification. Never blocks app use: Skip / Later is
+/// Optional e-mail verification. Primary path (v5.1.9): a 6-digit code
+/// mailed by the OTP backend. The Firebase verification link remains as
+/// a clearly labelled fallback. Never blocks app use: Skip / Later is
 /// always available and the mobile number stays the main login.
 class VerifyEmailScreen extends ConsumerStatefulWidget {
   const VerifyEmailScreen({super.key, this.args = const VerifyEmailArgs()});
@@ -55,15 +59,22 @@ class VerifyEmailScreen extends ConsumerStatefulWidget {
 class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     with WidgetsBindingObserver {
   final _email = TextEditingController();
+  final _otpCode = TextEditingController();
   int _cooldownLeft = 0;
+  int _otpCooldownLeft = 0;
+  bool _linkSent = false;
+  bool _verifiedByCode = false;
+  bool _waking = false;
   _Phase _phase = _Phase.addForm;
   String? _pendingEmail;
   String? _error;
   String? _notice;
   bool _busy = false;
   Timer? _timer;
+  Timer? _otpTimer;
 
   EmailVerificationService get _service => ref.read(emailServiceProvider);
+  EmailOtpService get _otpService => ref.read(emailOtpServiceProvider);
   bool get _registration => widget.args.signupData != null;
   bool _profileCreated = false;
 
@@ -84,6 +95,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     } else if (known != null) {
       _phase = _Phase.pending;
       _pendingEmail = known;
+      _linkSent = a.justSent;
       if (a.justSent) _startCooldown();
       // The link may already have been tapped in the mail app.
       WidgetsBinding.instance.addPostFrameCallback((_) => _check(silent: true));
@@ -105,7 +117,9 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _otpTimer?.cancel();
     _email.dispose();
+    _otpCode.dispose();
     super.dispose();
   }
 
@@ -117,6 +131,18 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
         t.cancel();
       } else if (mounted) {
         setState(() => _cooldownLeft--);
+      }
+    });
+  }
+
+  void _startOtpCooldown() {
+    _otpCooldownLeft = 60;
+    _otpTimer?.cancel();
+    _otpTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (_otpCooldownLeft == 0) {
+        t.cancel();
+      } else if (mounted) {
+        setState(() => _otpCooldownLeft--);
       }
     });
   }
@@ -171,6 +197,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
       setState(() {
         _pendingEmail = email;
         _phase = _Phase.pending;
+        _linkSent = true;
         _notice = 'Verification mail sent.';
       });
       _startCooldown();
@@ -198,7 +225,10 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
       final done = await _withPassword(
           (pw) => _service.resendVerification(email, password: pw));
       if (!mounted || !done) return;
-      setState(() => _notice = 'Verification mail sent again.');
+      setState(() {
+        _linkSent = true;
+        _notice = 'Verification mail sent again.';
+      });
       _startCooldown();
     } on FirebaseAuthException catch (e) {
       if (mounted) {
@@ -210,6 +240,108 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Primary path: mail a 6-digit code via the OTP backend. On any
+  /// failure the error is shown honestly and the verification-link
+  /// fallback stays visible; success is never faked.
+  Future<void> _sendOtp() async {
+    final email = Emails.normalize(_pendingEmail ?? _email.text);
+    if (!Emails.isValid(email)) {
+      setState(() => _error =
+          Emails.optionalValidator(email) ?? 'Enter a valid e-mail address.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+      _waking = false;
+    });
+    try {
+      await _otpService.sendEmailOtp(email, onWaking: () {
+        if (mounted) setState(() => _waking = true);
+      });
+      if (!mounted) return;
+      setState(() {
+        _pendingEmail = email;
+        _email.text = email;
+        _phase = _Phase.otpEntry;
+        _otpCode.clear();
+        _notice = 'We sent a 6-digit code to ${Emails.masked(email)}.';
+      });
+      _startOtpCooldown();
+    } on EmailOtpException catch (e) {
+      if (mounted) setState(() => _error = '${e.message}\nCode: ${e.code}');
+    } catch (e) {
+      if (mounted) setState(() => _error = describeProfileError(e));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _waking = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _verifyOtp() async {
+    final email = _pendingEmail;
+    if (email == null || _otpCode.text.trim().length != 6) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await _otpService.verifyEmailOtp(email, _otpCode.text);
+      if (!mounted) return;
+      // Code confirmed by the backend. Record it on the profile
+      // (merge set, missing-document tolerant). This does not change
+      // Firebase Auth's emailVerified flag; only the link does that.
+      String? syncCode;
+      final uid = _service.uid;
+      if (uid != null) {
+        try {
+          await ref
+              .read(emailOtpProfileWriterProvider)
+              .markEmailOtpVerified(uid);
+        } catch (e) {
+          syncCode = errorCodeOf(e);
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _verifiedByCode = true;
+        _phase = _Phase.verified;
+        _notice = syncCode == null
+            ? null
+            : 'Email verified by code. Profile sync is still pending; '
+                'tap Continue to enter the app.\nCode: $syncCode';
+      });
+    } on EmailOtpException catch (e) {
+      if (mounted) setState(() => _error = '${e.message}\nCode: ${e.code}');
+    } catch (e) {
+      if (mounted) setState(() => _error = describeProfileError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Fallback: switch to the Firebase verification-link flow, sending
+  /// the link first if it has not been sent yet.
+  Future<void> _useLinkInstead() async {
+    if (_linkSent) {
+      setState(() {
+        _phase = _Phase.pending;
+        _error = null;
+        _notice = null;
+      });
+      return;
+    }
+    final email = _pendingEmail;
+    if (email != null) _email.text = email;
+    await _submitEmail();
   }
 
   Future<void> _check({bool silent = false}) async {
@@ -286,8 +418,14 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
               _Banner(text: _notice!),
               const SizedBox(height: 12),
             ],
+            if (_waking) ...[
+              const _Banner(
+                  text: 'Server is waking up, please wait a moment...'),
+              const SizedBox(height: 12),
+            ],
             switch (_phase) {
               _Phase.addForm => _addForm(),
+              _Phase.otpEntry => _otpEntry(),
               _Phase.pending => _pending(),
               _Phase.verified => _verified(),
             },
@@ -320,6 +458,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
         const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
+                'We will mail you a 6-digit code to enter here. '
                 'For password reset by mail and backup notifications. '
                 'After verification you can also log in with this '
                 'e-mail + your password.',
@@ -327,10 +466,15 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
                     TextStyle(fontSize: 12, color: AppColors.textSecondary))),
         const SizedBox(height: 16),
         PrimaryButton(
-            label: 'Send verification mail',
-            trailing: Icons.send_outlined,
+            label: 'Send OTP code',
+            trailing: Icons.pin_outlined,
             loading: _busy,
-            onPressed: _submitEmail),
+            onPressed: _sendOtp),
+        const SizedBox(height: 10),
+        OutlineButtonX(
+            label: 'Use verification link instead',
+            icon: Icons.link_outlined,
+            onPressed: _busy ? null : _submitEmail),
         const SizedBox(height: 8),
         if (_registration)
           TextButton(
@@ -341,6 +485,71 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
               onPressed: _busy ? null : _leave,
               child: const Text('Skip for now')),
       ]);
+
+  Widget _otpEntry() {
+    final left = _otpCooldownLeft;
+    final box = PinTheme(
+        width: 42,
+        height: 56,
+        textStyle: const TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+        decoration: BoxDecoration(
+            color: const Color(0xFFF9FAFB),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFD1D5DB), width: 1.5)));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('Enter the 6-digit code sent to',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.textSecondary)),
+      const SizedBox(height: 4),
+      Text(Emails.masked(_pendingEmail ?? ''),
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+      const SizedBox(height: 16),
+      Pinput(
+          length: 6,
+          controller: _otpCode,
+          defaultPinTheme: box,
+          focusedPinTheme: box.copyWith(
+              decoration: box.decoration!.copyWith(
+                  border: Border.all(color: AppColors.primary, width: 2),
+                  color: Colors.white)),
+          onChanged: (_) => setState(() {}),
+          onCompleted: (_) => _verifyOtp()),
+      const SizedBox(height: 18),
+      PrimaryButton(
+          label: 'Verify code',
+          trailing: Icons.check_circle_outline,
+          loading: _busy,
+          onPressed: _otpCode.text.trim().length == 6 ? _verifyOtp : null),
+      const SizedBox(height: 10),
+      OutlineButtonX(
+          label: left > 0
+              ? 'Resend code in 00:${left.toString().padLeft(2, '0')}'
+              : 'Resend code',
+          icon: Icons.refresh,
+          onPressed: (_busy || left > 0) ? null : _sendOtp),
+      const SizedBox(height: 4),
+      TextButton(
+          onPressed: _busy ? null : _useLinkInstead,
+          child: const Text('Use verification link instead')),
+      TextButton(
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                    _phase = _Phase.addForm;
+                    _notice = null;
+                    _error = null;
+                  }),
+          child: const Text('Use a different e-mail')),
+      if (_registration)
+        TextButton(
+            onPressed: _busy ? null : _verifyLater,
+            child: const Text('Verify later — go to login')),
+      if (!_registration)
+        TextButton(
+            onPressed: _busy ? null : _leave, child: const Text('Later')),
+    ]);
+  }
 
   Widget _pending() {
     final left = _cooldownLeft;
@@ -359,6 +568,16 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
           textAlign: TextAlign.center,
           style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
       const SizedBox(height: 18),
+      PrimaryButton(
+          label: 'Send OTP code',
+          trailing: Icons.pin_outlined,
+          loading: _busy,
+          onPressed: _sendOtp),
+      const SizedBox(height: 14),
+      const Text('Or use the verification link instead:',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+      const SizedBox(height: 10),
       PrimaryButton(
           label: 'I have verified',
           trailing: Icons.check_circle_outline,
@@ -433,12 +652,15 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Icon(Icons.verified, size: 44, color: AppColors.primary),
         const SizedBox(height: 8),
-        const Text('E-mail verified',
+        Text(_verifiedByCode ? 'Email verified by code' : 'E-mail verified',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-        const Text('Your e-mail is verified',
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        Text(
+            _verifiedByCode
+                ? 'Your email is verified by code'
+                : 'Your e-mail is verified',
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textSecondary)),
+            style: const TextStyle(color: AppColors.textSecondary)),
         if (_pendingEmail != null) ...[
           const SizedBox(height: 6),
           Text(_pendingEmail!,

@@ -1,0 +1,1 @@
+{"description":"Hunar Near Me email OTP backend (Brevo transactional email, zero dependencies)","engines":{"node":">=18"},"license":"UNLICENSED","main":"server.js","name":"hunar-otp-backend","private":true,"scripts":{"start":"node server.js","test":"node --test test/otp.test.js"},"version":"1.0.0"}

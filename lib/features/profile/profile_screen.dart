@@ -328,7 +328,9 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
             }),
         const SizedBox(height: 14),
         const Center(
-            child: Text(AppConfig.versionLabel,
+            child: BrandingAppName(
+                suffix: ' · ${AppConfig.versionLabel}',
+                textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.textSecondary))),
       ]);
     }
@@ -361,9 +363,11 @@ class HelpScreen extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(children: [
-                BrandingLogo(size: 64),
+                const BrandingLogo(size: 64),
                 const SizedBox(height: 10),
-                const Text('Hunar Near Me support',
+                const BrandingAppName(
+                    suffix: ' support',
+                    textAlign: TextAlign.center,
                     style:
                         TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),

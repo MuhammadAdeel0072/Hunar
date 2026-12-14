@@ -184,18 +184,22 @@ void main() {
       expect(find.text('Default app logo'), findsOneWidget);
       expect(find.textContaining('Demo / this device only'), findsWidgets);
       expect(find.byIcon(Icons.arrow_back), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Choose from gallery'), 200);
+      await tester.scrollUntilVisible(find.text('Choose from gallery'), 200,
+          scrollable: find.byType(Scrollable).first);
       expect(find.text('Choose from gallery'), findsOneWidget);
-      await tester.scrollUntilVisible(
-          find.text('Take photo with camera'), 200);
+      await tester.scrollUntilVisible(find.text('Take photo with camera'), 200,
+          scrollable: find.byType(Scrollable).first);
       expect(find.text('Take photo with camera'), findsOneWidget);
 
-      await tester.scrollUntilVisible(find.text('Save and apply logo'), 200);
+      await tester.scrollUntilVisible(find.text('Save and apply logo'), 200,
+          scrollable: find.byType(Scrollable).first);
       expect(find.text('Save and apply logo'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Reset to default logo'), 200);
+      await tester.scrollUntilVisible(find.text('Reset to default logo'), 200,
+          scrollable: find.byType(Scrollable).first);
       expect(find.text('Reset to default logo'), findsOneWidget);
       await tester.scrollUntilVisible(
-          find.textContaining('launcher icon changes only'), 200);
+          find.textContaining('launcher icon changes only'), 200,
+          scrollable: find.byType(Scrollable).first);
       expect(
           find.textContaining(
               'The in-app logo updates for all users immediately.'),

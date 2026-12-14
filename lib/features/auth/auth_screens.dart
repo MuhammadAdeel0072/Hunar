@@ -35,19 +35,20 @@ class WelcomeScreen extends StatelessWidget {
                 decoration: BoxDecoration(
                     color: const Color(0xFF0E6B3D),
                     borderRadius: BorderRadius.circular(20)),
-                child: Column(children: [
+                child: const Column(children: [
                   BrandingLogo(size: 88),
-                  const SizedBox(height: 8),
-                  const Text('Hunar Near Me',
+                  SizedBox(height: 8),
+                  BrandingAppName(
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                           color: Colors.white,
                           fontSize: 28,
                           fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  const Text('Find trusted skilled professionals near you',
+                  SizedBox(height: 6),
+                  Text('Find trusted skilled professionals near you',
                       style: TextStyle(color: Colors.white, fontSize: 13)),
-                  const Divider(color: Colors.white24, height: 28),
-                  const Wrap(
+                  Divider(color: Colors.white24, height: 28),
+                  Wrap(
                       alignment: WrapAlignment.center,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
@@ -148,11 +149,15 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
             leading: const AppBackButton(fallback: '/'),
-            title: Row(mainAxisSize: MainAxisSize.min, children: [
+            title: const Row(mainAxisSize: MainAxisSize.min, children: [
               BrandingLogo(size: 28),
-              const SizedBox(width: 8),
-              const Text('Hunar Near Me',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              SizedBox(width: 8),
+              Flexible(
+                  child: BrandingAppName(
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w700))),
             ]),
             centerTitle: true),
         body: Padding(
@@ -829,10 +834,10 @@ class _LoginState extends ConsumerState<LoginScreen> {
                         fit: BoxFit.cover,
                         alignment: const Alignment(0, -0.5)))),
             const SizedBox(height: 16),
-            Row(children: [
+            const Row(children: [
               BrandingLogo(size: 56),
-              const SizedBox(width: 12),
-              const Expanded(
+              SizedBox(width: 12),
+              Expanded(
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -841,6 +846,13 @@ class _LoginState extends ConsumerState<LoginScreen> {
                             fontSize: 26,
                             fontWeight: FontWeight.w700,
                             color: AppColors.primaryPressed)),
+                    BrandingAppName(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary)),
                     Text('Login to find or offer skilled services',
                         style: TextStyle(color: AppColors.textSecondary)),
                   ])),

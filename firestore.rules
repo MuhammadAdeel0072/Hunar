@@ -216,20 +216,26 @@ service cloud.firestore {
       allow read: if signedIn(); // fee + merchant account shown to workers
       allow write: if isSuper() || hasModule('settings');
     }
-    // App branding (v5.1.7): appConfig/branding {logoUrl, updatedAt,
-    // updatedBy}. The logo URL is public (welcome/login show it
+    // App branding (v5.1.7 logo, v5.1.9 app name):
+    // appConfig/branding {logoUrl, appName, updatedAt, updatedBy}.
+    // The logo URL and app name are public (welcome/login show them
     // signed-out, and the image itself is a public Storage file), so
-    // reads are open. Only the SuperAdmin claim may change it — the
-    // same gate as the Admin > App logo / Branding screen. Reset
-    // writes logoUrl == '' (never a delete), so the doc shape stays
-    // validated on every write.
+    // reads are open. Only the SuperAdmin claim may change them —
+    // the same gate as the Admin > App logo / Branding screen. Reset
+    // writes logoUrl == '' / appName == '' (never a delete), so the
+    // doc shape stays validated on every write. A non-empty appName
+    // must be 2-40 characters, matching the app-side validation.
     match /appConfig/branding {
       allow read: if true;
       allow create, update: if isSuper()
         && request.resource.data.keys()
-             .hasOnly(['logoUrl', 'updatedAt', 'updatedBy'])
+             .hasOnly(['logoUrl', 'appName', 'updatedAt', 'updatedBy'])
         && request.resource.data.get('logoUrl', '') is string
         && request.resource.data.get('logoUrl', '').size() <= 2048
+        && request.resource.data.get('appName', '') is string
+        && (request.resource.data.get('appName', '').size() == 0
+            || (request.resource.data.get('appName', '').size() >= 2
+                && request.resource.data.get('appName', '').size() <= 40))
         && request.resource.data.get('updatedBy', '') is string;
       allow delete: if false;
     }

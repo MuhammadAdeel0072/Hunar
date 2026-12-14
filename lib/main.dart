@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/app_config.dart';
+import 'core/branding.dart';
 import 'core/build_flags.dart';
 import 'core/demo/demo_store.dart';
 import 'core/router/app_router.dart';
@@ -19,14 +20,14 @@ Future<void> main() async {
   runApp(const ProviderScope(child: FirebaseBootstrap()));
 }
 
-class FirebaseBootstrap extends StatefulWidget {
+class FirebaseBootstrap extends ConsumerStatefulWidget {
   const FirebaseBootstrap({super.key});
 
   @override
-  State<FirebaseBootstrap> createState() => _FirebaseBootstrapState();
+  ConsumerState<FirebaseBootstrap> createState() => _FirebaseBootstrapState();
 }
 
-class _FirebaseBootstrapState extends State<FirebaseBootstrap> {
+class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
   bool? _firebaseReady;
 
   @override
@@ -39,6 +40,9 @@ class _FirebaseBootstrapState extends State<FirebaseBootstrap> {
     try {
       await Firebase.initializeApp().timeout(const Duration(seconds: 15));
       AppConfig.firebaseReady = true;
+      // The splash already read the on-device branding; re-read it
+      // now so the live logo/app name stream starts.
+      ref.read(brandingRefreshProvider.notifier).state++;
       if (mounted) setState(() => _firebaseReady = true);
     } catch (error) {
       debugPrint('Firebase initialization failed: $error');
@@ -75,7 +79,8 @@ class _FirebaseBootstrapState extends State<FirebaseBootstrap> {
                       size: 34, color: Color(0xFF0A5C35)),
                 ),
                 SizedBox(height: 18),
-                Text('Hunar Near Me',
+                BrandingAppName(
+                    textAlign: TextAlign.center,
                     style:
                         TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                 SizedBox(height: 6),
@@ -92,12 +97,14 @@ class _FirebaseBootstrapState extends State<FirebaseBootstrap> {
   }
 }
 
-class HunarApp extends StatelessWidget {
+class HunarApp extends ConsumerWidget {
   const HunarApp({super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp.router(
-        title: appLabel,
+  Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
+        // Task-switcher title follows the admin-set name; the
+        // private Admin build keeps its own label.
+        title: kAdminBuild ? appLabel : ref.watch(appNameProvider),
         debugShowCheckedModeBanner: false,
         locale: const Locale('en'),
         supportedLocales: const [Locale('en')],

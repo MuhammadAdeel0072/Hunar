@@ -177,14 +177,17 @@ class HomeScreen extends ConsumerWidget {
               borderRadius: BorderRadius.vertical(bottom: Radius.circular(24))),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
+            const Row(children: [
               BrandingLogo(size: 40),
-              const SizedBox(width: 10),
-              const Text('Hunar Near Me',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700)),
+              SizedBox(width: 10),
+              Expanded(
+                  child: BrandingAppName(
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700))),
             ]),
             const SizedBox(height: 14),
             GestureDetector(

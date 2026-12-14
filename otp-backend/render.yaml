@@ -1,0 +1,37 @@
+# Render Blueprint for the Hunar Near Me email OTP backend.
+#
+# IMPORTANT: Render only reads a Blueprint named render.yaml at the REPO ROOT.
+# This file lives in otp-backend/ (so it does not conflict with anything at
+# the repo root), which means Render will NOT pick it up automatically from
+# here. Two options — see README.md "Deploy on Render" for full steps:
+#
+#   Option A (manual, recommended): create a Web Service in the Render
+#     dashboard and copy the settings below by hand
+#     (Root Directory = otp-backend, Build Command = npm install,
+#      Start Command = npm start, plan = Free, health check = /health).
+#
+#   Option B (Blueprint): copy this file to the repo root as render.yaml and
+#     use Render's "New Blueprint Instance". The rootDir below already points
+#     at otp-backend, so it works unchanged from the root. Do not also set a
+#     Root Directory in the dashboard, or the path would be doubled.
+services:
+  - type: web
+    name: hunar-otp-backend
+    runtime: node
+    plan: free
+    rootDir: otp-backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Secret: set the real value in the Render dashboard, never in git.
+      - key: BREVO_API_KEY
+        sync: false
+      # Your verified Brevo sender address, e.g. no-reply@yourdomain.com
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: Hunar Near Me

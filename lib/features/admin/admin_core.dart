@@ -154,7 +154,7 @@ Future<void> auditAdmin(String action,
       'action': action,
       'actorId': FirebaseAuth.instance.currentUser?.uid,
       'actorEmail': FirebaseAuth.instance.currentUser?.email,
-      'appVersion': '5.1.8',
+      'appVersion': '5.1.9',
       ...details,
       'createdAt': FieldValue.serverTimestamp(),
     });
