@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<g transform="translate(512 512) scale(.8) translate(-512 -520)">
+<path fill-rule="evenodd" d="M512 862 C396 728 262 624 262 442 A250 250 0 0 1 762 442 C762 624 628 728 512 862 Z M512 266 a86 86 0 1 0 .01 0 Z" fill="#000"/>
+<g transform="rotate(42 512 452)"><circle cx="512" cy="352" r="86" fill="#000"/><rect x="478" y="246" width="68" height="92" rx="12" fill="#fff"/><rect x="482" y="400" width="60" height="210" rx="30" fill="#000"/></g>
+</g></svg>
