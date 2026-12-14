@@ -14,7 +14,7 @@ import 'package:hunar_near_me/features/auth/verify_email_screen.dart';
 class FakeTransport {
   final List<(Uri, Map<String, dynamic>, Duration)> calls = [];
   EmailOtpHttpResponse response =
-      const EmailOtpHttpResponse(200, '{"ok":true}');
+      const EmailOtpHttpResponse(200, '{"ok":true,"token":"test-token"}');
   Object? throwError;
   Duration delay = Duration.zero;
 
@@ -93,12 +93,37 @@ void main() {
       expect(t.calls.single.$3, const Duration(seconds: 60));
     });
 
-    test('verify posts email + code to /verify-email-otp', () async {
+    test('verify posts email + code + signed token to /verify-email-otp',
+        () async {
       final t = FakeTransport();
-      await serviceWith(t).verifyEmailOtp('muhammad@example.com', '123456');
-      expect(t.calls.single.$1.path, '/verify-email-otp');
-      expect(t.calls.single.$2,
-          {'email': 'muhammad@example.com', 'code': '123456'});
+      final service = serviceWith(t);
+      await service.sendEmailOtp('muhammad@example.com');
+      await service.verifyEmailOtp('muhammad@example.com', '123456');
+      expect(t.calls.last.$1.path, '/verify-email-otp');
+      expect(t.calls.last.$2, {
+        'email': 'muhammad@example.com',
+        'code': '123456',
+        'token': 'test-token',
+      });
+    });
+
+    test('verify without a send token fails locally as no-active-code',
+        () async {
+      final t = FakeTransport();
+      await expectLater(
+          serviceWith(t).verifyEmailOtp('muhammad@example.com', '123456'),
+          throwsA(isA<EmailOtpException>()
+              .having((e) => e.code, 'code', 'no-active-code')));
+      expect(t.calls, isEmpty);
+    });
+
+    test('send success without token is never treated as sent', () async {
+      final t = FakeTransport()
+        ..response = const EmailOtpHttpResponse(200, '{"ok":true}');
+      await expectLater(
+          serviceWith(t).sendEmailOtp('muhammad@example.com'),
+          throwsA(isA<EmailOtpException>()
+              .having((e) => e.code, 'code', 'invalid-token')));
     });
 
     test('unconfigured URL throws not-configured, no transport call', () async {
@@ -115,22 +140,26 @@ void main() {
     });
 
     test('error string code maps to friendly message', () async {
-      final t = FakeTransport()
-        ..response = const EmailOtpHttpResponse(
-            400, '{"ok":false,"error":"expired-code"}');
+      final t = FakeTransport();
+      final service = serviceWith(t);
+      await service.sendEmailOtp('muhammad@example.com');
+      t.response = const EmailOtpHttpResponse(
+          400, '{"ok":false,"error":"expired-code"}');
       await expectLater(
-          serviceWith(t).verifyEmailOtp('muhammad@example.com', '123456'),
+          service.verifyEmailOtp('muhammad@example.com', '123456'),
           throwsA(isA<EmailOtpException>()
               .having((e) => e.code, 'code', 'expired-code')
               .having((e) => e.message, 'message', contains('expired'))));
     });
 
     test('error object code and HTTP-only failures are mapped', () async {
-      final t = FakeTransport()
-        ..response = const EmailOtpHttpResponse(
-            429, '{"ok":false,"error":{"code":"too-many-attempts"}}');
+      final t = FakeTransport();
+      final service = serviceWith(t);
+      await service.sendEmailOtp('muhammad@example.com');
+      t.response = const EmailOtpHttpResponse(
+          429, '{"ok":false,"error":{"code":"too-many-attempts"}}');
       await expectLater(
-          serviceWith(t).verifyEmailOtp('muhammad@example.com', '123456'),
+          service.verifyEmailOtp('muhammad@example.com', '123456'),
           throwsA(isA<EmailOtpException>()
               .having((e) => e.code, 'code', 'too-many-attempts')));
       t.response = const EmailOtpHttpResponse(429, 'slow down');
@@ -147,11 +176,13 @@ void main() {
 
     test('ok:false on HTTP 200 is still a failure, never fake success',
         () async {
-      final t = FakeTransport()
-        ..response = const EmailOtpHttpResponse(
-            200, '{"ok":false,"error":"wrong-code"}');
+      final t = FakeTransport();
+      final service = serviceWith(t);
+      await service.sendEmailOtp('muhammad@example.com');
+      t.response =
+          const EmailOtpHttpResponse(200, '{"ok":false,"error":"wrong-code"}');
       await expectLater(
-          serviceWith(t).verifyEmailOtp('muhammad@example.com', '000000'),
+          service.verifyEmailOtp('muhammad@example.com', '000000'),
           throwsA(isA<EmailOtpException>()
               .having((e) => e.code, 'code', 'wrong-code')));
     });
@@ -252,7 +283,8 @@ void main() {
       expect(writer.marked, isEmpty);
 
       // Correct code: verified-by-code state, profile flag written.
-      t.response = const EmailOtpHttpResponse(200, '{"ok":true}');
+      t.response =
+          const EmailOtpHttpResponse(200, '{"ok":true,"token":"test-token"}');
       await tester.enterText(find.byType(EditableText).first, '123456');
       await tester.pump();
       await tester.pump();

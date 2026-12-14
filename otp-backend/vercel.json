@@ -1,0 +1,1 @@
+{"$schema":"https://openapi.vercel.sh/vercel.json","rewrites":[{"destination":"/api/health","source":"/"},{"destination":"/api/health","source":"/health"},{"destination":"/api/send-email-otp","source":"/send-email-otp"},{"destination":"/api/verify-email-otp","source":"/verify-email-otp"}]}

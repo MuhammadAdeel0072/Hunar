@@ -71,6 +71,7 @@ String mapEmailOtpError(String? code) {
     case 'expired-code':
     case 'code-expired':
       return 'That code has expired. Tap Resend code to get a new one.';
+    case 'invalid-token':
     case 'no-code':
     case 'no-active-code':
     case 'code-not-found':
@@ -119,7 +120,14 @@ class EmailOtpService {
   final String _baseUrl;
   final EmailOtpTransport _transport;
 
-  /// Free-tier backends sleep when idle and can take ~a minute to wake,
+  /// Signed challenge token returned by the stateless Vercel backend.
+  /// It contains a keyed digest, never the code itself, and is kept only
+  /// in memory for the matching email until verification succeeds.
+  String? _pendingToken;
+  String? _pendingEmail;
+  int _failedVerifyAttempts = 0;
+
+  /// Serverless backends can cold-start,
   /// so sending gets a generous timeout; [onWaking] lets the UI say so.
   final Duration sendTimeout;
   final Duration verifyTimeout;
@@ -138,8 +146,17 @@ class EmailOtpService {
       throw EmailOtpException(
           'invalid-email', mapEmailOtpError('invalid-email'));
     }
-    await _post('/send-email-otp', {'email': email},
+    final json = await _post('/send-email-otp', {'email': email},
         timeout: sendTimeout, onWaking: onWaking);
+    final token = json?['token'];
+    if (token is! String || token.isEmpty) {
+      _clearPending();
+      throw EmailOtpException(
+          'invalid-token', mapEmailOtpError('invalid-token'));
+    }
+    _pendingEmail = email;
+    _pendingToken = token;
+    _failedVerifyAttempts = 0;
   }
 
   /// Checks [code] for [rawEmail] with the backend. Throws
@@ -151,11 +168,41 @@ class EmailOtpService {
     if (!RegExp(r'^\d{6}$').hasMatch(trimmed)) {
       throw EmailOtpException('invalid-code', mapEmailOtpError('invalid-code'));
     }
-    await _post('/verify-email-otp', {'email': email, 'code': trimmed},
-        timeout: verifyTimeout);
+    final token = _pendingToken;
+    if (token == null || _pendingEmail != email) {
+      throw EmailOtpException(
+          'no-active-code', mapEmailOtpError('no-active-code'));
+    }
+    try {
+      await _post('/verify-email-otp',
+          {'email': email, 'code': trimmed, 'token': token},
+          timeout: verifyTimeout);
+    } on EmailOtpException catch (e) {
+      if (e.code == 'invalid-code' || e.code == 'invalid_code') {
+        _failedVerifyAttempts += 1;
+        if (_failedVerifyAttempts >= 5) {
+          _clearPending();
+          throw EmailOtpException(
+              'too-many-attempts', mapEmailOtpError('too-many-attempts'));
+        }
+      } else if (e.code == 'code-expired' ||
+          e.code == 'code_expired' ||
+          e.code == 'invalid-token' ||
+          e.code == 'invalid_token') {
+        _clearPending();
+      }
+      rethrow;
+    }
+    _clearPending();
   }
 
-  Future<void> _post(String path, Map<String, dynamic> body,
+  void _clearPending() {
+    _pendingToken = null;
+    _pendingEmail = null;
+    _failedVerifyAttempts = 0;
+  }
+
+  Future<Map<String, dynamic>?> _post(String path, Map<String, dynamic> body,
       {required Duration timeout, void Function()? onWaking}) async {
     if (!isConfigured) {
       throw EmailOtpException(
@@ -176,12 +223,12 @@ class EmailOtpService {
     } finally {
       wakingTimer?.cancel();
     }
-    _throwIfFailed(response);
+    return _throwIfFailed(response);
   }
 
   /// Backend contract: JSON `{ok: true}` on success, `{ok: false,
   /// error: "<code>"}` (error may also be `{code, message}`) on failure.
-  void _throwIfFailed(EmailOtpHttpResponse response) {
+  Map<String, dynamic>? _throwIfFailed(EmailOtpHttpResponse response) {
     Map<String, dynamic>? json;
     try {
       final decoded = jsonDecode(response.body);
@@ -192,7 +239,7 @@ class EmailOtpService {
     if (response.statusCode >= 200 &&
         response.statusCode < 300 &&
         json?['ok'] == true) {
-      return;
+      return json;
     }
     var code = _errorCodeOf(json);
     code ??= switch (response.statusCode) {
