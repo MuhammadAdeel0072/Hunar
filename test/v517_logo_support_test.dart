@@ -15,8 +15,8 @@ void main() {
       expect(AppConfig.supportPhoneDisplay, '0326 2630381');
       expect(AppConfig.supportPhoneIntl, '+923262630381');
       expect(AppConfig.supportWhatsAppUrl, 'https://wa.me/923262630381');
-      expect(AppConfig.appVersion, '5.1.10');
-      expect(AppConfig.versionLabel, 'Version 5.1.10');
+      expect(AppConfig.appVersion, '5.1.11');
+      expect(AppConfig.versionLabel, 'Version 5.1.11');
     });
 
     test('logo asset exists in the bundle', () async {
@@ -56,7 +56,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(Image), findsOneWidget);
-      expect(find.text('Version 5.1.10'), findsOneWidget);
+      expect(find.text('Version 5.1.11'), findsOneWidget);
       expect(find.textContaining('0326 2630381'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

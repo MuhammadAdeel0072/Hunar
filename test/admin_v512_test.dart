@@ -449,7 +449,12 @@ void main() {
       await tester.tap(find.text('Approve anyway').first);
       await tester.pumpAndSettle();
       expect(find.text('Approve anyway?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Approve anyway'));
+      // Scope to the confirmation dialog: the underlying list also
+      // has 'Approve anyway' FilledButtons, so an unscoped finder
+      // is ambiguous.
+      await tester.tap(find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Approve anyway')));
       await tester.pumpAndSettle();
       expect(find.text('Bilal Hussain'), findsNothing);
       expect(find.textContaining('Demo:'), findsWidgets);
