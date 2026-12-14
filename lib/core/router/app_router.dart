@@ -22,7 +22,6 @@ import '../../features/worker/worker_screens.dart';
 import '../../screens/screen_registry.dart';
 import '../build_flags.dart';
 import '../data/screen_catalogue.dart';
-import '../models/models.dart';
 import 'gallery.dart';
 
 /// Real routes for the wired journeys.

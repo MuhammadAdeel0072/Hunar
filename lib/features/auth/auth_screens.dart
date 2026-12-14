@@ -357,7 +357,8 @@ class _SignupState extends State<SignupScreen> {
         if (!mounted) return;
         setState(() => _loading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(mapEmailError(e.code, e.message))));
+            SnackBar(content: Text(
+                '${mapEmailError(e.code, e.message)}\nCode: ${e.code}')));
         if (e.code == 'email-already-in-use') {
           context.go('/login', extra: data.email);
         }
@@ -936,36 +937,9 @@ class ForgotPasswordScreen extends ConsumerStatefulWidget {
 }
 
 class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
-  final _phone = TextEditingController();
   final _email = TextEditingController();
-  final _pass = TextEditingController();
-  final _code = TextEditingController();
-
-  final int _method = 0; // e-mail reset link only
   bool _emailSent = false;
-  bool _sent = false;
-  bool _auto = false;
   bool _busy = false;
-  int _left = 0;
-  Timer? _t;
-
-  void _startTimer() {
-    _left = 60;
-    _t?.cancel();
-    _t = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_left == 0) {
-        t.cancel();
-      } else if (mounted) {
-        setState(() => _left--);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _t?.cancel();
-    super.dispose();
-  }
 
   Future<void> _sendEmailReset() async {
     if (!Emails.isValid(_email.text)) {
@@ -997,66 +971,6 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
     }
   }
 
-  Future<void> _send() async {
-    if (!PhoneNumbers.isValid(_phone.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Enter a valid Pakistani mobile number')));
-      return;
-    }
-    setState(() => _busy = true);
-    await ref.read(authRepoProvider).sendOtp(_phone.text, onSent: () {
-      if (!mounted) return;
-      setState(() {
-        _sent = true;
-        _busy = false;
-      });
-      _startTimer();
-    }, onError: (m) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
-    }, onAutoVerified: () {
-      if (!mounted) return;
-      setState(() {
-        _sent = true;
-        _auto = true;
-        _busy = false;
-      });
-    });
-  }
-
-  Future<void> _reset() async {
-    if (!RegExp(r'^(?=.*[A-Za-z])(?=.*\d).{8,}$').hasMatch(_pass.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text(
-              'Password: at least 8 characters, one letter and one number')));
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      await ref
-          .read(authRepoProvider)
-          .resetPasswordWithCode(_code.text, _pass.text);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Password changed. Please log in.')));
-      context.go('/login', extra: _phone.text);
-    } on FirebaseAuthException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text('${mapAuthError(e.code, e.message)}\nCode: ${e.code}')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(describeProfileError(e))));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -1066,7 +980,7 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
           padding: const EdgeInsets.all(20),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (_method == 0) ...[
+            ...[
               const Text(
                   'We will mail a password reset link. This works if this '
                   'e-mail was added to your account and verified.',

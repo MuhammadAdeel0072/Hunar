@@ -41,7 +41,7 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
   Future<Map<String, dynamic>?> signIn(String email, String password) async {
     final cred = await FirebaseAuth.instance
         .signInWithEmailAndPassword(email: email.trim(), password: password);
-    return cred.user?.getIdTokenResult(true).then((t) => t.claims);
+    return await cred.user?.getIdTokenResult(true).then((t) => t.claims);
   }
 
   @override
@@ -50,11 +50,11 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
     try {
       final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
           email: email.trim(), password: password);
-      return cred.user?.getIdTokenResult(true).then((t) => t.claims);
+      return await cred.user?.getIdTokenResult(true).then((t) => t.claims);
     } on FirebaseAuthException catch (e) {
       if (e.code == 'email-already-in-use') {
         // Account exists: the password typed here must be its password.
-        return signIn(email, password);
+        return await signIn(email, password);
       }
       rethrow;
     }

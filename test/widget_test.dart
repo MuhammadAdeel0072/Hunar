@@ -49,7 +49,8 @@ void main() {
         child: MaterialApp(home: SignupScreen(role: 'customer'))));
     await tester.pumpAndSettle();
     expect(find.text('Verify with Email'), findsOneWidget);
-    expect(find.text('Verify with Mobile'), findsOneWidget);
+    expect(find.text('Verify with Mobile'), findsNothing);
+    expect(find.text('Email'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

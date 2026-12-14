@@ -9,6 +9,7 @@ import 'core/build_flags.dart';
 import 'core/demo/demo_store.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'firebase_options.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,7 +41,8 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
 
   Future<void> _initializeFirebase() async {
     try {
-      await Firebase.initializeApp().timeout(const Duration(seconds: 15));
+      await Firebase.initializeApp(options: platformFirebaseOptions)
+          .timeout(const Duration(seconds: 15));
       await activateAppCheck();
       AppConfig.firebaseReady = true;
       // The splash already read the on-device branding; re-read it

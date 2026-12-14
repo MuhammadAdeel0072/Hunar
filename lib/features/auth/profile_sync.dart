@@ -51,6 +51,14 @@ String mapProfileError(String? code) {
       return 'Your session has expired. Please log in again.';
     case 'resource-exhausted':
       return 'Server limit reached for today. Please try again later.';
+    case 'core/no-app':
+    case 'no-app':
+    case 'api-key-not-valid':
+    case 'invalid-api-key':
+    case 'app-not-authorized':
+    case 'operation-not-allowed':
+      return 'App setup is incomplete: Firebase is not configured for '
+          'this platform yet. Please contact support.';
     case 'failed-precondition':
       return 'Server setup is incomplete (a database index or rule is '
           'missing). Please contact support.';

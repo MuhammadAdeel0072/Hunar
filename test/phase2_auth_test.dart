@@ -107,7 +107,8 @@ void main() {
               .readAsStringSync();
       expect(core, isNot(contains('opening with your password only')));
       expect(screens, isNot(contains('opening with your password only')));
-      expect(core, contains('never opens password-only'));
+      expect(screens, contains('never opens with password only'));
+      expect(screens, contains('Authenticator verification is unavailable'));
     });
 
     test('firestore rules: contactVerified is email-only', () {

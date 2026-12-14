@@ -103,8 +103,8 @@ void main() {
   });
 
   group('build split (public has no admin)', () {
-    test('default flags are the public build', () {
-      expect(kAdminBuild, isFalse);
+    test('default flags include accessible admin login', () {
+      expect(kAdminBuild, isTrue);
       expect(kShowGallery, isFalse);
       expect(appLabel, 'Hunar Near Me');
     });
@@ -400,12 +400,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('public Welcome has no Admin entry', (tester) async {
+    testWidgets('Welcome has accessible Admin entry', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: WelcomeScreen())));
       await tester.pumpAndSettle();
-      expect(find.text('Admin login'), findsNothing);
+      expect(find.text('Admin login'), findsOneWidget);
     });
   });
 

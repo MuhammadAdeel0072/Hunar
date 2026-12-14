@@ -452,7 +452,7 @@ void main() {
   });
 
   group('Widgets at 360x740', () {
-    testWidgets('signup choice shows both methods, switches fields',
+    testWidgets('signup is email-only with optional mobile contact',
         (tester) async {
       _phoneSize(tester);
       final h = Harness();
@@ -460,12 +460,11 @@ void main() {
           h.scope(const MaterialApp(home: SignupScreen(role: 'customer'))));
       await tester.pumpAndSettle();
       expect(find.text('Verify with Email'), findsOneWidget);
-      expect(find.text('Verify with Mobile'), findsOneWidget);
+      expect(find.text('Verify with Mobile'), findsNothing);
       expect(find.text('Email'), findsOneWidget);
-      await tester.tap(find.text('Verify with Mobile'));
-      await tester.pumpAndSettle();
-      expect(find.text('Mobile Number'), findsOneWidget);
-      expect(find.text('Email (optional)'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Mobile Number (optional)'), 100, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Mobile Number (optional)'), findsOneWidget);
+      expect(find.textContaining('SMS'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -492,7 +491,7 @@ void main() {
       final fields = find.byType(TextFormField);
       await tester.enterText(fields.at(0), 'Test User');
       await tester.enterText(fields.at(1), 'muhammad@example.com');
-      await tester.enterText(fields.at(2), 'secret123');
+      await tester.enterText(fields.at(3), 'secret123');
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       // Masked e-mail, resend cooling down, no skip into the app.
@@ -524,24 +523,24 @@ void main() {
       await tester.pump(const Duration(seconds: 61));
     });
 
-    testWidgets('mobile registration reaches OTP screen', (tester) async {
+    testWidgets('worker registration is email-only, no OTP sent', (tester) async {
       _phoneSize(tester);
       final h = Harness();
       final router = GoRouter(routes: [
         GoRoute(
             path: '/', builder: (_, __) => const SignupScreen(role: 'worker')),
         GoRoute(
-            path: '/otp',
-            builder: (_, s) => OtpScreen(data: s.extra as SignupData)),
+            path: '/verify-email',
+            builder: (_, s) =>
+                VerifyEmailScreen(args: s.extra as VerifyEmailArgs)),
       ]);
       await tester
           .pumpWidget(h.scope(MaterialApp.router(routerConfig: router)));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Verify with Mobile'));
-      await tester.pumpAndSettle();
+      expect(find.text('Verify with Mobile'), findsNothing);
       final fields = find.byType(TextFormField);
       await tester.enterText(fields.at(0), 'Test Worker');
-      await tester.enterText(fields.at(1), '03001234567');
+      await tester.enterText(fields.at(1), 'worker@example.com');
       await tester.enterText(fields.at(3), 'secret123');
       // Profession dropdown
       await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
@@ -551,13 +550,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect(find.text('Verify your number'), findsOneWidget);
-      expect(h.phoneGateway.sentTo, ['+923001234567']);
+      expect(find.text('Verify your email'), findsWidgets);
+      expect(h.phoneGateway.sentTo, isEmpty);
       expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 61));
     });
 
-    testWidgets('login by e-mail and by mobile both reach home',
+    testWidgets('login by e-mail reaches home, mobile login absent',
         (tester) async {
       _phoneSize(tester);
       final h = Harness();
@@ -587,10 +586,9 @@ void main() {
       await tester
           .pumpWidget(h.scope(MaterialApp.router(routerConfig: router())));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Mobile Number'));
-      await tester.pumpAndSettle();
+      expect(find.text('Mobile Number'), findsNothing);
       fields = find.byType(TextFormField);
-      await tester.enterText(fields.at(0), '03001234567');
+      await tester.enterText(fields.at(0), 'user@example.com');
       await tester.enterText(fields.at(1), 'secret123');
       await tester.ensureVisible(find.text('Login'));
       await tester.tap(find.text('Login'));
@@ -600,7 +598,7 @@ void main() {
       expect(h.gateway.calls, [
         'signIn:user@example.com',
         'refreshIdToken',
-        'signIn:923001234567@users.hunarnearme.app',
+        'signIn:user@example.com',
         'refreshIdToken',
       ]);
       expect(tester.takeException(), isNull);

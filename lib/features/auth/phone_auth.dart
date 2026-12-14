@@ -101,6 +101,16 @@ String mapAuthError(String? code, [String? message]) {
       return 'This sign-in method is already linked to your account.';
     case 'invalid-email':
       return 'This e-mail address is not valid. Check it and try again.';
+    case 'core/no-app':
+    case 'no-app':
+    case 'api-key-not-valid':
+    case 'invalid-api-key':
+      return 'App setup is incomplete: Firebase is not configured for '
+          'this platform yet, so sign-up cannot continue. '
+          'Please contact support.';
+    case 'permission-denied':
+      return 'The server refused this request (permission denied). '
+          'Your account may exist; try logging in, or contact support.';
     case 'firebase-not-ready':
       return 'Phone verification is not set up yet. The app could not connect '
           'to its server, so no code was sent.';

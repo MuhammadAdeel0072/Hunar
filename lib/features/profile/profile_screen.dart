@@ -257,11 +257,6 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                 profileEmail: m?['email'] as String?,
                 profileVerified: m?['emailVerified'] == true);
           }
-          final mobile = (m?['mobile'] as String?)?.isNotEmpty == true
-              ? m!['mobile'] as String
-              : user.phoneNumber;
-          final phoneVerified =
-              m?['phoneVerified'] == true || user.phoneNumber != null;
           return Column(children: [
             Card(
                 child: ListTile(

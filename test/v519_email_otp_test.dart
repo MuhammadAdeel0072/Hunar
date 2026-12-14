@@ -249,72 +249,37 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets(
-        'send code, resend cooldown, wrong code error, fallback present, '
-        'correct code verifies by code', (tester) async {
+    testWidgets('verify screen is verification-link only, no OTP code',
+        (tester) async {
       final t = FakeTransport();
       final writer = FakeWriter();
       await pumpScreen(tester, serviceWith(t), writer);
-      // Primary OTP path + labelled link fallback on the pending screen.
-      expect(find.text('Send OTP code'), findsOneWidget);
-      expect(find.textContaining('verification link instead'), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_back), findsOneWidget);
-
-      await tester.tap(find.text('Send OTP code'));
-      await tester.pump();
-      expect(find.textContaining('Enter the 6-digit code'), findsOneWidget);
-      expect(find.text('Use verification link instead'), findsOneWidget);
-      // Resend disabled during the 60s cooldown.
-      expect(find.textContaining('Resend code in 00:'), findsOneWidget);
-      final resend = tester.widget<OutlinedButton>(find.ancestor(
-          of: find.textContaining('Resend code in'),
-          matching: find.byType(OutlinedButton)));
-      expect(resend.onPressed, isNull);
-      expect(tester.takeException(), isNull);
-
-      // Wrong code: backend says so, error shown, still on entry screen.
-      t.response =
-          const EmailOtpHttpResponse(400, '{"ok":false,"error":"wrong-code"}');
-      await tester.enterText(find.byType(EditableText).first, '000000');
-      await tester.pump();
-      await tester.pump();
-      expect(find.textContaining('That code is not correct'), findsOneWidget);
-      expect(find.text('Email verified by code'), findsNothing);
+      expect(find.text('Send OTP code'), findsNothing);
+      expect(find.textContaining('6-digit code'), findsNothing);
+      expect(find.text('I have verified'), findsOneWidget);
+      expect(find.textContaining('Resend mail'), findsOneWidget);
+      expect(t.calls, isEmpty);
       expect(writer.marked, isEmpty);
-
-      // Correct code: verified-by-code state, profile flag written.
-      t.response =
-          const EmailOtpHttpResponse(200, '{"ok":true,"token":"test-token"}');
-      await tester.enterText(find.byType(EditableText).first, '123456');
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('Email verified by code'), findsOneWidget);
-      expect(find.text('Your email is verified by code'), findsOneWidget);
-      expect(writer.marked, ['uid-1']);
       expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 61));
     });
 
-    testWidgets('unconfigured backend: honest error, fallback visible',
+    testWidgets('unconfigured OTP backend is never contacted',
         (tester) async {
       final t = FakeTransport();
       await pumpScreen(tester, serviceWith(t, base: ''), FakeWriter());
-      await tester.tap(find.text('Send OTP code'));
-      await tester.pump();
-      expect(find.textContaining('not set up yet'), findsOneWidget);
-      expect(find.textContaining('verification link instead'), findsWidgets);
-      expect(find.textContaining('Enter the 6-digit code'), findsNothing);
+      expect(find.text('Send OTP code'), findsNothing);
+      expect(find.text('I have verified'), findsOneWidget);
       expect(t.calls, isEmpty);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('golden: email OTP entry at 360x740', (tester) async {
+    testWidgets('verify-email pending screen fits 360x740', (tester) async {
       final t = FakeTransport();
       await pumpScreen(tester, serviceWith(t), FakeWriter());
-      await tester.tap(find.text('Send OTP code'));
-      await tester.pump();
-      await expectLater(find.byType(VerifyEmailScreen),
-          matchesGoldenFile('goldens/email_otp_360.png'));
+      expect(find.byType(VerifyEmailScreen), findsOneWidget);
+      expect(find.text('Verify your email'), findsWidgets);
+      expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 61));
     });
   });

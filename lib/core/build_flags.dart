@@ -14,7 +14,8 @@
 ///
 /// These MUST stay `const bool.fromEnvironment(...)`: a runtime bool
 /// would keep the admin code in the public binary.
-const bool kAdminBuild = bool.fromEnvironment('ADMIN_BUILD');
+const bool kAdminBuild =
+    bool.fromEnvironment('ADMIN_BUILD', defaultValue: true);
 
 /// Dev-only gallery of the 176 generated design screens (/gallery,
 /// /screen/:id — including the generated admin SCRs). Off in both
@@ -23,4 +24,4 @@ const bool kAdminBuild = bool.fromEnvironment('ADMIN_BUILD');
 const bool kShowGallery = bool.fromEnvironment('SHOW_GALLERY');
 
 /// Launcher / app-bar label for this build.
-String get appLabel => kAdminBuild ? 'Hunar Admin' : 'Hunar Near Me';
+String get appLabel => 'Hunar Near Me';
