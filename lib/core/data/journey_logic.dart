@@ -208,8 +208,20 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
   return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 }
 
+/// True when [worker] offers [category]: the multi-category list
+/// (Phase 3, FR-PROF-002 / FR-CAT-004) contains it, or the legacy
+/// single `mainTrade` equals it. Legacy documents written before
+/// `categories[]` existed keep matching through `mainTrade`, and
+/// new documents always store `mainTrade` = first category, so
+/// both checks agree for them.
+bool workerOffersCategory(Map<String, dynamic> worker, String category) {
+  if (worker['mainTrade'] == category) return true;
+  final categories = worker['categories'];
+  return categories is List && categories.contains(category);
+}
+
 /// Workers a new request is shown to: approved + available, matching
-/// trade (or the one targeted worker), inside their service radius
+/// category (or the one targeted worker), inside their service radius
 /// when both points are known. A worker with no base point yet is
 /// still notified (their area label matched the trade search), so a
 /// missing map pin never silently hides a real worker. The customer
@@ -231,7 +243,7 @@ List<String> eligibleNotifiedWorkerIds({
     if (!workerVisibleToCustomers(w.data)) continue;
     if (targetWorkerId != null && targetWorkerId.isNotEmpty) {
       if (w.id != targetWorkerId) continue;
-    } else if (w.data['mainTrade'] != category) {
+    } else if (!workerOffersCategory(w.data, category)) {
       continue;
     }
     final base = w.data['base'];

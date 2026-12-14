@@ -1,12 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/journey_logic.dart'
-    show feeStatusInfo, offerDocShape, statusLabel;
+    show feeStatusInfo, offerDocShape, statusLabel, workerOffersCategory;
 import '../../core/data/notifications.dart';
-import '../../core/data/providers.dart' show firebaseReady;
+import '../../core/data/providers.dart' show categoriesProvider, firebaseReady;
+import 'profile_completeness.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/widgets/states.dart';
@@ -254,13 +256,14 @@ class WorkerDashboardScreen extends StatelessWidget {
 /// SCR-092..110 Worker onboarding/profile/services/fee in one working form.
 /// The worker document never stores phone, CNIC or payment evidence: it is
 /// publicly readable once approved. Fee proof references go to feePayments.
-class WorkerProfileEditScreen extends StatefulWidget {
+class WorkerProfileEditScreen extends ConsumerStatefulWidget {
   const WorkerProfileEditScreen({super.key});
   @override
-  State<WorkerProfileEditScreen> createState() => _WorkerProfileEditState();
+  ConsumerState<WorkerProfileEditScreen> createState() =>
+      _WorkerProfileEditState();
 }
 
-class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
+class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   final _name = TextEditingController();
   final _bio = TextEditingController();
   final _area = TextEditingController();
@@ -269,17 +272,41 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
   final _experience = TextEditingController();
   final _services = TextEditingController();
   final _payRef = TextEditingController();
-  String? _trade;
+
+  /// Selected categories in selection order; the first is the
+  /// primary trade mirrored into `mainTrade` on save (Phase 3,
+  /// FR-PROF-002). Loaded from `categories[]`, falling back to the
+  /// legacy single `mainTrade` for older documents.
+  List<String> _selectedCategories = [];
   String _payMethod = 'EasyPaisa';
   String _status = 'draft';
   String _feeStatus = 'unpaid';
+  String _rejectReason = '';
   bool _loaded = false;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    // The completeness card recomputes as the worker types.
+    for (final c in [_name, _bio, _area, _fee, _radius, _experience, _services]) {
+      c.addListener(_onFieldChanged);
+    }
     _load();
+  }
+
+  void _onFieldChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    for (final c in [
+      _name, _bio, _area, _fee, _radius, _experience, _services, _payRef
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -299,9 +326,17 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
         _fee.text = '${(m['baseFee'] as num?) ?? ''}';
         _radius.text = '${(m['radiusKm'] as num?) ?? 10}';
         _experience.text = '${(m['experienceYears'] as num?) ?? ''}';
-        _trade = m['mainTrade'] as String?;
+        final stored = (m['categories'] as List?)
+                ?.whereType<String>()
+                .where((c) => c.trim().isNotEmpty)
+                .toList() ??
+            const <String>[];
+        final mainTrade = (m['mainTrade'] as String? ?? '').trim();
+        _selectedCategories =
+            stored.isNotEmpty ? stored : [if (mainTrade.isNotEmpty) mainTrade];
         _status = m['status'] as String? ?? 'draft';
         _feeStatus = m['feeStatus'] as String? ?? 'unpaid';
+        _rejectReason = (m['rejectReason'] as String? ?? '').trim();
         final services = (m['services'] as List?) ?? const [];
         _services.text = services
             .whereType<Map>()
@@ -315,64 +350,101 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
     }
   }
 
-  List<Map<String, dynamic>> _parseServices() {
-    final out = <Map<String, dynamic>>[];
-    for (final line in _services.text.split('\n')) {
-      final parts = line.split(':');
-      if (parts.length == 2) {
-        final price = int.tryParse(parts[1].trim());
-        if (parts[0].trim().isNotEmpty && price != null) {
-          out.add({'name': parts[0].trim(), 'price': price});
-        }
-      }
-    }
-    return out;
-  }
+  /// Live admin categories; empty means none seeded yet (or the
+  /// stream has not answered), so the labelled bundled fallback is
+  /// shown instead (FR-CAT-004).
+  List<String> get _liveCategories =>
+      ref.read(categoriesProvider).valueOrNull ?? const [];
+
+  List<String> get _sanitizedCategories =>
+      sanitizeCategories(_selectedCategories, _liveCategories);
+
+  int? get _feeValue => int.tryParse(_fee.text.trim());
+  double? get _radiusValue => double.tryParse(_radius.text.trim());
+  int? get _experienceValue => int.tryParse(_experience.text.trim());
+
+  List<String> get _missing => missingProfileFields(
+        displayName: _name.text,
+        categories: _sanitizedCategories,
+        areaLabel: _area.text,
+        bio: _bio.text,
+        experienceYears: _experienceValue,
+        radiusKm: _radiusValue,
+        baseFee: _feeValue,
+        services: parseServicesStrict(_services.text).services,
+      );
 
   Future<void> _save({bool submit = false}) async {
     final me = _uid;
     if (me == null) return;
-    if (_name.text.trim().length < 3 || _trade == null) {
-      _snack(context, 'Add your name and main profession.');
+    // Strict input checks first: nothing invalid is stored and no
+    // line is silently dropped (FR-PROF-003).
+    final parsed = parseServicesStrict(_services.text);
+    if (!parsed.isValid) {
+      _snack(context, parsed.errors.join('\n'));
       return;
     }
+    final badNumbers = <String>[
+      if (_fee.text.trim().isNotEmpty && _feeValue == null) 'Base fee',
+      if (_radius.text.trim().isNotEmpty && _radiusValue == null)
+        'Radius km',
+      if (_experience.text.trim().isNotEmpty && _experienceValue == null)
+        'Years of experience',
+    ];
+    if (badNumbers.isNotEmpty) {
+      _snack(context, 'Check these numbers: ${badNumbers.join(', ')}.');
+      return;
+    }
+    if (_name.text.trim().length < 3) {
+      _snack(context, 'Add your name (at least 3 characters).');
+      return;
+    }
+    final categories = _sanitizedCategories;
     if (submit) {
-      // Approval gate: at least one verified contact — e-mail OR mobile
-      // (dual verification). The FR-FEE-06 fee gate is unchanged and
-      // still enforced by rules / admin review.
+      // Submission gate (FR-VERIF-003): complete profile plus a
+      // verified e-mail. E-mail is the only verification channel
+      // (Phase 2); a phone number never substitutes. Rules enforce
+      // the same transition server-side.
+      final missing = _missing;
+      if (missing.isNotEmpty) {
+        _snack(context,
+            'Complete your profile first:\n${missing.map((m) => '• $m').join('\n')}');
+        return;
+      }
       final user = FirebaseAuth.instance.currentUser;
-      var contactVerified =
-          user?.phoneNumber != null || (user?.emailVerified ?? false);
-      if (!contactVerified) {
+      var emailVerified = user?.emailVerified ?? false;
+      if (!emailVerified && user != null) {
         try {
-          final doc = await _db.collection('users').doc(me).get();
-          contactVerified = doc.data()?['emailVerified'] == true ||
-              doc.data()?['phoneVerified'] == true;
+          await user.reload();
+          emailVerified =
+              FirebaseAuth.instance.currentUser?.emailVerified ?? false;
         } catch (_) {}
       }
-      if (!contactVerified) {
+      if (!emailVerified) {
         if (mounted) {
-          _snack(
-              context,
-              'Verify your e-mail or mobile number first (Profile), '
-              'then submit for review.');
+          _snack(context,
+              'Verify your e-mail first (check your inbox for the '
+              'verification link), then submit for review.');
         }
         return;
       }
     }
     setState(() => _busy = true);
     try {
-      final ref = _db.collection('workers').doc(me);
-      final exists = (await ref.get()).exists;
+      final docRef = _db.collection('workers').doc(me);
+      final exists = (await docRef.get()).exists;
       final data = <String, dynamic>{
         'displayName': _name.text.trim(),
-        'mainTrade': _trade,
+        // Multi-category list plus the primary-trade mirror older
+        // readers (search, admin lists, demo data) still use.
+        'categories': categories,
+        'mainTrade': categories.isEmpty ? '' : categories.first,
         'bio': _bio.text.trim(),
         'areaLabel': _area.text.trim(),
-        'baseFee': int.tryParse(_fee.text.trim()) ?? 0,
-        'radiusKm': double.tryParse(_radius.text.trim()) ?? 10,
-        'experienceYears': int.tryParse(_experience.text.trim()) ?? 0,
-        'services': _parseServices(),
+        'baseFee': _feeValue ?? 0,
+        'radiusKm': _radiusValue ?? 10,
+        'experienceYears': _experienceValue ?? 0,
+        'services': parsed.services,
         // Synced account photo on the public worker listing (v5.1.11).
         if (LocalProfile.instance.photoData != null)
           'photoData': LocalProfile.instance.photoData,
@@ -390,14 +462,15 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
       } else if (submit && _status != 'approved') {
         data['status'] = 'under_review';
       }
-      await ref.set(data, SetOptions(merge: true));
+      await docRef.set(data, SetOptions(merge: true));
       if (!exists && submit) {
         // Rules only allow creating as draft; move to review in a
         // second write so first-time submit reaches the admin queue.
-        await ref.update({'status': 'under_review'});
+        await docRef.update({'status': 'under_review'});
       }
       if (mounted) {
         setState(() {
+          _selectedCategories = categories;
           if (submit && _status != 'approved') _status = 'under_review';
         });
         _snack(context,
@@ -471,7 +544,23 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final categoriesAsync = ref.watch(categoriesProvider);
+    final live = categoriesAsync.valueOrNull ?? const <String>[];
+    final categoriesLoading = categoriesAsync.isLoading && live.isEmpty;
+    // Live admin categories win; the bundled list is only a
+    // labelled fallback while none are seeded / reachable.
+    final options = live.isNotEmpty
+        ? live
+        : [
+            for (final c in fallbackCategories)
+              if (c.name != 'More') c.name
+          ];
+    final staleSelected = _selectedCategories
+        .where((c) => !options.contains(c))
+        .toList();
+    final missing = _missing;
+    return Scaffold(
         appBar: AppBar(
             leading: const AppBackButton(fallback: '/worker'),
             title: const Text('Worker profile')),
@@ -487,6 +576,49 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
                         'feeStatus': _feeStatus
                       }).label}'),
                 )),
+                if (_status == 'rejected' && _rejectReason.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Card(
+                      child: ListTile(
+                    leading: const Icon(Icons.feedback_outlined,
+                        color: AppColors.primary),
+                    title: const Text('Admin feedback'),
+                    subtitle: Text(
+                        '$_rejectReason\nFix the items below, then '
+                        'resubmit for review.'),
+                    isThreeLine: true,
+                  )),
+                ],
+                if (_status == 'suspended') ...[
+                  const SizedBox(height: 10),
+                  const Card(
+                      child: ListTile(
+                    leading: Icon(Icons.block_outlined,
+                        color: AppColors.primary),
+                    title: Text('Account suspended'),
+                    subtitle: Text(
+                        'Your profile is not shown to customers and '
+                        'cannot be resubmitted. Contact support.'),
+                  )),
+                ],
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading: Icon(
+                      missing.isEmpty
+                          ? Icons.check_circle_outline
+                          : Icons.pending_actions_outlined,
+                      color: AppColors.primary),
+                  title: Text(missing.isEmpty
+                      ? 'Profile complete'
+                      : 'Profile incomplete'),
+                  subtitle: Text(missing.isEmpty
+                      ? (_status == 'approved'
+                          ? 'Your approved profile is complete.'
+                          : 'Ready to submit for admin review.')
+                      : 'To submit for review, add:\n'
+                          '${missing.map((m) => '• $m').join('\n')}'),
+                )),
                 const SizedBox(height: 14),
                 OutlineButtonX(
                     label: 'Add / change profile photo',
@@ -498,19 +630,78 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
                     hint: 'Display name',
                     icon: Icons.person_outline),
                 const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  initialValue: _trade,
-                  decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.work_outline),
-                      hintText: 'Main profession'),
-                  items: [
-                    for (final c
-                        in fallbackCategories.where((c) => c.name != 'More'))
-                      DropdownMenuItem(value: c.name, child: Text(c.name))
-                  ],
-                  onChanged: (v) => setState(() => _trade = v),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Your categories (pick at least one)',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                 ),
+                const SizedBox(height: 6),
+                if (categoriesLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Row(children: [
+                      SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                      SizedBox(width: 10),
+                      Text('Loading categories…'),
+                    ]),
+                  )
+                else ...[
+                  if (live.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 6),
+                      child: Text(
+                          'Starter list — live categories are not '
+                          'available yet.',
+                          style: TextStyle(
+                              color: AppColors.textSecondary, fontSize: 12.5)),
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final c in options)
+                          FilterChip(
+                            label: Text(c),
+                            selected: _selectedCategories.contains(c),
+                            onSelected: (on) => setState(() {
+                              if (on) {
+                                if (_selectedCategories.length >=
+                                    maxCategories) {
+                                  _snack(context,
+                                      'Pick at most $maxCategories categories.');
+                                } else {
+                                  _selectedCategories = [
+                                    ..._selectedCategories,
+                                    c
+                                  ];
+                                }
+                              } else {
+                                _selectedCategories = _selectedCategories
+                                    .where((x) => x != c)
+                                    .toList();
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (staleSelected.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                          'No longer available: '
+                          '${staleSelected.join(', ')} — removed when '
+                          'you save.',
+                          style: const TextStyle(
+                              color: AppColors.textSecondary, fontSize: 12.5)),
+                    ),
+                ],
                 const SizedBox(height: 10),
                 AppField(
                     controller: _area,
@@ -558,9 +749,13 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
                 PrimaryButton(
                     label: 'Save profile', loading: _busy, onPressed: _save),
                 const SizedBox(height: 10),
-                if (_status != 'approved' && _status != 'under_review')
+                if (_status != 'approved' &&
+                    _status != 'under_review' &&
+                    _status != 'suspended')
                   OutlineButtonX(
-                      label: 'Submit for admin review',
+                      label: _status == 'rejected'
+                          ? 'Resubmit for admin review'
+                          : 'Submit for admin review',
                       icon: Icons.send_outlined,
                       onPressed: () => _save(submit: true)),
                 const Divider(height: 36),
@@ -598,6 +793,7 @@ class _WorkerProfileEditState extends State<WorkerProfileEditScreen> {
                 const SizedBox(height: 24),
               ]),
       );
+  }
 }
 
 /// SCR-114/115 Open requests matching my trade; make an offer.
@@ -847,8 +1043,11 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                     if (!ws.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    final trade =
-                        ws.data!.data()?['mainTrade'] as String? ?? '';
+                    final workerData = ws.data!.data() ?? const {};
+                    final trade = workerData['mainTrade'] as String? ?? '';
+                    final hasCategories =
+                        (workerData['categories'] as List?)?.isNotEmpty ??
+                            false;
                     final myName =
                         ws.data!.data()?['displayName'] as String? ?? 'Worker';
                     final decided = <String>{
@@ -884,8 +1083,10 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                 !_hidden.contains(d.id) &&
                                 !decided.contains(d.id) &&
                                 d.data()['customerId'] != me &&
-                                (trade.isEmpty ||
-                                    d.data()['category'] == trade) &&
+                                ((trade.isEmpty && !hasCategories) ||
+                                    workerOffersCategory(workerData,
+                                        d.data()['category'] as String? ??
+                                            '')) &&
                                 (d.data()['targetWorkerId'] == null ||
                                     d.data()['targetWorkerId'] == me))
                             .toList();

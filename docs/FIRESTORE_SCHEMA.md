@@ -12,7 +12,7 @@ directly, Hunar never holds service payments.
 | Area | Collection | Notes / access model |
 |---|---|---|
 | Users & roles | `users/{uid}` | Customer profile; owner or admin-module read; public roles only, no planted admin fields. Admin power is custom-claims only, never document fields. |
-| Professional profiles | `workers/{uid}` | Professional profile, approval status, skills/categories, coarse discovery data. Exact base location must not be world-readable (Phase 3/11 hardening). |
+| Professional profiles | `workers/{uid}` | Professional profile, approval status, coarse discovery data. Phase 3: `categories[]` (1–10 live admin category names, selection order) plus `mainTrade` string mirror of the first category for legacy readers; submission requires a non-empty `categories[]` and a verified e-mail (rules). Exact base location must not be world-readable (Phase 11 hardening). See `PHASE_3_PROFILES_ONBOARDING.md`. |
 | Categories & skills | `categories/{id}` | Admin-managed physical service categories; public read, admin write, soft-disable only. |
 | Service requests | `requests/{id}` | Customer request, status, notified eligible professionals; exact address only to selected professional after acceptance. |
 | Bids | `requests/{id}/offers/{oid}`, `offers/{id}` | Professional bids/counteroffers; one atomic winner (Phase 5 integrity). |

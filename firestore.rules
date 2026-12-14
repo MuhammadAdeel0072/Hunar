@@ -73,6 +73,23 @@ service cloud.firestore {
     function photoDataOk(d) {
       return photoValueOk(d.get('photoData', ''));
     }
+    // Phase 3 multi-category profile (FR-PROF-002 / FR-CAT-004):
+    // `categories` is optional while drafting (legacy documents
+    // carry only `mainTrade`), but when present it must be a list
+    // of 1..10 entries; `mainTrade` (the primary-category mirror)
+    // must stay a string. Submission additionally requires a
+    // non-empty categories list, enforced in the workers update
+    // rule below. Rules cannot verify each entry against the live
+    // categories collection without a read per entry, so live-list
+    // membership is enforced by the client sanitizer; the shape
+    // and bounds here stop malformed or unbounded lists.
+    function workerCategoriesOk(d) {
+      return (!('categories' in d)
+          || (d.categories is list
+              && d.categories.size() >= 1
+              && d.categories.size() <= 10))
+        && (!('mainTrade' in d) || d.mainTrade is string);
+    }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || hasModule('customers'));
@@ -147,6 +164,7 @@ service cloud.firestore {
         && request.resource.data.get('verifiedId', false) == false
         && request.resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'pending']
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && request.resource.data.get('feeRequired', true) == true;
       // Workers edit their own profile, but approval state, ratings, the
       // verified badge and the fee state are admin/Cloud-Function only.
@@ -154,26 +172,38 @@ service cloud.firestore {
       // (FR-FEE-06 gate) or approve themselves.
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt',
                       'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
         && (request.resource.data.get('available', false) == false
             || resource.data.status == 'approved');
-      // The only status moves a worker may make themselves: submit a draft
-      // for review once the fee is verified, or reopen a rejected profile
-      // as a draft to fix it. Approval itself stays admin-only.
+      // The only status moves a worker may make themselves: submit a
+      // draft (or resubmit a rejected profile) for review, or reopen
+      // a rejected profile as a draft to fix it. Approval itself
+      // stays admin-only, so self-approval is impossible here.
+      // Phase 3 (FR-VERIF-003/006): submission requires a verified
+      // e-mail (contactVerified is e-mail-only since Phase 2) and at
+      // least one stored category; the client additionally gates on
+      // full profile completeness, which rules cannot itemise.
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && unchanged(['ratingAvg', 'reviewCount', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'createdAt'])
         && ((resource.data.status in ['draft', 'rejected']
-              && request.resource.data.status == 'under_review')
+              && request.resource.data.status == 'under_review'
+              && contactVerified()
+              && 'categories' in request.resource.data
+              && request.resource.data.categories is list
+              && request.resource.data.categories.size() >= 1)
             || (resource.data.status == 'rejected'
               && request.resource.data.status == 'draft'));
       // Worker may mark their own fee as submitted (pending) after paying;
       // verification is admin-only below (FR-FEE-06).
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
                       'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
         && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
