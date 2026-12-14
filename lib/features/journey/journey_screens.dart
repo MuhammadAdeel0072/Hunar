@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
@@ -529,54 +530,79 @@ class _OffersState extends State<OffersScreen> {
   /// disappears at once, and only comes back if accepting fails.
   bool _accepted = false;
 
+  /// FR-BID-008: atomic one-winner selection. Transaction re-reads
+  /// request + every bid, deterministic booking id makes a second
+  /// booking structurally impossible, losing bids close in the same
+  /// transaction, unaccepted counter price is never used.
   Future<void> _acceptReal(
       QueryDocumentSnapshot<Map<String, dynamic>> offer) async {
     final o = offer.data();
     setState(() => _accepted = true);
+    final bookingRef =
+        _db.collection('bookings').doc(bookingDocId(widget.requestId));
     try {
-      final bookingRef = _db.collection('bookings').doc();
-      final batch = _db.batch();
-      batch.set(
-          bookingRef,
-          bookingDocShape(
-            requestId: widget.requestId,
-            customerId: _uid!,
-            workerId: o['workerId'] as String? ?? '',
-            workerName: o['workerName'] as String? ?? '',
-            category: o['category'] as String? ?? '',
-            agreedPrice: (o['counterPrice'] ?? o['price']) as num? ?? 0,
-            createdAt: FieldValue.serverTimestamp(),
-          ));
-      batch.update(_db.collection('requests').doc(widget.requestId), {
-        'status': 'booked',
-        'bookingId': bookingRef.id,
-        'assignedWorkerId': o['workerId'],
+      final all = await _db
+          .collection('offers')
+          .where('requestId', isEqualTo: widget.requestId)
+          .get();
+      await _db.runTransaction((tx) async {
+        final reqRef = _db.collection('requests').doc(widget.requestId);
+        final reqSnap = await tx.get(reqRef);
+        final req = reqSnap.data() ?? {};
+        final exp = req['expiresAt'];
+        final reqMap = {
+          ...req,
+          if (exp is Timestamp) 'expiresAt': exp.toDate()
+        };
+        if (req['customerId'] != _uid || !biddingOpen(reqMap, DateTime.now())) {
+          throw StateError('Request is no longer open for selection.');
+        }
+        final snaps = <String, Map<String, dynamic>>{};
+        for (final d in all.docs) {
+          snaps[d.id] = (await tx.get(d.reference)).data() ?? {};
+        }
+        final plan = winnerSelectionPlan(
+          offers: [
+            for (final e in snaps.entries) (id: e.key, data: e.value)
+          ],
+          winnerOfferId: offer.id,
+        );
+        final winner = snaps[offer.id]!;
+        tx.set(
+            bookingRef,
+            bookingDocShape(
+              requestId: widget.requestId,
+              customerId: _uid!,
+              workerId: winner['workerId'] as String? ?? '',
+              workerName: winner['workerName'] as String? ?? '',
+              category: winner['category'] as String? ?? '',
+              agreedPrice: agreedBidPrice(winner),
+              createdAt: FieldValue.serverTimestamp(),
+            )..['offerId'] = offer.id);
+        tx.update(reqRef, {
+          'status': 'booked',
+          'bookingId': bookingRef.id,
+          'assignedWorkerId': winner['workerId'],
+        });
+        plan.forEach((id, status) {
+          tx.update(_db.collection('offers').doc(id), {'status': status});
+        });
       });
-      batch.update(offer.reference, {'status': 'accepted'});
-      await batch.commit();
       await sendNotification(
         userId: o['workerId'] as String? ?? '',
         type: 'offer_accepted',
         title: 'Your offer was accepted',
-        body:
-            '${o['category'] ?? ''} • ${pkr((o['counterPrice'] ?? o['price']) as num? ?? 0)}',
+        body: '${o['category'] ?? ''} • ${pkr(agreedBidPrice(o))}',
         requestId: widget.requestId,
         bookingId: bookingRef.id,
       );
       if (mounted) context.go('/booking/${bookingRef.id}');
-    } on FirebaseException catch (e) {
-      logLoadError('accept offer', e);
-      if (mounted) {
-        setState(() => _accepted = false);
-        _snack(context,
-            'Could not accept this offer. Check the server setup and try again.\nCode: ${e.code}');
-      }
     } catch (e) {
       logLoadError('accept offer', e);
       if (mounted) {
         setState(() => _accepted = false);
         _snack(context,
-            'Could not accept this offer. Check the server setup and try again.\nCode: internal');
+            'Could not accept this offer — it may have expired or already been decided. Refresh and try again.');
       }
     }
   }

@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../core/data/categories.dart';
 import '../../core/data/providers.dart';
 import '../../core/demo/demo_store.dart';
 import '../../core/location/place_suggestions.dart';
@@ -67,6 +68,9 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
   LatLng _centre = _defaultCentre;
   double _zoom = 13.5;
   bool _catInit = false;
+  bool _availableOnly = false;
+  bool _topRated = false;
+  bool _budget = false;
 
   @override
   void initState() {
@@ -94,29 +98,35 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
     _map.move(place.point, 15.5);
   }
 
-  List<Worker> _filter(List<Worker> all) {
-    var list =
-        _cat == 'All' ? [...all] : all.where((w) => w.service == _cat).toList();
-    final q = _query.trim().toLowerCase();
-    if (q.isNotEmpty) {
-      list = list
-          .where((w) =>
-              w.name.toLowerCase().contains(q) ||
-              w.service.toLowerCase().contains(q))
-          .toList();
-    }
-    for (final w in list) {
-      w.distanceKm = (w.lat == 0 && w.lng == 0)
-          ? null
-          : Geolocator.distanceBetween(
-                  _centre.latitude, _centre.longitude, w.lat, w.lng) /
-              1000;
-    }
-    list.sort((a, b) => (a.distanceKm ?? 999).compareTo(b.distanceKm ?? 999));
-    return list;
-  }
+  List<Worker> _filter(List<Worker> all) => searchWorkers(
+        all,
+        category: _cat,
+        query: _query,
+        availableOnly: _availableOnly,
+        minRating: _topRated ? 4 : null,
+        maxFee: _budget ? 1000 : null,
+        loc: LocationPoint(lat: _centre.latitude, lng: _centre.longitude),
+      );
+
+  bool get _filtersActive =>
+      _cat != 'All' || _query.isNotEmpty || _availableOnly || _topRated || _budget;
+
+  void _clearFilters() => setState(() {
+        _cat = 'All';
+        _query = '';
+        _search.clear();
+        _availableOnly = _topRated = _budget = false;
+      });
 
   Future<void> _myLocation() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Location services are off. Search for an area on the map instead.')));
+      }
+      return;
+    }
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
@@ -473,16 +483,19 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                         ),
                       ),
                     ),
-                    for (final (name, icon) in const [
+                    for (final (name, icon) in [
                       ('All', Icons.grid_view),
-                      ('Electrician', Icons.electric_bolt_outlined),
-                      ('Plumber', Icons.plumbing_outlined),
-                      ('AC Repair', Icons.ac_unit_outlined),
-                      ('Mechanic', Icons.car_repair_outlined),
-                      ('Painter', Icons.format_paint_outlined),
-                      ('Carpenter', Icons.handyman_outlined),
-                      ('Cleaning', Icons.cleaning_services_outlined),
-                      ('Tutor', Icons.school_outlined),
+                      for (final name in (ref
+                                  .watch(categoriesProvider)
+                                  .valueOrNull ??
+                              const <String>[])
+                          .take(12))
+                        (name, Icons.handyman_outlined),
+                      if ((ref.watch(categoriesProvider).valueOrNull ??
+                              const <String>[])
+                          .isEmpty)
+                        for (final c in fallbackCategories.take(8))
+                          (c.name, Icons.handyman_outlined),
                       ('More', Icons.more_horiz),
                     ])
                       Padding(
@@ -532,6 +545,25 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                FilterChip(
+                    label: const Text('Available now'),
+                    selected: _availableOnly,
+                    onSelected: (v) => setState(() => _availableOnly = v)),
+                FilterChip(
+                    label: const Text('4★ & above'),
+                    selected: _topRated,
+                    onSelected: (v) => setState(() => _topRated = v)),
+                FilterChip(
+                    label: const Text('Under PKR 1,000'),
+                    selected: _budget,
+                    onSelected: (v) => setState(() => _budget = v)),
+                if (_filtersActive)
+                  ActionChip(
+                      label: const Text('Clear filters'),
+                      onPressed: _clearFilters),
+              ]),
               if (usingDemo)
                 const Align(
                     alignment: Alignment.centerLeft,

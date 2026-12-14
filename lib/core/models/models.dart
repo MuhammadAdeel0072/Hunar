@@ -50,7 +50,12 @@ class Worker {
       required this.verified,
       this.isDemo = false,
       this.photoUrl,
-      this.photoData});
+      this.photoData,
+      this.categories = const [],
+      this.status = 'approved',
+      this.experienceYears = 0,
+      this.bio = '',
+      this.services = const []});
   final String id, name, service, areaLabel;
   final double rating, lat, lng, radiusKm;
   final int reviewCount, baseFee;
@@ -60,6 +65,15 @@ class Worker {
   final String? photoUrl;
   /// Synced profile photo (base64 JPEG data URI, v5.1.11).
   final String? photoData;
+  /// Phase 3 multi-category selection; [service] stays the primary trade.
+  final List<String> categories;
+  final String status;
+  final int experienceYears;
+  final String bio;
+  final List<String> services;
+  bool get isDiscoverable => status == 'approved';
+  List<String> get allCategories =>
+      categories.isEmpty ? [service] : categories;
   double? distanceKm; // filled by the client (Haversine, approximate)
   Worker copyWith({double? lat, double? lng, String? areaLabel}) => Worker(
       id: id, name: name, service: service,
@@ -67,7 +81,9 @@ class Worker {
       reviewCount: reviewCount, baseFee: baseFee,
       lat: lat ?? this.lat, lng: lng ?? this.lng, radiusKm: radiusKm,
       available: available, verified: verified, isDemo: isDemo,
-      photoUrl: photoUrl, photoData: photoData);
+      photoUrl: photoUrl, photoData: photoData, categories: categories,
+      status: status, experienceYears: experienceYears, bio: bio,
+      services: services);
   factory Worker.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const <String, dynamic>{};
     final g =
@@ -80,13 +96,26 @@ class Worker {
         rating: (m['ratingAvg'] ?? 0).toDouble(),
         reviewCount: (m['reviewCount'] ?? 0).toInt(),
         baseFee: (m['baseFee'] ?? 0).toInt(),
-        lat: g.latitude,
-        lng: g.longitude,
+        // Discovery privacy (FR-MAP-003/005): coarsen the base point to a
+        // ~1 km grid so pins/distances never reveal the exact base.
+        lat: (g.latitude * 100).round() / 100,
+        lng: (g.longitude * 100).round() / 100,
         radiusKm: (m['radiusKm'] ?? 10).toDouble(),
         available: m['available'] ?? false,
         verified: m['verifiedId'] ?? false,
         photoUrl: m['photoUrl'] as String?,
-        photoData: m['photoData'] as String?);
+        photoData: m['photoData'] as String?,
+        categories: ((m['categories'] as List?) ?? const [])
+            .map((e) => '$e'.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
+        status: m['status'] as String? ?? '',
+        experienceYears: (m['experienceYears'] as num?)?.toInt() ?? 0,
+        bio: m['bio'] as String? ?? '',
+        services: ((m['services'] as List?) ?? const [])
+            .map((e) => e is Map ? '${e['name'] ?? ''}' : '$e')
+            .where((e) => e.trim().isNotEmpty)
+            .toList());
   }
 }
 

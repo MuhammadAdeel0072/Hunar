@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart';
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
@@ -59,8 +60,18 @@ class RequestRepository {
   Future<String> create(RequestDraft d, int minGuide) async {
     final u = FirebaseAuth.instance.currentUser!;
     final notified = await eligibleWorkerIds(d, u.uid);
+    // FR-BID-010/FR-CONFIG-001: admin presets, default 24h.
+    var hours = defaultBidDurationHours;
+    try {
+      final sys = await FirebaseFirestore.instance
+          .collection('settings').doc('system').get()
+          .timeout(const Duration(seconds: 5));
+      final presets = bidDurationPresets(sys.data()?['bidDurationPresetsHours']);
+      hours = defaultBidHours(sys.data()?['defaultBidDurationHours'], presets);
+    } catch (_) {/* default 24h */}
+    final now = DateTime.now();
     final ref = await FirebaseFirestore.instance.collection('requests').add(
-          requestDocShape(
+          {...requestDocShape(
             customerId: u.uid,
             category: d.category,
             subService: d.subService,
@@ -71,10 +82,10 @@ class RequestRepository {
             notifiedWorkerIds: notified,
             targetWorkerId: d.targetWorkerId,
             scheduledAt: d.scheduledAt,
-            expiresAt: Timestamp.fromDate(
-                DateTime.now().add(const Duration(minutes: 15))),
+            expiresAt: Timestamp.fromDate(bidDeadline(now, hours)),
             createdAt: FieldValue.serverTimestamp(),
-          ),
+          ), 'bidDurationHours': hours, 'extensionUsed': false,
+            'publishedAt': FieldValue.serverTimestamp()},
         );
     await sendNotifications(
       notified,
@@ -301,16 +312,7 @@ class _PriceState extends ConsumerState<PriceScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text(
-                'Could not connect to the server, so a demo request is running. '
-                'A real request will go through after setup.')));
-        final draft = ref.read(requestDraftProvider);
-        DemoStore.instance.addUserRequest(
-            category: draft.category,
-            description: draft.description,
-            price: _price,
-            areaLabel: draft.location?.areaLabel ?? '');
-        final id = DemoStore.instance.requests().first.id;
-        context.go('/request/waiting/$id');
+                'Request could not be published. Nothing was sent — check your connection and try again.')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -377,7 +379,7 @@ class _PriceState extends ConsumerState<PriceScreen> {
                         fontWeight: FontWeight.w600))),
           const SizedBox(height: 12),
           const Text(
-              'Workers can accept your price or send a counter-offer. The request expires in 15 minutes if nobody accepts.',
+              'Workers can accept your price or send a counter-offer. Bidding stays open for the admin-set duration (default 24 hours), extendable once by 24 hours.',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
         ]),
         bottomNavigationBar: BottomBarButton(
@@ -434,8 +436,6 @@ class _WaitingState extends State<WaitingScreen> {
               final offers = ((m['offerCount'] as num?) ?? 0).toInt();
               final notified = ((m['notifiedCount'] as num?) ?? 0).toInt();
               final exp = (m['expiresAt'] as Timestamp?)?.toDate();
-              final left =
-                  exp == null ? Duration.zero : exp.difference(DateTime.now());
               return Padding(
                   padding: const EdgeInsets.all(24),
                   child: Column(children: [
@@ -455,19 +455,17 @@ class _WaitingState extends State<WaitingScreen> {
                                     color: AppColors.primary),
                                 child: Center(
                                     child: Text(
-                                        left.isNegative
-                                            ? '0:00'
-                                            : '${left.inMinutes}:${(left.inSeconds % 60).toString().padLeft(2, '0')}',
+                                        bidTimeRemaining(exp, DateTime.now()),
                                         style: const TextStyle(
                                             color: Colors.white,
-                                            fontSize: 22,
+                                            fontSize: 17,
                                             fontWeight: FontWeight.w700)))))),
                     const SizedBox(height: 20),
                     if (isDemo) const DemoBadge(),
                     const SizedBox(height: 8),
                     const Text('Looking for workers',
                         style: TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.w700)),
+                            fontSize: 17, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     Text(
                         notified > 0
@@ -493,6 +491,67 @@ class _WaitingState extends State<WaitingScreen> {
                                 label: Text('$offers offers'),
                                 backgroundColor: AppColors.tint))),
                     const Spacer(),
+                    if (!isDemo && canExtendRequest(m, DateTime.now())) ...[
+                      OutlineButtonX(
+                          label: 'Extend bidding by 24 hours (once)',
+                          onPressed: () async {
+                            try {
+                              await FirebaseFirestore.instance
+                                  .collection('requests')
+                                  .doc(widget.requestId)
+                                  .update({
+                                'expiresAt': Timestamp.fromDate(
+                                    extendedDeadline(exp!)),
+                                'extensionUsed': true,
+                              });
+                            } catch (e) {
+                              logLoadError('extend request', e);
+                            }
+                          }),
+                      const SizedBox(height: 10),
+                    ],
+                    if (!isDemo && biddingOpen(m, DateTime.now())) ...[
+                      OutlineButtonX(
+                          label: 'Edit description',
+                          onPressed: () async {
+                            final ctrl = TextEditingController(
+                                text: m['description'] as String? ?? '');
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (_) => AlertDialog(
+                                title: const Text('Edit description'),
+                                content: TextField(
+                                    controller: ctrl, maxLines: 4, maxLength: 500),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, false),
+                                      child: const Text('Cancel')),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, true),
+                                      child: const Text('Save')),
+                                ],
+                              ),
+                            );
+                            if (ok == true &&
+                                ctrl.text.trim().length >= 5) {
+                              try {
+                                await FirebaseFirestore.instance
+                                    .collection('requests')
+                                    .doc(widget.requestId)
+                                    .update({
+                                  'description': ctrl.text.trim(),
+                                  'updatedAt':
+                                      FieldValue.serverTimestamp(),
+                                });
+                              } catch (e) {
+                                logLoadError('edit request', e);
+                              }
+                            }
+                          }),
+                      const SizedBox(height: 10),
+                    ],
                     PrimaryButton(
                         label: 'View offers',
                         onPressed: () => context
@@ -503,10 +562,24 @@ class _WaitingState extends State<WaitingScreen> {
                         onPressed: () async {
                           if (!isDemo) {
                             try {
-                              await FirebaseFirestore.instance
-                                  .collection('requests')
-                                  .doc(widget.requestId)
-                                  .update({'status': 'cancelled'});
+                              final db = FirebaseFirestore.instance;
+                              final offers = await db
+                                  .collection('offers')
+                                  .where('requestId',
+                                      isEqualTo: widget.requestId)
+                                  .get();
+                              final batch = db.batch();
+                              batch.update(
+                                  db.collection('requests')
+                                      .doc(widget.requestId),
+                                  {'status': 'cancelled'});
+                              for (final o in offers.docs) {
+                                if (bidActive(o.data())) {
+                                  batch.update(
+                                      o.reference, {'status': 'cancelled'});
+                                }
+                              }
+                              await batch.commit();
                             } catch (e) {
                               logLoadError('cancel request', e);
                             }
@@ -613,7 +686,10 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
       );
 
   bool _matchesTab(Map<String, dynamic> request) {
-    final status = (request['status'] as String? ?? 'open').toLowerCase();
+    final exp = request['expiresAt'];
+    final status = effectiveRequestStatus(
+        {...request, if (exp is Timestamp) 'expiresAt': exp.toDate()},
+        DateTime.now());
     final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
     switch (_selectedTab) {
       case 1:

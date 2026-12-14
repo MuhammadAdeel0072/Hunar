@@ -952,6 +952,8 @@ class AdminSystemSettingsScreen extends StatefulWidget {
 class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
   final _radius = TextEditingController(text: '10');
   final _expiry = TextEditingController(text: '15');
+  final _bidPresets = TextEditingController(text: '24');
+  final _bidDefault = TextEditingController(text: '24');
   final _otpAttempts = TextEditingController(text: '5');
   final _otpCooldown = TextEditingController(text: '60');
   final _minVersion = TextEditingController(text: '5.1.2');
@@ -983,6 +985,10 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
       setState(() {
         _radius.text = '${adminNum(m, 'defaultRadiusKm', 10)}';
         _expiry.text = '${adminNum(m, 'requestExpiryMinutes', 15).toInt()}';
+        _bidPresets.text =
+            ((m['bidDurationPresetsHours'] as List?) ?? const [24]).join(', ');
+        _bidDefault.text =
+            '${adminNum(m, 'defaultBidDurationHours', 24).toInt()}';
         _otpAttempts.text = '${adminNum(m, 'otpMaxAttempts', 5).toInt()}';
         _otpCooldown.text = '${adminNum(m, 'otpCooldownSeconds', 60).toInt()}';
         _minVersion.text = adminStr(m, 'minAppVersion', '5.1.2');
@@ -1013,6 +1019,14 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
           .set({
         'defaultRadiusKm': double.tryParse(_radius.text.trim()) ?? 10,
         'requestExpiryMinutes': int.tryParse(_expiry.text.trim()) ?? 15,
+        'bidDurationPresetsHours': _bidPresets.text
+            .split(',')
+            .map((e) => int.tryParse(e.trim()))
+            .whereType<int>()
+            .where((v) => v >= 1 && v <= 168)
+            .toList(),
+        'defaultBidDurationHours':
+            int.tryParse(_bidDefault.text.trim()) ?? 24,
         'otpMaxAttempts': int.tryParse(_otpAttempts.text.trim()) ?? 5,
         'otpCooldownSeconds': int.tryParse(_otpCooldown.text.trim()) ?? 60,
         'maintenanceMode': _maintenance,
@@ -1059,8 +1073,15 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
                   ],
                   _numField(_radius, 'Default worker radius (km)',
                       Icons.radar_outlined),
-                  _numField(_expiry, 'Request expiry (minutes)',
+                  _numField(_expiry, 'Request expiry (minutes, legacy)',
                       Icons.timer_outlined),
+                  AppField(
+                      controller: _bidPresets,
+                      hint: 'Bid duration presets (hours, comma separated)',
+                      icon: Icons.gavel_outlined),
+                  const SizedBox(height: 12),
+                  _numField(_bidDefault, 'Default bid duration (hours)',
+                      Icons.hourglass_bottom_outlined),
                   _numField(
                       _otpAttempts, 'OTP max attempts', Icons.pin_outlined),
                   _numField(_otpCooldown, 'OTP resend cooldown (seconds)',

@@ -135,20 +135,60 @@ List<Worker> filterWorkers(
   List<Worker> all, {
   required String category,
   LocationPoint? loc,
+}) =>
+    searchWorkers(all, category: category, loc: loc);
+
+/// Phase 4 discovery search/filter (FR-CUST-004/005, FR-MAP-004).
+/// Pure and client-side over the bounded approved-workers stream: no
+/// extra Firestore reads per keystroke and no full-text claim — keyword
+/// matches name, categories, services, bio and coarse area. Only
+/// approved professionals are discoverable; filters combine (AND).
+List<Worker> searchWorkers(
+  List<Worker> all, {
+  String category = 'All',
+  String query = '',
+  bool availableOnly = false,
+  double? minRating,
+  int? maxFee,
+  LocationPoint? loc,
+  double? maxDistanceKm,
 }) {
   final wanted = category.trim().toLowerCase();
-  final list = all
-      .where((w) => wanted == 'all' || w.service.trim().toLowerCase() == wanted)
-      .toList();
+  final q = query.trim().toLowerCase();
+  final list = all.where((w) {
+    if (!w.isDiscoverable) return false;
+    if (wanted != 'all' &&
+        !w.allCategories.any((c) => c.trim().toLowerCase() == wanted)) {
+      return false;
+    }
+    if (availableOnly && !w.available) return false;
+    if (minRating != null && w.rating < minRating) return false;
+    if (maxFee != null && w.baseFee > maxFee) return false;
+    if (q.isNotEmpty) {
+      final haystack = [
+        w.name,
+        w.service,
+        w.areaLabel,
+        w.bio,
+        ...w.allCategories,
+        ...w.services,
+      ].join(' ').toLowerCase();
+      if (!haystack.contains(q)) return false;
+    }
+    return true;
+  }).toList();
   if (loc != null) {
     for (final w in list) {
       w.distanceKm = (w.lat == 0 && w.lng == 0)
           ? null
           : Geolocator.distanceBetween(loc.lat, loc.lng, w.lat, w.lng) / 1000;
     }
-    // SRS eligibility: the worker's service radius must contain the point.
-    // Workers without coordinates stay listed (distance unknown).
-    list.removeWhere((w) => w.distanceKm != null && w.distanceKm! > w.radiusKm);
+    // Worker's service radius must contain the point; optional customer
+    // distance cap applies on top. Unknown distance stays listed.
+    list.removeWhere((w) =>
+        w.distanceKm != null &&
+        (w.distanceKm! > w.radiusKm ||
+            (maxDistanceKm != null && w.distanceKm! > maxDistanceKm)));
   }
   list.sort((a, b) {
     if (a.available != b.available) return a.available ? -1 : 1;
@@ -157,6 +197,22 @@ List<Worker> filterWorkers(
     return b.rating.compareTo(a.rating);
   });
   return list;
+}
+
+/// Location-permission decision (FR-MAP-001), pure for tests. Location
+/// is always optional: every non-granted outcome keeps manual search.
+enum LocationAccess { granted, denied, deniedForever, serviceDisabled }
+
+LocationAccess locationAccess({
+  required bool serviceEnabled,
+  required LocationPermission permission,
+}) {
+  if (!serviceEnabled) return LocationAccess.serviceDisabled;
+  return switch (permission) {
+    LocationPermission.denied => LocationAccess.denied,
+    LocationPermission.deniedForever => LocationAccess.deniedForever,
+    _ => LocationAccess.granted,
+  };
 }
 
 /// Live approved workers from Firestore (SRS FR-SRCH-01..03).

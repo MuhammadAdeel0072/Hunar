@@ -252,7 +252,7 @@ void main() {
       final worker = read('lib/features/worker/worker_screens.dart');
       expect(worker, contains('declinedRequestIds'));
       expect(worker, contains('offeredRequestIds'));
-      expect(worker, contains("d.data()['status'] == 'open'"));
+      expect(worker, contains('biddingOpen(')); // Phase 5: open + unexpired
     });
 
     test('optimistic removal rolls back on backend failure', () {

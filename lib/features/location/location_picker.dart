@@ -128,6 +128,14 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   }
 
   Future<void> _useGps() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Location services are off. Search for a place or move the pin.')));
+      }
+      return;
+    }
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();

@@ -15,7 +15,7 @@ directly, Hunar never holds service payments.
 | Professional profiles | `workers/{uid}` | Professional profile, approval status, coarse discovery data. Phase 3: `categories[]` (1–10 live admin category names, selection order) plus `mainTrade` string mirror of the first category for legacy readers; submission requires a non-empty `categories[]` and a verified e-mail (rules). Exact base location must not be world-readable (Phase 11 hardening). See `PHASE_3_PROFILES_ONBOARDING.md`. |
 | Categories & skills | `categories/{id}` | Admin-managed physical service categories; public read, admin write, soft-disable only. |
 | Service requests | `requests/{id}` | Customer request, status, notified eligible professionals; exact address only to selected professional after acceptance. |
-| Bids | `requests/{id}/offers/{oid}`, `offers/{id}` | Professional bids/counteroffers; one atomic winner (Phase 5 integrity). |
+| Bids | `offers/{requestId}_{workerId}` | Phase 5: deterministic bid id (one bid doc per professional/request), price/message/status/counterPrice/counterAccepted; requests carry bidDurationHours/extensionUsed/publishedAt/expiresAt; bookings use deterministic `booking_{requestId}` + offerId. Admin presets in `settings/system` (bidDurationPresetsHours, defaultBidDurationHours). |
 | Bookings & scheduling | `bookings/{id}` | Accepted booking lifecycle; immediate COMPLETED + 12h dispute window in pilot design. |
 | Conversations & messages | `chats/{id}`, `chats/{id}/messages/{mid}` | Text chat after a bid; participant-only access. Media deferred (Spark). |
 | Reviews | `reviews/{id}` | Only after eligible completed service (Phase 8 integrity checks). |

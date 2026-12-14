@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/data/bidding_logic.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/journey_logic.dart'
     show feeStatusInfo, offerDocShape, statusLabel, workerOffersCategory;
@@ -940,9 +941,22 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
       // One batch: the offer, the request counter and my decided
       // list move together, so a failure cannot leave a half-sent
       // offer or a request that reappears (v5.1.7/v5.1.8).
+      // Deterministic id: one bid document per professional per
+      // request (FR-BID-002); a second active bid cannot be created.
+      final offerRef =
+          _db.collection('offers').doc(offerDocId(request.id, _uid!));
+      final existing = await offerRef.get();
+      if (existing.exists && bidActive(existing.data() ?? {})) {
+        if (mounted) setState(() => _hidden.remove(request.id));
+        if (context.mounted) {
+          _snack(context,
+              'You already have an active bid on this request. Edit or withdraw it from My bids.');
+        }
+        return;
+      }
       final batch = _db.batch();
       batch.set(
-        _db.collection('offers').doc(),
+        offerRef,
         offerDocShape(
           requestId: request.id,
           workerId: _uid!,
@@ -1014,7 +1028,12 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/worker'),
-          title: const Text('New requests')),
+          title: const Text('New requests'),
+          actions: [
+            TextButton(
+                onPressed: () => context.push('/worker/bids'),
+                child: const Text('My bids')),
+          ]),
       body: _showDemo
           ? _demoRequests(
               onRetry: () => setState(() {
@@ -1079,7 +1098,14 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                         }
                         final docs = snap.data!.docs
                             .where((d) =>
-                                d.data()['status'] == 'open' &&
+                                workerData['status'] == 'approved' &&
+                                biddingOpen(
+                                    {...d.data(),
+                                      if (d.data()['expiresAt'] is Timestamp)
+                                        'expiresAt': (d.data()['expiresAt']
+                                                as Timestamp)
+                                            .toDate()},
+                                    DateTime.now()) &&
                                 !_hidden.contains(d.id) &&
                                 !decided.contains(d.id) &&
                                 d.data()['customerId'] != me &&
@@ -1137,7 +1163,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                       const SizedBox(height: 4),
                                       Text(r['description'] as String? ?? ''),
                                       Text(
-                                          '${loc['areaLabel'] ?? ''} ${loc['address'] ?? ''}',
+                                          '${loc['areaLabel'] ?? ''} • ${r['offerCount'] ?? 0} bids • ${bidTimeRemaining((r['expiresAt'] as Timestamp?)?.toDate(), DateTime.now())}',
                                           style: const TextStyle(
                                               color: AppColors.textSecondary,
                                               fontSize: 12.5)),
@@ -1290,6 +1316,161 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                   },
                 ),
       bottomNavigationBar: const WorkerNav(index: 2),
+    );
+  }
+}
+
+
+/// Phase 5 (FR-BID-003/007): my bids — edit/withdraw before close,
+/// accept/reject customer counteroffers. Chat opens here because a
+/// bid exists (FR-CHAT-001).
+class MyBidsScreen extends StatelessWidget {
+  const MyBidsScreen({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final me = _uid;
+    return Scaffold(
+      appBar: AppBar(
+          leading: const AppBackButton(fallback: '/worker/requests'),
+          title: const Text('My bids')),
+      body: me == null
+          ? const FriendlyEmpty(
+              icon: Icons.gavel_outlined,
+              title: 'Sign in as a worker',
+              subtitle: 'Your bids will appear here.')
+          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _db
+                  .collection('offers')
+                  .where('workerId', isEqualTo: me)
+                  .limit(50)
+                  .snapshots(),
+              builder: (context, snap) {
+                if (!snap.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final docs = snap.data!.docs;
+                if (docs.isEmpty) {
+                  return const FriendlyEmpty(
+                      icon: Icons.gavel_outlined,
+                      title: 'No bids yet',
+                      subtitle: 'Bids you send will appear here.');
+                }
+                return ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: docs.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (context, i) {
+                    final d = docs[i];
+                    final o = d.data();
+                    final active = bidActive(o);
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                  '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)} • ${statusLabel(o['status'])}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700)),
+                              if ('${o['message'] ?? ''}'.isNotEmpty)
+                                Text('${o['message']}'),
+                              if (o['status'] == 'countered')
+                                Text(
+                                    'Customer counter-offer: ${pkr((o['counterPrice'] as num?) ?? 0)}',
+                                    style: const TextStyle(
+                                        color: AppColors.primary,
+                                        fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 8),
+                              Wrap(spacing: 8, runSpacing: 8, children: [
+                                if (chatAvailableForBid(o))
+                                  OutlinedButton.icon(
+                                      onPressed: () async {
+                                        final req = await _db
+                                            .collection('requests')
+                                            .doc('${o['requestId']}')
+                                            .get();
+                                        if (context.mounted) {
+                                          openChat(context,
+                                              '${req.data()?['customerId'] ?? ''}',
+                                              otherName: 'Customer');
+                                        }
+                                      },
+                                      icon: const Icon(
+                                          Icons.chat_bubble_outline,
+                                          size: 18),
+                                      label: const Text('Chat')),
+                                if (o['status'] == 'countered') ...[
+                                  FilledButton(
+                                      onPressed: () => d.reference.update({
+                                            'price': o['counterPrice'],
+                                            'counterAccepted': true,
+                                            'status': 'pending',
+                                          }),
+                                      child: const Text('Accept counter')),
+                                  OutlinedButton(
+                                      onPressed: () => d.reference.update({
+                                            'counterPrice': null,
+                                            'counterAccepted': false,
+                                            'status': 'pending',
+                                          }),
+                                      child: const Text('Reject counter')),
+                                ],
+                                if (active) ...[
+                                  OutlinedButton(
+                                      onPressed: () async {
+                                        final ctrl = TextEditingController(
+                                            text: '${o['price'] ?? ''}');
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (_) => AlertDialog(
+                                            title: const Text('Edit bid'),
+                                            content: TextField(
+                                                controller: ctrl,
+                                                keyboardType:
+                                                    TextInputType.number,
+                                                decoration:
+                                                    const InputDecoration(
+                                                        labelText:
+                                                            'Your price (Rs.)')),
+                                            actions: [
+                                              TextButton(
+                                                  onPressed: () =>
+                                                      Navigator.pop(
+                                                          context, false),
+                                                  child: const Text('Cancel')),
+                                              FilledButton(
+                                                  onPressed: () =>
+                                                      Navigator.pop(
+                                                          context, true),
+                                                  child: const Text('Save')),
+                                            ],
+                                          ),
+                                        );
+                                        final v =
+                                            int.tryParse(ctrl.text.trim());
+                                        if (ok == true && v != null && v > 0) {
+                                          await d.reference.update({
+                                            'price': v,
+                                            'counterAccepted': false,
+                                            'status': 'pending',
+                                          });
+                                        }
+                                      },
+                                      child: const Text('Edit')),
+                                  OutlinedButton(
+                                      onPressed: () => d.reference
+                                          .update({'status': 'withdrawn'}),
+                                      child: const Text('Withdraw')),
+                                ],
+                              ]),
+                            ]),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
     );
   }
 }
