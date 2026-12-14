@@ -5,9 +5,9 @@
 | Item | Detail |
 |---|---|
 | Project | Hunar Flutter Mobile Application |
-| Document version | 1.1 |
+| Document version | 1.2 (Spark pilot revision, local uncommitted) |
 | Date | 2026-12-14 |
-| Status | **Draft for Owner Review** |
+| Status | **Draft for Owner Review — proposed changes, uncommitted/unpushed. Phase 0 pending owner review. Implementation has NOT started.** |
 | Based on | SRS v1.1, `docs/SRS_HUNAR_CURRENT.md` (Draft for Owner Review) |
 | Repository inspected | https://github.com/tcintern-007/Hunar |
 | Branch / commit inspected | `main` / `8285507eee0851783b66fa7431050f1379023694` |
@@ -23,7 +23,56 @@
 | Version | Date | Description |
 |---|---|---|
 | 1.0 | 2026-12-14 | First SDA based on SRS v1.1 and static inspection of `main` @ `8285507`; Draft for Owner Review. |
+| 1.2 | 2026-12-14 | Owner-approved Option A Firebase Spark Pilot Architecture. Supersedes all Blaze, paid-service and external-backend recommendations in v1.1, which are retained below only as prohibited/historical context. Local revision diverges from pushed `docs/sda-hunar` @ `b88364f`; do not push without owner approval of proposed changes. Phase 0 pending owner review; implementation has NOT started. |
 | 1.1 | 2026-12-14 | Added complete technology/service inventory, service decision table, four additional diagrams (Flutter↔backend, maps/location, notifications/email, deployment), provider pricing from official sources, and final recommendations/decisions (§17–§19). No requirement intent changed. |
+
+## Approved Spark pilot architecture (v1.2 — supersedes conflicting v1.1 recommendations)
+
+> **Owner decision, 2026-12-14:** Option A — Firebase Spark Pilot Architecture is officially approved. Approved: Flutter; Firebase Authentication; Cloud Firestore; FCM receiving only where supported; Firebase Spark free plan ONLY; Security Rules; App Check where available; Hosting static; Firebase-only backend/cloud. Prohibited: Blaze, billing activation, Supabase, Appwrite, AWS, separate Node.js/NestJS hosting, any alternative backend/cloud provider, paid infrastructure/subscriptions. Where v1.1 text below recommends Blaze, paid services, Cloud Functions/Storage deployment, SMTP, maps providers, or an external backend, that text is **prohibited/historical only** and must not be implemented. Unavailable functionality is not implemented or production-ready. **Phase 0 pending owner review. Implementation has NOT started.**
+
+### Supported Spark services
+
+| Service | Spark position | Pilot use |
+|---|---|---|
+| Authentication | Email/password, verification/reset links available; phone auth not a Spark path; Identity Platform/MFA 3,000 DAU ceiling, Flutter TOTP Requires Verification | Email-link verification only; custom code/SMTP retired |
+| Cloud Firestore | 1 GiB, 50,000 reads/day, 20,000 writes/day, 20,000 deletes/day, 10 GiB egress/month | Marketplace data, text chat, bookings, disputes, in-app notifications |
+| Security Rules | 10 access calls/operation, 20/transaction-batch | Only deployed enforcement layer: roles, eligibility, state machines, deterministic IDs, `request.time`, atomic pairing via `getAfter()` |
+| FCM | Receiving/token only | Automated push sending DEFERRED — SPARK LIMITATION |
+| App Check, Hosting, Remote Config, Crashlytics, Analytics, Performance | Available within quotas; Hosting static only; Remote Config non-secrets only | Abuse reduction, static email action handler, flags, monitoring |
+| Cloud Functions, Storage, Scheduler, backups/PITR/export | Unavailable under Spark (Blaze required) | Deferred; no trusted execution, private files, jobs, or managed recovery |
+
+Official sources are listed in §19 and the pilot scope document; quota exhaustion is an availability cliff.
+
+### Current vs proposed pilot architecture
+
+Current implementation is a Firebase-backed advanced prototype with partial/demo paths, custom email-code flow, prototype screens, and missing wallet/CNIC/dispute/push integrity (see §1.4, §15). Proposed pilot architecture: Flutter clients (untrusted) → Firebase Authentication + App Check → Cloud Firestore guarded by Security Rules and role/eligibility documents → atomic transactions/batches for requests, bids, counteroffers, bookings, text chat, completion/disputes, reviews and templated in-app notifications; FCM receiving only; Hosting static email action handler; manual admin vetting/dispute decisions as explicit manual-oracle trust. No deployed trusted backend exists; Rules cannot verify external truth, hold secrets, receive webhooks, send push/email, or run scheduled jobs.
+
+### Pilot workflows and security boundaries
+
+- **Auth/admin:** Firebase Auth verification links; Rules require `email_verified`; no client-asserted verification. Admin role documents checked by Rules, first admin bootstrapped via Firebase Console, no client-writable admin roles. MFA/TOTP REQUIRES FURTHER OWNER APPROVAL after Flutter support verification.
+- **Bidding/booking/disputes:** eligibility-gated bids, counteroffer consent, atomic single-winner award, enumerated booking transitions, professional completion and 12-hour dispute checked against server `request.time`, lazy expiry, one review per completed booking. No client timers for security deadlines.
+- **Text-only:** profiles, requests, chat, support and disputes are text-only in pilot; private media DEFERRED — SPARK LIMITATION.
+- **Notifications:** in-app templated notifications IN PILOT SCOPE; FCM receiving only, automated sending deferred.
+- **Maps/tracking:** Firebase provides no maps/tiles/routing; OSM exception REQUIRES FURTHER OWNER APPROVAL. Live-tracking history/automation DEFERRED — SPARK LIMITATION.
+- **Money:** no client-trusted wallet balances, fake payment confirmations, or embedded service-account credentials. Wallet/Safepay/commission DEFERRED — SPARK LIMITATION; real-money acceptance gate WAIVED FOR PILOT — OWNER APPROVED.
+- **Residual risks:** admin compromise/dishonesty, Console/Admin SDK Rules bypass, broad Rules `allow`, Rules access-call limits, Sybil/collusion, GPS spoofing, quota denial-of-service, no backups/PITR/reconciliation/authoritative audit/scheduler/push sender, stale deadline statuses.
+
+### Explicit pilot exclusions
+
+1. CNIC image upload and in-app document storage/review deferred.
+2. Safepay automated wallet top-ups deferred.
+3. Production wallet funding and commission processing deferred.
+4. Real-money wallet acceptance restrictions deferred.
+5. Automated FCM push sending deferred.
+6. SMTP-based custom transactional email deferred; use Firebase Auth email links.
+7. Private user media uploads deferred.
+8. Live-tracking history and automated tracking workflows deferred.
+9. Scheduled background jobs and automated expiry/reminders deferred.
+10. Managed backups/PITR and automated financial reconciliation unavailable under Spark.
+11. Payouts and withdrawals remain unavailable and unapproved.
+
+Future restoration of any exclusion requires new explicit owner approval of trusted backend/private storage/billing/provider/maps/money/retention arrangements and document revision; no provider is selected here. Full requirement dispositions: `docs/HUNAR_SPARK_PILOT_SCOPE.md` (100 IN PILOT SCOPE, 30 DEFERRED — SPARK LIMITATION, 11 WAIVED FOR PILOT — OWNER APPROVED, 6 REQUIRES FURTHER OWNER APPROVAL; 147 FRs preserved).
+
 
 ## Contents
 
@@ -1015,9 +1064,9 @@ This section inventories every technology, platform, API, third-party service, a
 | Password reset / account security | Reset, change password, session revocation, admin second factor | Partially implemented | Yes | Free | Action-email domain; re-authentication; fail-closed admin TOTP | Complete; admin second factor server-enforced |
 | SMTP / transactional email provider (Brevo current; Resend/SES/SendGrid alternatives) | Verification, reset, account/transaction email | Partially implemented | Yes | Free/Paid | Owner domain, SPF/DKIM/DMARC, API key/SMTP credentials server-side | Owner selects vendor (§17.3); Brevo continuity vs Resend simplicity |
 | Firebase project (owner-managed) | Backend identity/data/storage/functions/push | Implemented but not configured | Yes | Free/Paid | Own dev/staging/prod projects; register Android/iOS apps; replace config | Create owner projects; friend's project must not remain production |
-| Cloud Functions (2nd gen, Node 20, TypeScript) | Server-authoritative operations, triggers, jobs, webhooks | Partially implemented | Yes | Paid | Blaze billing; region; secrets; scheduled jobs | Retain; Blaze required; deployed state Requires Verification |
+| Cloud Functions (2nd gen, Node 20, TypeScript) | Server-authoritative operations, triggers, jobs, webhooks | Partially implemented | Yes | Paid | Blaze billing; region; secrets; scheduled jobs | DEFERRED — SPARK LIMITATION; prohibited in pilot (Blaze not approved) |
 | Cloud Firestore (Standard edition) | Marketplace database | Partially implemented | Yes | Free/Paid | Owner database, rules, indexes, backups | Retain; public/private split; region decision |
-| Firebase Storage | CNIC, chat media, attachments, evidence, images | Partially implemented | Yes | Paid | Blaze; private paths; storage rules; lifecycle | Retain; private-by-default design |
+| Firebase Storage | CNIC, chat media, attachments, evidence, images | Partially implemented | Yes | Paid | Blaze; private paths; storage rules; lifecycle | DEFERRED — SPARK LIMITATION; prohibited in pilot (Blaze not approved) |
 | Firebase App Check | App attestation / abuse prevention | Not implemented | Yes | Free | Play Integrity (Android), App Attest/DeviceCheck (iOS), enforce per service | Add before production enforcement |
 | Firebase Hosting | Optional web pages (privacy, help, admin web if approved) | Not implemented | No | Free/Paid | Custom domain/SSL if used | Only if a web surface is approved; not required for mobile app |
 | Environment variables, secrets, configuration management | Per-environment config without committed secrets | Partially implemented | Yes | Free | `.env.example` names only; server secret store; dart-defines for non-secret flags | Formalise; rotate any exposed values |
@@ -1083,7 +1132,7 @@ Sources: Brevo [R11], Resend [R12][R13], SES [R14][R15], SendGrid [R16][R17]. Re
 
 ### 17.4 Backend and cloud
 
-**Firebase plan reality.** Spark is no-cost with no payment method; Blaze is pay-as-you-go with a linked Cloud Billing account and includes the same no-cost quotas. Cloud Functions and Cloud Storage for Firebase **require Blaze**; FCM, App Check, Crashlytics, and most Authentication options are no-cost on either plan; Hosting is available on Spark with quotas [R1][R2][R6]. Because SRS v1.1 requires server-authoritative operations, private document storage, scheduled jobs, and webhooks, production on Firebase means an owner Blaze project with budget alerts and quota monitoring. Budget alerts notify; they do not by themselves stop spend, so alerts plus App Check, rate limits, and rules are the cost-control design.
+[Prohibited/historical v1.1 — superseded by v1.2 Spark pilot] **Firebase plan reality.** Spark is no-cost with no payment method; Blaze is pay-as-you-go with a linked Cloud Billing account and includes the same no-cost quotas. Cloud Functions and Cloud Storage for Firebase **require Blaze**; FCM, App Check, Crashlytics, and most Authentication options are no-cost on either plan; Hosting is available on Spark with quotas [R1][R2][R6]. Because SRS v1.1 requires server-authoritative operations, private document storage, scheduled jobs, and webhooks, production on Firebase means an owner Blaze project with budget alerts and quota monitoring. Budget alerts notify; they do not by themselves stop spend, so alerts plus App Check, rate limits, and rules are the cost-control design.
 
 **Unit prices beyond free quota** (official, accessed 2026-12-14; region-dependent): Firestore Standard — 1 GiB stored, 50,000 reads/day, 20,000 writes/day, 20,000 deletes/day, 10 GiB/month egress free; then reads $0.03/100,000, writes $0.09/100,000, deletes $0.01/100,000 (us-central1) [R7]. Cloud Functions — 2M invocations/month free, then $0.40/million, plus compute/network/build meters [R1]; the code uses 2nd-gen functions (`firebase-functions/v2`), which run on Cloud Run pricing (180,000 vCPU-seconds, 360,000 GiB-seconds, 2M requests free monthly) — confirm generation accounting at deploy time [R8]. Storage — Blaze required; default-bucket no-cost quotas apply only in selected US regions, otherwise Cloud Storage rates (about $0.020/GB-month single-region Standard plus operations/egress) [R1][R6]. Hosting — 10 GB storage and 360 MB/day transfer free, then $0.026/GB stored and $0.15/GB transferred [R1]. App Check — no-cost subject to attestation quotas (Play Integrity standard tier 10,000 calls/day; reCAPTCHA Enterprise where used has its own assessment pricing) [R1]. FCM and Crashlytics (mobile) — no-cost [R1].
 
@@ -1139,7 +1188,7 @@ FCM is no-cost and is the push transport; the gap is implementation, not licensi
 ### 18.1 Recommended technology stack
 
 1. **Client:** Flutter/Dart (pinned), Riverpod, go_router, existing UI/theme/navigation preserved; demo/prototype code excluded from production.
-2. **Backend:** Owner-managed Firebase — Auth (email/password), Firestore Standard, Storage, Cloud Functions 2nd gen, FCM, App Check, Crashlytics — on **Blaze for staging/production** because Functions and Storage require it, with budget/quota alerts. Alternative equivalent backend only if the owner rejects Firebase under OD-12, with fresh costing; do not revive the orphaned NestJS stack by default.
+[Prohibited/historical v1.1 — superseded by v1.2 Spark pilot] 2. **Backend:** Owner-managed Firebase — Auth (email/password), Firestore Standard, Storage, Cloud Functions 2nd gen, FCM, App Check, Crashlytics — on **Blaze for staging/production** because Functions and Storage require it, with budget/quota alerts. Alternative equivalent backend only if the owner rejects Firebase under OD-12, with fresh costing; do not revive the orphaned NestJS stack by default.
 3. **Email:** Firebase built-in action emails with owner custom domain for verification/reset at launch, **or** one transactional provider for all account email. Between providers: **Brevo** for continuity with existing code and 300 free emails/day, **Resend** for developer experience with a 100/day free cap, **SES** for lowest unit cost at volume with the most setup. Owner selects one; do not run two verification authorities. SendGrid is not recommended first because its permanent free plan was retired.
 4. **Google Sign-In:** Defer. Not in SRS v1.1; implement only after owner approval and SRS amendment, including account-linking rules.
 5. **Payments:** Safepay hosted checkout for professional wallet card top-ups only, plus admin-verified bank transfers. No other gateway. Withdrawals undecided.
@@ -1235,7 +1284,7 @@ Demo-only services must be labelled in the app/build and must never substitute f
 1. **Google Sign-In:** approve or defer; if approved, amend SRS for account linking and verified-email equivalence.
 2. **Email vendor and domain:** Firebase built-in only vs Brevo/Resend/SES/SendGrid; sender domain and template ownership.
 3. **Maps vendor and billing:** Google Maps vs Mapbox vs commercial/self-hosted OSM; accept billing account, quotas, and Pakistan data-quality test results.
-4. **Firebase/backend ownership:** retain Firebase under owner Blaze projects vs equivalent backend (OD-12); region, migration/cutover, and budget thresholds.
+[Prohibited/historical v1.1 — superseded by v1.2 Spark pilot] 4. **Firebase/backend ownership:** retain Firebase under owner Blaze projects vs equivalent backend (OD-12); region, migration/cutover, and budget thresholds.
 5. **Safepay production:** merchant/KYC completion, fee bearer (gross vs net wallet credit), settlement confirmation, refunds/chargebacks (OD-11).
 6. **Withdrawals/payouts:** provider and policy remain undecided (OD-01); no implementation or promise until approved.
 7. **Money policies:** cancellation/no-show, dispute commission reversal, commission-base extras, pricing/tax/invoicing (OD-02, OD-03, OD-05, OD-06).

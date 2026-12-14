@@ -5,11 +5,11 @@
 | Item | Detail |
 |---|---|
 | Project | Hunar Flutter Mobile Application |
-| Document version | 1.0 |
+| Document version | 1.1 (Spark pilot revision, local uncommitted) |
 | Date | 2026-12-14 |
-| Status | **Draft for Owner Review** |
+| Status | **Draft for Owner Review — proposed changes, uncommitted/unpushed. Phase 0 pending owner review. Implementation has NOT started.** |
 | Functional source of truth | SRS v1.1, `docs/SRS_HUNAR_CURRENT.md` |
-| Architecture source of truth | SDA v1.1, `docs/SDA_HUNAR.md` |
+| Architecture source of truth | SDA v1.2 Spark pilot revision, `docs/SDA_HUNAR.md`; pilot scope `docs/HUNAR_SPARK_PILOT_SCOPE.md` |
 | Repository | https://github.com/tcintern-007/Hunar |
 | Baseline inspected | `main` @ `8285507eee0851783b66fa7431050f1379023694` |
 | SDA branch / commit | `docs/sda-hunar` @ `b88364ffbba641f6f2029fa18bec213f7e0dbff2` |
@@ -24,7 +24,54 @@
 
 | Version | Date | Description |
 |---|---|---|
+| 1.1 | 2026-12-14 | Owner-approved Option A Firebase Spark Pilot Architecture. Original 14 phases, order and traceability preserved; scope revised with pilot disposition labels. Local revision diverges from pushed `docs/implementation-phase-plan` @ `7f0e3d1`; do not push without owner approval. Phase 0 pending owner review; implementation has NOT started; Phase 1 not begun. |
 | 1.0 | 2026-12-14 | First sequential implementation phase plan based on SRS v1.1, SDA v1.1, the read-only audit, and static repository inspection. Draft for Owner Review. |
+
+## Approved Spark pilot revision (v1.1 — supersedes conflicting v1.0 scope)
+
+> **Owner decision, 2026-12-14:** Option A — Firebase Spark Pilot Architecture officially approved. Firebase-only, Spark free plan ONLY; Blaze, billing, Supabase, Appwrite, AWS, separate Node/NestJS hosting, alternative backends and paid infrastructure are prohibited. Original 14 phases, titles, order and traceability are preserved; no SRS requirement is silently removed. Every affected requirement/task is labelled `IN PILOT SCOPE`, `DEFERRED — SPARK LIMITATION`, `WAIVED FOR PILOT — OWNER APPROVED`, or `REQUIRES FURTHER OWNER APPROVAL`. Full 147-FR matrix: `docs/HUNAR_SPARK_PILOT_SCOPE.md` (100 / 30 / 11 / 6). **Phase 0 pending owner review. Implementation has NOT started. Phase 1 not begun.**
+
+### Pilot phase scope
+
+| Phase | Pilot disposition summary |
+|---:|---|
+| 0 | IN PILOT SCOPE: baseline/decision gates. OD-12 resolved as Spark pilot. Exit still requires owner review. |
+| 1 | IN PILOT SCOPE: owner Spark project/environments within free plan, no billing activation, CI/Rules emulator foundations. Blaze/paid setup prohibited. |
+| 2 | IN PILOT SCOPE: Auth email verification links, roles, role documents. Admin TOTP REQUIRES FURTHER OWNER APPROVAL. SMTP/custom code DEFERRED — SPARK LIMITATION. |
+| 3 | IN PILOT SCOPE: text profiles, categories, manual vetting flag. CNIC upload/review DEFERRED — SPARK LIMITATION. |
+| 4 | IN PILOT SCOPE: text/coarse discovery and search. Maps/tiles/routing REQUIRES FURTHER OWNER APPROVAL. |
+| 5 | IN PILOT SCOPE: text requests, bidding, counteroffers, atomic winner, lazy expiry. Request media and scheduled expiry DEFERRED — SPARK LIMITATION. |
+| 6 | IN PILOT SCOPE: booking state transitions without funded-wallet gate (WAIVED FOR PILOT — OWNER APPROVED), text chat. Chat media DEFERRED — SPARK LIMITATION. |
+| 7 | DEFERRED — SPARK LIMITATION: wallet funding, Safepay, commission processing, bank-transfer crediting. No real-money gate (WAIVED FOR PILOT — OWNER APPROVED). Tasks preserved for restoration only. |
+| 8 | IN PILOT SCOPE: completion, 12-hour text dispute, reviews. Live tracking/evidence media DEFERRED — SPARK LIMITATION; commission freeze WAIVED FOR PILOT — OWNER APPROVED. |
+| 9 | IN PILOT SCOPE: basic admin/moderation/support, bounded reports. CNIC queue, financial reports/export DEFERRED — SPARK LIMITATION; admin role management REQUIRES FURTHER OWNER APPROVAL. |
+| 10 | IN PILOT SCOPE: in-app notifications and Auth email links. Automated FCM push sending and SMTP DEFERRED — SPARK LIMITATION. |
+| 11 | IN PILOT SCOPE: Firestore Rules, App Check, privacy/abuse hardening, residual-risk verification. No false server-verification claims. |
+| 12 | IN PILOT SCOPE: unit, widget, Firestore Rules emulator, integration/E2E pilot tests and UAT against pilot scope. |
+| 13 | IN PILOT SCOPE: pilot release readiness only, not SRS production. Backups/PITR, payouts/withdrawals unavailable; store/signing decisions REQUIRES FURTHER OWNER APPROVAL. |
+
+### Explicit pilot exclusions
+
+1. CNIC image upload and in-app document storage/review deferred.
+2. Safepay automated wallet top-ups deferred.
+3. Production wallet funding and commission processing deferred.
+4. Real-money wallet acceptance restrictions deferred.
+5. Automated FCM push sending deferred.
+6. SMTP-based custom transactional email deferred; use Firebase Auth email links.
+7. Private user media uploads deferred.
+8. Live-tracking history and automated tracking workflows deferred.
+9. Scheduled background jobs and automated expiry/reminders deferred.
+10. Managed backups/PITR and automated financial reconciliation unavailable under Spark.
+11. Payouts and withdrawals remain unavailable and unapproved.
+
+### Pilot effort, critical path and milestones
+
+Pilot effort is re-estimated at **110–165 person-days** under the §1.3 team assumptions, down from 166–245 for full SRS scope because Phase 7 money work and CNIC/media/push/tracking/scheduler/backup work are deferred; Rules complexity, text-core integrity and Rules testing remain. This range must be re-baselined after Phase 0 owner review. Pilot critical path: **0 → 1 → 2 → 3 → 5 → 6 → 8 → 11 → 12 → 13**; Phases 4, 9, 10 partially parallel; Phase 7 deferred work is off the pilot critical path but preserved for restoration. Milestones M0–M13 remain, with M7 redefined as deferred-money gate, M10 as in-app notifications, and M13 as pilot release readiness, not SRS production launch.
+
+### Pilot readiness and remaining decisions
+
+§8 is relabelled pilot-readiness; deferred production items remain visible there and in the pilot scope document. OD-12 is resolved (Spark pilot). Remaining owner decisions: approval of these proposed changes; pilot cohort/geography/categories/quota behaviour; maps exception; admin provisioning/TOTP; manual vetting; cancellation/decline, dispute, retention, support, platform and dual-role policies at their gates; store/signing. Restoration of deferred features requires new explicit owner approval; no provider is selected.
+
 
 ## Contents
 
@@ -195,6 +242,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 
 ### Phase 0 — Baseline Verification, Decision Gates, and Repository Hygiene
 
+> **Pilot disposition:** IN PILOT SCOPE: baseline/decision gates. OD-12 resolved as Spark pilot. Exit still requires owner review.
+
 - **Objective:** Prove what the inspected application actually does when analysed, tested, and built; confirm scope and external lead-time work; and establish a safe implementation baseline without changing product behaviour.
 - **Features and tasks:**
   - [ ] P0-T01 Record the exact baseline commit, branch state, Flutter/Dart/Node versions, and environment used for verification.
@@ -217,6 +266,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 - **Traceability:** All SRS modules for baseline; GAP-24, GAP-25, GAP-26, GAP-27; NFR-MAIN-002, NFR-SEC-008/009/010; OD-11, OD-12, OD-15 decision starts.
 
 ### Phase 1 — Owner Cloud, Environments, and CI Foundations
+
+> **Pilot disposition:** IN PILOT SCOPE: owner Spark project/environments within free plan, no billing activation, CI/Rules emulator foundations. Blaze/paid setup prohibited.
 
 - **Objective:** Establish owner-managed development, staging, and production foundations so no later phase depends on the friend's Firebase project, hardcoded configuration, or manual deployment.
 - **Features and tasks:**
@@ -242,6 +293,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 
 ### Phase 2 — Identity, Email Verification, Roles, and Administrator Security
 
+> **Pilot disposition:** IN PILOT SCOPE: Auth email verification links, roles, role documents. Admin TOTP REQUIRES FURTHER OWNER APPROVAL. SMTP/custom code DEFERRED — SPARK LIMITATION.
+
 - **Objective:** Make identity authoritative and email-only, remove phone/SMS verification, and ensure administrator access fails closed with server-enforced second factor.
 - **Features and tasks:**
   - [ ] P2-T01 Implement one authoritative registration/login/logout/password-reset/session flow for customers and professionals with server-owned email-verified, role, approval, and suspension state.
@@ -264,6 +317,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 - **Traceability:** FR-AUTH-001–010, FR-ADMIN-001, FR-ADMIN-009, FR-CONFIG-006; GAP-01, GAP-03, GAP-04, GAP-19; UC-01, UC-02; OD-10, OD-16.
 
 ### Phase 3 — Data and Server-Authority Foundations, Categories, Profiles, and CNIC Verification
+
+> **Pilot disposition:** IN PILOT SCOPE: text profiles, categories, manual vetting flag. CNIC upload/review DEFERRED — SPARK LIMITATION.
 
 - **Objective:** Create the trustworthy marketplace foundation: public/private data separation, server-owned transitions, physical-only live categories, complete profiles, and private CNIC review before professional eligibility.
 - **Features and tasks:**
@@ -288,6 +343,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 
 ### Phase 4 — Customer Discovery, Search, Profiles, and Maps Foundation
 
+> **Pilot disposition:** IN PILOT SCOPE: text/coarse discovery and search. Maps/tiles/routing REQUIRES FURTHER OWNER APPROVAL.
+
 - **Objective:** Provide honest, privacy-safe discovery of approved professionals and production-suitable maps/location foundations without redesigning the existing discovery UI.
 - **Features and tasks:**
   - [ ] P4-T01 Complete browse/search/filter/sort by live physical category, keyword, distance, availability, rating, and indicative price over approved professionals only.
@@ -309,6 +366,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 - **Traceability:** FR-CUST-004–006, FR-MAP-001–005; GAP-06, GAP-11, GAP-20; EI-06; OD-04.
 
 ### Phase 5 — Service Requests, Bidding, and Counteroffers
+
+> **Pilot disposition:** IN PILOT SCOPE: text requests, bidding, counteroffers, atomic winner, lazy expiry. Request media and scheduled expiry DEFERRED — SPARK LIMITATION.
 
 - **Objective:** Implement server-timed physical-service requests and consent-based bidding that produces exactly one winner without exposing private customer details.
 - **Features and tasks:**
@@ -333,6 +392,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 
 ### Phase 6 — Booking Lifecycle and Chat
 
+> **Pilot disposition:** IN PILOT SCOPE: booking state transitions without funded-wallet gate (WAIVED FOR PILOT — OWNER APPROVED), text chat. Chat media DEFERRED — SPARK LIMITATION.
+
 - **Objective:** Complete the confirmed-booking journey and private per-bid communication, with authoritative status history and no demo substitution.
 - **Features and tasks:**
   - [ ] P6-T01 Implement booking awaiting acceptance, professional decline recording, confirmed booking detail, progress transitions, cancellation-request recording, and accurate customer/professional history including Done. Acceptance itself is completed with the wallet reserve in Phase 7; until then the acceptance gate must not bypass commission rules in production.
@@ -354,6 +415,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 - **Traceability:** FR-BOOK-001, FR-BOOK-003–008, FR-CHAT-001–007, FR-CUST-007, FR-PROF-006–007; GAP-02, GAP-09, GAP-10, GAP-21; UC-06, UC-07, UC-10; OD-02, OD-07, OD-17.
 
 ### Phase 7 — Wallet, Commission Ledger, Safepay, and Bank Transfers
+
+> **Pilot disposition:** DEFERRED — SPARK LIMITATION: wallet funding, Safepay, commission processing, bank-transfer crediting. No real-money gate (WAIVED FOR PILOT — OWNER APPROVED). Tasks preserved for restoration only.
 
 - **Objective:** Build the professional money module: auditable wallet ledger, Safepay card top-ups, admin-verified bank transfers, and global commission reserve/deduction/release with exactly-once processing.
 - **Features and tasks:**
@@ -379,6 +442,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 
 ### Phase 8 — Completion, Disputes, Reviews, and Live Tracking
 
+> **Pilot disposition:** IN PILOT SCOPE: completion, 12-hour text dispute, reviews. Live tracking/evidence media DEFERRED — SPARK LIMITATION; commission freeze WAIVED FOR PILOT — OWNER APPROVED.
+
 - **Objective:** Complete the service outcome: immediate completion with commission deduction, 12-hour evidence-based disputes, integral reviews, and consent-based live tracking with route guidance.
 - **Features and tasks:**
   - [ ] P8-T01 Implement assigned-professional mark-complete as one idempotent server transition: COMPLETED immediately, server timestamp, commission deducted once, tracking stopped, dispute deadline created, customer notified. No automatic completion.
@@ -401,6 +466,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 - **Traceability:** FR-DISP-001–007, FR-REV-001–006, FR-MAP-006–008, FR-BOOK-005–006; GAP-02, GAP-12, GAP-16, GAP-28; UC-11, UC-12, UC-13; OD-03, OD-08, OD-13.
 
 ### Phase 9 — Administrator Console, Support, Moderation, Reports, and Settings
+
+> **Pilot disposition:** IN PILOT SCOPE: basic admin/moderation/support, bounded reports. CNIC queue, financial reports/export DEFERRED — SPARK LIMITATION; admin role management REQUIRES FURTHER OWNER APPROVAL.
 
 - **Objective:** Complete least-privilege platform operations so every administrator control in the SRS actually enforces its effect, is attributable, and remains accurate beyond small data caps.
 - **Features and tasks:**
@@ -425,6 +492,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 
 ### Phase 10 — Notifications, Email, FCM, and In-App Communication Completion
 
+> **Pilot disposition:** IN PILOT SCOPE: in-app notifications and Auth email links. Automated FCM push sending and SMTP DEFERRED — SPARK LIMITATION.
+
 - **Objective:** Deliver every approved event notification through server-created in-app records, push, and account email, respecting preferences and privacy.
 - **Features and tasks:**
   - [ ] P10-T01 Implement server-side notification dispatcher for bid, counteroffer, selection, booking, chat, completion, dispute, wallet/commission, verification, support, and announcement events.
@@ -447,6 +516,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 - **Traceability:** FR-NOTIF-001–006, FR-CUST-008, FR-CONFIG-004; GAP-17; EI-09, EI-10; OD-13.
 
 ### Phase 11 — Security Hardening, Privacy, Rules, and Abuse Prevention
+
+> **Pilot disposition:** IN PILOT SCOPE: Firestore Rules, App Check, privacy/abuse hardening, residual-risk verification. No false server-verification claims.
 
 - **Objective:** Independently harden and verify the complete trust boundary before full QA and release, closing every remaining Critical/High security and privacy gap.
 - **Features and tasks:**
@@ -471,6 +542,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 
 ### Phase 12 — Full QA, End-to-End, Performance, Accessibility, and UAT
 
+> **Pilot disposition:** IN PILOT SCOPE: unit, widget, Firestore Rules emulator, integration/E2E pilot tests and UAT against pilot scope.
+
 - **Objective:** Prove the complete application against SRS acceptance criteria in staging, on real devices, with owner user-acceptance testing.
 - **Features and tasks:**
   - [ ] P12-T01 Execute analysis, unit, widget, golden, backend/rules, transaction/concurrency, integration, provider-sandbox, and end-to-end suites in CI for the release candidate commit.
@@ -493,6 +566,8 @@ Credentials are supplied only through owner-controlled secret stores/CI secrets,
 - **Traceability:** SRS §8 all groups; NFR-PERF, NFR-REL, NFR-USE, NFR-ACC, NFR-COMP, NFR-MAIN; GAP-25; all FR groups.
 
 ### Phase 13 — Release Engineering, Deployment, Monitoring, and Production Launch
+
+> **Pilot disposition:** IN PILOT SCOPE: pilot release readiness only, not SRS production. Backups/PITR, payouts/withdrawals unavailable; store/signing decisions REQUIRES FURTHER OWNER APPROVAL.
 
 - **Objective:** Launch the owner-signed production release on owner-managed infrastructure with monitoring, support, rollback, and incident readiness.
 - **Features and tasks:**
@@ -629,7 +704,7 @@ Sub-decisions cited inside SRS requirement rows (for example dispute outcome tax
 
 ---
 
-## 8. Production-readiness checklist
+## 8. Pilot-readiness checklist (deferred production items preserved)
 
 Production launch requires every applicable item below to be evidenced. An unchecked launch-affecting item blocks launch unless the owner records a deferral that does not contradict SRS v1.1 and the affected feature is disabled and not promised.
 
