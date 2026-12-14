@@ -278,18 +278,6 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                   extra:
                       VerifyEmailArgs(email: email, verified: emailVerified)),
             )),
-            Card(
-                child: ListTile(
-              leading:
-                  const Icon(Icons.phone_android, color: AppColors.primary),
-              title: Text(mobile ?? 'Add mobile number'),
-              subtitle: Text(
-                  mobile == null ? 'Verify with an SMS code' : 'Mobile number'),
-              trailing: mobile == null
-                  ? const Icon(Icons.chevron_right)
-                  : _badge(phoneVerified),
-              onTap: () => context.push('/add-mobile'),
-            )),
           ]);
         }),
         const SizedBox(height: 8),

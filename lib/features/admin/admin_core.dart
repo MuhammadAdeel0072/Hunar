@@ -717,11 +717,10 @@ Future<bool> ensureStepUp(BuildContext context) async {
   return stepUp(context);
 }
 
-/// Full unlock: admin password, then TOTP when enrolled. When the
-/// TOTP functions are not deployed yet (not-found / unavailable) the
-/// owner is told plainly and password-only unlock is allowed for now,
-/// so a missing deploy can never lock the owner out of his own app;
-/// every other failure keeps the lock on.
+/// Full unlock: admin password, then TOTP when enrolled. Phase 2
+/// fail-closed: when the TOTP check is unavailable (not-found /
+/// unavailable) the lock stays on — the dashboard never opens
+/// password-only. See docs/PHASE_2_AUTHENTICATION.md.
 Future<bool> unlockAdmin(BuildContext context) async {
   if (!adminBackendReady) {
     AdminSession.markUnlocked();
@@ -734,9 +733,14 @@ Future<bool> unlockAdmin(BuildContext context) async {
     AdminSession.backupCodesRemaining =
         (status['backupCodesRemaining'] as num?)?.toInt();
     if (AdminSession.totpEnrolled != true) {
-      AdminSession.markUnlocked();
-      await auditAdmin('admin_mode_open');
-      return true;
+      // Fail-closed: enrollment must finish via Admin login first;
+      // password alone never unlocks the dashboard.
+      if (context.mounted) {
+        adminSnack(context,
+            'Authenticator enrollment is not complete. Sign in via '
+            'Admin login to finish enrollment before opening Admin mode.');
+      }
+      return false;
     }
     if (!context.mounted) return false;
     final code = await promptTotpCode(context);
@@ -750,11 +754,10 @@ Future<bool> unlockAdmin(BuildContext context) async {
       if (context.mounted) {
         adminSnack(
             context,
-            'The authenticator server is not ready yet, so the dashboard is opening with your password only. '
-            'A code will also be required once the functions are deployed.');
+            'Authenticator verification is unavailable, so Admin access '
+            'is blocked. The dashboard never opens with password only.');
       }
-      AdminSession.markUnlocked();
-      return true;
+      return false;
     }
     if (context.mounted) adminSnack(context, e.message);
     return false;

@@ -9,7 +9,6 @@ import '../../features/admin/admin_ops.dart';
 import '../../features/admin/admin_ops2.dart';
 import '../../features/admin/admin_people.dart';
 import '../../features/admin/admin_screens.dart';
-import '../../features/auth/add_mobile_screen.dart';
 import '../../features/auth/auth_screens.dart';
 import '../../features/auth/complete_profile_screen.dart';
 import '../../features/auth/verify_email_screen.dart';
@@ -49,7 +48,6 @@ const _protectedPrefixes = [
   '/saved-addresses',
   '/edit-profile',
   '/verify-email',
-  '/add-mobile',
   '/complete-profile',
   '/worker',
   '/booking/',
@@ -63,6 +61,7 @@ String? appRedirect({
   required String path,
   required bool signedIn,
   required bool firebaseReady,
+  bool emailVerified = true,
   bool adminBuild = kAdminBuild,
   bool showGallery = kShowGallery,
 }) {
@@ -84,9 +83,18 @@ String? appRedirect({
     return '/';
   }
   if (!firebaseReady) return null;
-  if (!signedIn &&
-      _protectedPrefixes.any((p) => path == p || path.startsWith(p))) {
-    return '/login';
+  final isProtected =
+      _protectedPrefixes.any((p) => path == p || path.startsWith(p));
+  if (!signedIn && isProtected) return '/login';
+  // Phase 2: e-mail verification is the only verification channel.
+  // Signed-in but unverified users may only reach verification and
+  // profile completion; every other protected route waits.
+  if (signedIn &&
+      !emailVerified &&
+      isProtected &&
+      path != '/verify-email' &&
+      path != '/complete-profile') {
+    return '/verify-email';
   }
   return null;
 }
@@ -211,22 +219,17 @@ List<RouteBase> _baseRoutes() => [
           path: '/signup/:role',
           builder: (_, s) => SignupScreen(role: s.pathParameters['role']!)),
       GoRoute(
-          path: '/otp',
-          builder: (_, s) => OtpScreen(data: s.extra as SignupData)),
-      GoRoute(
           path: '/login',
           builder: (_, state) =>
               LoginScreen(initialPhone: state.extra as String? ?? '')),
       GoRoute(
           path: '/forgot-password',
           builder: (_, __) => const ForgotPasswordScreen()),
-      // Dual verification: e-mail link and mobile OTP are both
-      // first-class and linkable on one account (Profile).
+      // E-mail verification link only (Phase 2).
       GoRoute(
           path: '/verify-email',
           builder: (_, s) => VerifyEmailScreen(
               args: s.extra as VerifyEmailArgs? ?? const VerifyEmailArgs())),
-      GoRoute(path: '/add-mobile', builder: (_, __) => const AddMobileScreen()),
       GoRoute(
           path: '/complete-profile',
           builder: (_, __) => const CompleteProfileScreen()),
@@ -298,6 +301,8 @@ final appRouter = GoRouter(
     path: state.uri.path,
     signedIn:
         Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null,
+    emailVerified: Firebase.apps.isEmpty ||
+        (FirebaseAuth.instance.currentUser?.emailVerified ?? true),
     firebaseReady: Firebase.apps.isNotEmpty,
   ),
   // Const selection: the losing branches (admin screens in the

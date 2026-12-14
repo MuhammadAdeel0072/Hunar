@@ -123,7 +123,7 @@ class WelcomeScreen extends StatelessWidget {
                           color: const Color(0xFFFFF3D6),
                           borderRadius: BorderRadius.circular(12)),
                       child: const Text(
-                          'Phone verification is not set up yet. You can look around, but sign-up codes cannot be sent until setup is complete.',
+                          'Firebase is not set up yet. You can look around, but sign-up is unavailable until setup is complete.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12.5)),
                     ),
@@ -301,9 +301,9 @@ class _SignupState extends State<SignupScreen> {
       _email = TextEditingController(),
       _pass = TextEditingController();
 
-  /// 0 = verify by e-mail link, 1 = verify by mobile SMS code.
-  /// Both are first-class; the user chooses.
-  int _method = 0;
+  /// Phase 2: e-mail verification link is the only verification
+  /// channel. Mobile is an optional contact field only.
+  final int _method = 0;
   String? _trade;
   bool _loading = false;
   bool get _worker => widget.role == 'worker';
@@ -336,7 +336,7 @@ class _SignupState extends State<SignupScreen> {
     final data = SignupData(
         role: widget.role,
         name: _name.text.trim(),
-        phone: _byEmail ? '' : _phone.text,
+        phone: _phone.text.trim(),
         password: _pass.text,
         trade: _trade,
         email: _email.text.trim().isEmpty ? null : _email.text.trim());
@@ -454,34 +454,14 @@ class _SignupState extends State<SignupScreen> {
                           style: const TextStyle(
                               fontSize: 11, color: AppColors.textSecondary)),
                       const SizedBox(height: 16),
-                      const Text('How do you want to verify?',
+                      const Text('Verify with Email',
                           style: TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 13)),
-                      const SizedBox(height: 8),
-                      MethodChoice(
-                        selected: _method,
-                        onChanged: (i) => setState(() => _method = i),
-                        options: const [
-                          (
-                            Icons.email_outlined,
-                            'Verify with Email',
-                            'Verification link by e-mail'
-                          ),
-                          (
-                            Icons.phone_android,
-                            'Verify with Mobile',
-                            'SMS code to your mobile'
-                          ),
-                        ],
-                      ),
                       const SizedBox(height: 6),
-                      Text(
-                          _byEmail
-                              ? 'We will mail you a verification link. '
-                                  'You can add your mobile number later.'
-                              : 'We will send a 6-digit code by SMS. '
-                                  'You can add your e-mail later.',
-                          style: const TextStyle(
+                      const Text(
+                          'We will mail you a verification link. '
+                          'Mobile number is optional contact info only.',
+                          style: TextStyle(
                               fontSize: 12, color: AppColors.textSecondary)),
                       const SizedBox(height: 16),
                       const Text('Full Name',
@@ -496,51 +476,31 @@ class _SignupState extends State<SignupScreen> {
                               ? 'Enter your full name'
                               : null),
                       const SizedBox(height: 12),
-                      if (_byEmail) ...[
-                        const Text('Email',
+                      const Text('Email',
                             style: TextStyle(
                                 fontWeight: FontWeight.w600, fontSize: 13)),
-                        const SizedBox(height: 6),
-                        AppField(
-                            controller: _email,
-                            hint: 'you@example.com',
-                            icon: Icons.email_outlined,
-                            keyboard: TextInputType.emailAddress,
-                            validator: (v) => Emails.isValid(v ?? '')
-                                ? null
-                                : 'Enter a valid e-mail address'),
-                      ] else ...[
-                        const Text('Mobile Number',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 13)),
-                        const SizedBox(height: 6),
-                        AppField(
-                            controller: _phone,
-                            hint: '3XX XXXXXXX',
-                            phone: true,
-                            validator: (v) => PhoneNumbers.isValid(v ?? '')
-                                ? null
-                                : 'Enter a valid Pakistani mobile number'),
-                        const SizedBox(height: 12),
-                        const Text('Email (optional)',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 13)),
-                        const SizedBox(height: 6),
-                        AppField(
-                            controller: _email,
-                            hint: 'you@example.com',
-                            icon: Icons.email_outlined,
-                            keyboard: TextInputType.emailAddress,
-                            validator: Emails.optionalValidator),
-                        const Padding(
-                            padding: EdgeInsets.only(top: 4),
-                            child: Text(
-                                'Optional: verify by e-mail link too, for '
-                                'password reset by mail.',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.textSecondary))),
-                      ],
+                      const SizedBox(height: 6),
+                      AppField(
+                          controller: _email,
+                          hint: 'you@example.com',
+                          icon: Icons.email_outlined,
+                          keyboard: TextInputType.emailAddress,
+                          validator: (v) => Emails.isValid(v ?? '')
+                              ? null
+                              : 'Enter a valid e-mail address'),
+                      const SizedBox(height: 12),
+                      const Text('Mobile Number (optional)',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      AppField(
+                          controller: _phone,
+                          hint: '3XX XXXXXXX',
+                          phone: true,
+                          validator: (v) => (v ?? '').trim().isEmpty ||
+                                  PhoneNumbers.isValid(v ?? '')
+                              ? null
+                              : 'Enter a valid Pakistani mobile number'),
                       const SizedBox(height: 12),
                       const Text('Password',
                           style: TextStyle(
@@ -760,7 +720,7 @@ class _OtpState extends ConsumerState<OtpScreen> {
   }
 }
 
-/// SCR-012 Login — both options: e-mail + password OR mobile + password.
+/// SCR-012 Login — e-mail + password only (Phase 2).
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key, this.initialPhone = ''});
 
@@ -773,18 +733,14 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginState extends ConsumerState<LoginScreen> {
   final _id = TextEditingController(), _pass = TextEditingController();
 
-  /// 0 = e-mail + password, 1 = mobile number + password.
-  int _method = 0;
+  final int _method = 0; // e-mail + password only
   bool _busy = false;
   bool get _byEmail => _method == 0;
 
   @override
   void initState() {
     super.initState();
-    _id.text = widget.initialPhone;
-    if (widget.initialPhone.isNotEmpty && !widget.initialPhone.contains('@')) {
-      _method = 1;
-    }
+    if (widget.initialPhone.contains('@')) _id.text = widget.initialPhone;
   }
 
   Future<void> _login() async {
@@ -914,27 +870,14 @@ class _LoginState extends ConsumerState<LoginScreen> {
                   ])),
             ]),
             const SizedBox(height: 18),
-            MethodChoice(
-              selected: _method,
-              onChanged: (i) => setState(() => _method = i),
-              options: const [
-                (Icons.email_outlined, 'Email', 'E-mail + password'),
-                (Icons.phone_android, 'Mobile Number', 'Mobile + password'),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text(_byEmail ? 'Email' : 'Mobile Number',
-                style:
-                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            const Text('Email',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
             const SizedBox(height: 6),
-            if (_byEmail)
-              AppField(
-                  controller: _id,
-                  hint: 'you@example.com',
-                  icon: Icons.email_outlined,
-                  keyboard: TextInputType.emailAddress)
-            else
-              AppField(controller: _id, hint: '3XX XXXXXXX', phone: true),
+            AppField(
+                controller: _id,
+                hint: 'you@example.com',
+                icon: Icons.email_outlined,
+                keyboard: TextInputType.emailAddress),
             const SizedBox(height: 12),
             const Text('Password',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
@@ -985,8 +928,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
       );
 }
 
-/// SCR-013/014 Forgot password — both options: reset link by e-mail, or
-/// SMS code to the mobile number, then a new password.
+/// SCR-013/014 Forgot password — reset link by e-mail only (Phase 2).
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
   const ForgotPasswordScreen({super.key});
   @override
@@ -999,8 +941,7 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
   final _pass = TextEditingController();
   final _code = TextEditingController();
 
-  /// 0 = reset link by e-mail, 1 = SMS code to mobile number.
-  int _method = 0;
+  final int _method = 0; // e-mail reset link only
   bool _emailSent = false;
   bool _sent = false;
   bool _auto = false;
@@ -1125,19 +1066,6 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
           padding: const EdgeInsets.all(20),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MethodChoice(
-              selected: _method,
-              onChanged: (i) => setState(() => _method = i),
-              options: const [
-                (
-                  Icons.email_outlined,
-                  'Reset by Email',
-                  'Reset link by e-mail'
-                ),
-                (Icons.sms_outlined, 'Reset by SMS Code', 'Code by SMS'),
-              ],
-            ),
-            const SizedBox(height: 16),
             if (_method == 0) ...[
               const Text(
                   'We will mail a password reset link. This works if this '
@@ -1165,55 +1093,6 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
                     'sent. Open the mail and tap the link to set a new '
                     'password.',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-            ] else ...[
-              const Text(
-                  'We will send a 6-digit code by SMS to your mobile number.',
-                  style: TextStyle(color: AppColors.textSecondary)),
-              const SizedBox(height: 16),
-              const Text('Mobile Number',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-              const SizedBox(height: 6),
-              AppField(controller: _phone, hint: '3XX XXXXXXX', phone: true),
-              const SizedBox(height: 14),
-              if (!_sent)
-                PrimaryButton(
-                    label: 'Send code', loading: _busy, onPressed: _send)
-              else ...[
-                Text(
-                    _auto
-                        ? 'Number verified automatically.'
-                        : 'Code sent to ${PhoneNumbers.masked(_phone.text)}',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 12),
-                if (!_auto) ...[
-                  AppField(
-                      controller: _code,
-                      hint: '6-digit code',
-                      keyboard: TextInputType.number),
-                  const SizedBox(height: 8),
-                  if (_left > 0)
-                    Text('Resend in 00:${_left.toString().padLeft(2, '0')}',
-                        style: const TextStyle(color: AppColors.textSecondary))
-                  else
-                    TextButton(
-                        onPressed: _send, child: const Text('Resend code')),
-                ],
-                const SizedBox(height: 8),
-                const Text('New Password',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                const SizedBox(height: 6),
-                AppField(
-                    controller: _pass,
-                    hint: 'Create a new password',
-                    icon: Icons.lock_outline,
-                    password: true),
-                const SizedBox(height: 14),
-                PrimaryButton(
-                    label: 'Change password',
-                    loading: _busy,
-                    onPressed: _reset),
-              ],
             ],
           ]),
         ),

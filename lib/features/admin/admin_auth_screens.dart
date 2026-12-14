@@ -200,11 +200,12 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
     } on AdminCallException catch (e) {
       if (!mounted) return;
       if (e.code == 'not-found' || e.code == 'unavailable') {
-        // Functions not deployed yet: never lock the owner out.
-        adminSnack(context,
-            'The authenticator server is not ready yet, so the dashboard is opening with your password only.');
-        AdminSession.markUnlocked();
-        context.go('/admin');
+        // Phase 2 fail-closed: without the authenticator check the
+        // dashboard must never open password-only.
+        setState(() => _error =
+            'Authenticator verification is unavailable, so Admin access '
+            'is blocked. The dashboard never opens with password only. '
+            'See docs/PHASE_2_AUTHENTICATION.md.\nCode: ${e.code}');
       } else {
         setState(() => _error = e.message);
       }
