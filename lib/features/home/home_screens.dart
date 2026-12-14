@@ -168,10 +168,15 @@ class HomeScreen extends ConsumerWidget {
     return Scaffold(
       body: ListView(padding: EdgeInsets.zero, children: [
         Container(
-          padding: const EdgeInsets.fromLTRB(16, 52, 16, 20),
+          padding: EdgeInsets.fromLTRB(
+              16, MediaQuery.paddingOf(context).top + 16, 16, 22),
           decoration: const BoxDecoration(
-              color: AppColors.primary,
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(24))),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [AppColors.primaryPressed, AppColors.primary],
+              ),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(28))),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
@@ -198,52 +203,116 @@ class HomeScreen extends ConsumerWidget {
                 ),
               ),
             ]),
-            const SizedBox(height: 14),
+            const SizedBox(height: 20),
             GestureDetector(
               onTap: () => context.push('/location-picker'),
               child: Row(children: [
-                const Icon(Icons.place_outlined, color: Colors.white),
-                const SizedBox(width: 6),
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.place_outlined,
+                      color: Colors.white, size: 21),
+                ),
+                const SizedBox(width: 11),
                 Expanded(
-                    child: Text(
-                        loc == null || loc.areaLabel.isEmpty
-                            ? 'Choose your location'
-                            : loc.areaLabel,
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700))),
-                const Icon(Icons.keyboard_arrow_down, color: Colors.white),
-                IconButton(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'YOUR LOCATION',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.72),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(children: [
+                        Flexible(
+                          child: Text(
+                            loc == null || loc.areaLabel.isEmpty
+                                ? 'Choose your location'
+                                : loc.areaLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const Icon(Icons.keyboard_arrow_down,
+                            color: Colors.white, size: 19),
+                      ]),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: 'Notifications',
                     onPressed: () => context.push('/notifications'),
                     icon: const Icon(Icons.notifications_none,
-                        color: Colors.white)),
+                        color: Colors.white, size: 22),
+                  ),
+                ),
               ]),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 20),
             const Text('Find trusted skilled\nprofessionals near you',
                 style: TextStyle(
                     color: Colors.white,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                    height: 1.25)),
-            const SizedBox(height: 12),
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                    height: 1.2)),
+            const SizedBox(height: 16),
             GestureDetector(
               onTap: () => context.push('/search'),
               child: Container(
-                  height: 48,
+                  height: 54,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(14)),
-                  child: const Row(children: [
-                    Icon(Icons.search, color: AppColors.textSecondary),
-                    SizedBox(width: 10),
-                    Flexible(
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x22000000),
+                          blurRadius: 16,
+                          offset: Offset(0, 6),
+                        )
+                      ]),
+                  child: Row(children: [
+                    const Icon(Icons.search,
+                        color: AppColors.primary, size: 22),
+                    const SizedBox(width: 10),
+                    const Expanded(
                         child: Text('Search service or place',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: AppColors.textSecondary)))
+                            style: TextStyle(color: AppColors.textSecondary))),
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppColors.tint,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: const Icon(Icons.arrow_forward_rounded,
+                          color: AppColors.primary, size: 18),
+                    ),
                   ])),
             ),
           ]),
@@ -269,29 +338,45 @@ class HomeScreen extends ConsumerWidget {
           childAspectRatio: 0.85,
           children: [
             for (final c in homeCategories)
-              GestureDetector(
-                onTap: () {
-                  ref.read(selectedCategoryProvider.notifier).state = c.name;
-                  context.push('/search');
-                },
-                child: Column(children: [
-                  if (c.asset.isNotEmpty)
-                    Image.asset(c.asset, width: 56, height: 56)
-                  else
-                    Container(
-                        width: 56,
-                        height: 56,
-                        decoration: const BoxDecoration(
-                            color: AppColors.tint, shape: BoxShape.circle),
-                        child: const Icon(Icons.handyman_outlined,
-                            color: AppColors.primary)),
-                  const SizedBox(height: 4),
-                  Text(c.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w500))
-                ]),
+              Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () {
+                    ref.read(selectedCategoryProvider.notifier).state = c.name;
+                    context.push('/search');
+                  },
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: AppColors.tint,
+                            borderRadius: BorderRadius.circular(17),
+                          ),
+                          alignment: Alignment.center,
+                          child: c.asset.isNotEmpty
+                              ? Image.asset(c.asset,
+                                  width: 48, height: 48, fit: BoxFit.contain)
+                              : const Icon(Icons.handyman_outlined,
+                                  color: AppColors.primary),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(c.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w600))
+                      ],
+                    ),
+                  ),
+                ),
               ),
           ],
         ),
