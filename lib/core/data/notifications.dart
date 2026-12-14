@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'booking_logic.dart';
 import 'journey_logic.dart';
 import 'providers.dart' show firebaseReady;
 
@@ -19,12 +20,25 @@ Future<void> sendNotification({
   String? requestId,
   String? bookingId,
   String? chatId,
+  String? dedupeEvent,
 }) async {
   if (!firebaseReady) return;
   final me = FirebaseAuth.instance.currentUser?.uid;
   if (me == null || userId.isEmpty || userId == me) return;
   try {
-    await FirebaseFirestore.instance.collection('notifications').add(
+    final col = FirebaseFirestore.instance.collection('notifications');
+    // Deterministic id for subject events: a retry/double-tap of the
+    // same booking/offer/chat event overwrites one document instead
+    // of duplicating the notification.
+    final subject = bookingId ?? requestId ?? chatId;
+    final ref = subject == null
+        ? col.doc()
+        : col.doc(notificationDocId(
+            userId: userId,
+            type: type,
+            subjectId: subject,
+            event: dedupeEvent ?? ''));
+    await ref.set(
           notificationDocShape(
             userId: userId,
             senderId: me,
@@ -36,6 +50,7 @@ Future<void> sendNotification({
             chatId: chatId,
             createdAt: FieldValue.serverTimestamp(),
           ),
+          SetOptions(merge: true),
         );
   } catch (_) {
     // Best effort: the request/offer/booking itself already saved.

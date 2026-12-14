@@ -1393,7 +1393,8 @@ class MyBidsScreen extends StatelessWidget {
                                         if (context.mounted) {
                                           openChat(context,
                                               '${req.data()?['customerId'] ?? ''}',
-                                              otherName: 'Customer');
+                                              otherName: 'Customer',
+                                              requestId: '${o['requestId']}');
                                         }
                                       },
                                       icon: const Icon(

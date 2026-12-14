@@ -67,6 +67,14 @@ Future<void> openChat(BuildContext context, String otherUid,
     _snack(context, 'This is your own profile.');
     return;
   }
+  // FR-CHAT-001: chat opens only after a bid (request context) or for
+  // a booking. Profile/discovery entry points explain instead of
+  // creating an unscoped conversation.
+  if (bookingId == null && requestId == null) {
+    _snack(context,
+        'Chat opens after a professional bids on your request.');
+    return;
+  }
   final chatId = chatIdForPair(me, otherUid);
   try {
     await LocalProfile.instance.syncWithFirestore();
@@ -111,6 +119,14 @@ Future<void> openChat(BuildContext context, String otherUid,
         'lastMessageAt': FieldValue.serverTimestamp(),
       });
     }
+    if (snap.exists && (requestId != null || bookingId != null)) {
+      try {
+        await ref.update({
+          if (requestId != null) 'requestId': requestId,
+          if (bookingId != null) 'bookingId': bookingId,
+        });
+      } catch (_) {}
+    }
     if (snap.exists) {
       // Keep my name/photo entry current for the other side.
       final photos =
@@ -125,12 +141,9 @@ Future<void> openChat(BuildContext context, String otherUid,
     if (context.mounted) context.push('/chat/$chatId');
   } catch (e) {
     logLoadError('openChat', e);
-    if (context.mounted) {
-      _snack(context, chatErrorMessage(e));
-      final id = DemoStore.instance
-          .chatIdForWorker(otherUid, otherName.isEmpty ? 'Worker' : otherName);
-      context.push('/chat/$id');
-    }
+    // FR-CHAT-007: never substitute demo content for a real thread;
+    // surface the failure so the user can retry.
+    if (context.mounted) _snack(context, chatErrorMessage(e));
   }
 }
 

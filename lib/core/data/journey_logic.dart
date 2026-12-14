@@ -188,6 +188,7 @@ String statusLabel(Object? status) {
     'in_progress' => 'In progress',
     'no_show' => 'No show',
     'done_by_worker' => 'Done by worker',
+    'awaiting_acceptance' => 'Awaiting professional acceptance',
     _ => s
         .replaceAll('_', ' ')
         .split(' ')
@@ -320,9 +321,11 @@ Map<String, dynamic> offerDocShape({
       'createdAt': createdAt,
     };
 
-/// Booking document shape, created by the customer accepting an
-/// offer. Rules require: customerId == uid, status 'booked', and the
-/// request belongs to the customer.
+/// Booking document shape, created by the customer selecting the
+/// winning bid (FR-BOOK-001): exactly one booking, awaiting
+/// professional acceptance, agreed price frozen from the accepted
+/// bid/counter. [scheduledAt] is copied from the request so both
+/// parties see the same agreed schedule (FR-BOOK-004).
 Map<String, dynamic> bookingDocShape({
   required String requestId,
   required String customerId,
@@ -331,6 +334,8 @@ Map<String, dynamic> bookingDocShape({
   required String category,
   required num agreedPrice,
   required Object createdAt,
+  String? offerId,
+  Object? scheduledAt,
 }) =>
     {
       'requestId': requestId,
@@ -339,7 +344,9 @@ Map<String, dynamic> bookingDocShape({
       'workerName': workerName,
       'category': category,
       'agreedPrice': agreedPrice,
-      'status': 'booked',
+      if (offerId != null) 'offerId': offerId,
+      'scheduledAt': scheduledAt,
+      'status': 'awaiting_acceptance',
       'createdAt': createdAt,
     };
 

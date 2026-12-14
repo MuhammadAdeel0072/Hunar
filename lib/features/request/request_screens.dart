@@ -699,10 +699,24 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                 .contains(status) &&
             (offers > 0 || status == 'offered' || status == 'offers');
       case 2:
-        return const {'booked', 'accepted', 'confirmed', 'in_progress'}
+        return const {
+              'awaiting_acceptance',
+              'booked',
+              'accepted',
+              'confirmed',
+              'on_the_way',
+              'in_progress'
+            }
             .contains(status);
       case 3:
-        return const {'completed', 'done', 'cancelled', 'expired'}
+        return const {
+              'completed',
+              'done',
+              'disputed',
+              'declined',
+              'cancelled',
+              'expired'
+            }
             .contains(status);
       default:
         return const {'open', 'pending', 'waiting'}.contains(status) &&

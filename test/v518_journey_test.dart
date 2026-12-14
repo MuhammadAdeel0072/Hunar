@@ -171,7 +171,7 @@ void main() {
       expect(o['requestId'], 'r1');
     });
 
-    test('booking: booked with both participants and agreed price', () {
+    test('booking: awaiting acceptance with both participants and agreed price', () {
       final b = bookingDocShape(
         requestId: 'r1',
         customerId: 'cust',
@@ -181,7 +181,7 @@ void main() {
         agreedPrice: 550,
         createdAt: 'now',
       );
-      expect(b['status'], 'booked');
+      expect(b['status'], 'awaiting_acceptance');
       expect(b['customerId'], 'cust');
       expect(b['workerId'], 'w1');
       expect(b['agreedPrice'], 550);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
+import '../../core/data/booking_logic.dart';
 import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
@@ -577,8 +578,10 @@ class _OffersState extends State<OffersScreen> {
               workerName: winner['workerName'] as String? ?? '',
               category: winner['category'] as String? ?? '',
               agreedPrice: agreedBidPrice(winner),
+              offerId: offer.id,
+              scheduledAt: req['scheduledAt'],
               createdAt: FieldValue.serverTimestamp(),
-            )..['offerId'] = offer.id);
+            ));
         tx.update(reqRef, {
           'status': 'booked',
           'bookingId': bookingRef.id,
@@ -730,7 +733,8 @@ class _OffersState extends State<OffersScreen> {
                 status: o['status'] as String? ?? 'pending',
                 counterPrice: (o['counterPrice'] as num?)?.toInt(),
                 onChat: () => openChat(context, o['workerId'] as String? ?? '',
-                    otherName: o['workerName'] as String? ?? ''),
+                    otherName: o['workerName'] as String? ?? '',
+                    requestId: widget.requestId),
                 onCounter: () async {
                   final price = await _counterDialog(context);
                   if (price == null) return;
@@ -827,18 +831,51 @@ class _BookingDetailState extends State<BookingDetailScreen> {
   String? _otherUid;
   String _category = '';
 
-  Future<void> _setStatus(String status) async {
+  String _status = 'awaiting_acceptance';
+  bool _isCustomer = true;
+  bool _busy = false;
+
+  /// Authorized lifecycle transition (booking_logic table, mirrored
+  /// in rules). Invalid/duplicate taps are rejected before any write;
+  /// timestamps are server-side; agreed price is never touched.
+  Future<void> _setStatus(String status,
+      {Map<String, dynamic> extra = const {}}) async {
+    if (_busy) return;
+    if (!bookingTransitionAllowed(
+        from: _status,
+        to: status,
+        isCustomer: _isCustomer,
+        isWorker: !_isCustomer)) {
+      if (mounted) {
+        _snack(context,
+            'This booking cannot move from ${statusLabel(_status)} to ${statusLabel(status)}.');
+      }
+      return;
+    }
+    _busy = true;
     try {
-      await _db
-          .collection('bookings')
-          .doc(widget.bookingId)
-          .update({'status': status});
+      await _db.collection('bookings').doc(widget.bookingId).update({
+        'status': status,
+        'statusUpdatedAt': FieldValue.serverTimestamp(),
+        if (status == 'booked')
+          'acceptedAt': FieldValue.serverTimestamp(),
+        if (status == 'declined')
+          'declinedAt': FieldValue.serverTimestamp(),
+        if (status == 'cancelled')
+          'cancelledAt': FieldValue.serverTimestamp(),
+        if (status == 'completed')
+          'completedAt': FieldValue.serverTimestamp(),
+        if (status == 'disputed')
+          'disputedAt': FieldValue.serverTimestamp(),
+        ...extra,
+      });
       await sendNotification(
         userId: _otherUid ?? '',
         type: 'booking_update',
         title: 'Booking update: ${statusLabel(status)}',
         body: _category,
         bookingId: widget.bookingId,
+        dedupeEvent: status,
       );
       if (mounted) _snack(context, 'Booking: ${statusLabel(status)}.');
     } catch (e) {
@@ -846,8 +883,64 @@ class _BookingDetailState extends State<BookingDetailScreen> {
       if (mounted) {
         _snack(context, 'Could not update the booking.\nCode: $e');
       }
+    } finally {
+      _busy = false;
     }
   }
+
+  Future<void> _updateBooking(Map<String, dynamic> fields,
+      String message) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _db.collection('bookings').doc(widget.bookingId).update(fields);
+      await sendNotification(
+        userId: _otherUid ?? '',
+        type: 'booking_update',
+        title: message,
+        body: _category,
+        bookingId: widget.bookingId,
+        dedupeEvent:
+            'schedule_${fields['proposedScheduledAt'] ?? fields['scheduledAt'] ?? ''}',
+      );
+      if (mounted) _snack(context, message);
+    } catch (e) {
+      logLoadError('booking schedule', e);
+      if (mounted) _snack(context, 'Could not update the schedule.');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _proposeReschedule() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+        context: context,
+        initialDate: now.add(const Duration(days: 1)),
+        firstDate: now,
+        lastDate: now.add(const Duration(days: 90)));
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+        context: context, initialTime: const TimeOfDay(hour: 10, minute: 0));
+    if (time == null || !mounted) return;
+    final proposed =
+        DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    if (!rescheduleProposalValid(
+        status: _status,
+        current: _scheduledAt,
+        proposed: proposed,
+        now: now)) {
+      _snack(context, 'Choose a different future date and time.');
+      return;
+    }
+    await _updateBooking({
+      'proposedScheduledAt': Timestamp.fromDate(proposed.toUtc()),
+      'proposedBy': _uid,
+    }, 'Reschedule proposed — waiting for the other party to accept.');
+  }
+
+  DateTime? _scheduledAt;
+  DateTime? _completedAt;
 
   Widget _bookingBody({
     required String category,
@@ -859,6 +952,14 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     required void Function(String) setStatus,
     VoidCallback? onChat,
     VoidCallback? onRetry,
+    DateTime? scheduledAt,
+    DateTime? proposedScheduledAt,
+    bool proposedByMe = false,
+    DateTime? completedAt,
+    VoidCallback? onProposeReschedule,
+    VoidCallback? onAcceptReschedule,
+    VoidCallback? onRejectReschedule,
+    VoidCallback? onDispute,
   }) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
         if (isDemo) DemoBanner(onRetry: onRetry),
@@ -877,7 +978,10 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       padding: EdgeInsets.only(left: 6), child: DemoBadge()),
               ]),
               subtitle: Text(
-                  '${isCustomer ? workerName : 'Customer'} • Status: ${statusLabel(status)}'),
+                  '${isCustomer ? workerName : 'Customer'} • Status: ${statusLabel(status)}'
+                  '${scheduledAt == null ? '' : '\nScheduled: ${scheduledAt.toLocal()}'}'
+                  '${proposedScheduledAt == null ? '' : '\nReschedule proposed: ${proposedScheduledAt.toLocal()}'}'
+                  '${status == 'completed' && completedAt != null ? '\nDispute window until: ${disputeDeadline(completedAt)!.toLocal()}' : ''}'),
               trailing: Text(pkr(price),
                   style: const TextStyle(
                       fontWeight: FontWeight.w700,
@@ -891,6 +995,16 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                   icon: Icons.chat_bubble_outline,
                   onPressed: onChat),
             const SizedBox(height: 10),
+            if (!isCustomer && status == 'awaiting_acceptance') ...[
+              PrimaryButton(
+                  label: 'Accept booking',
+                  onPressed: () => setStatus('booked')),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                  onPressed: () => setStatus('declined'),
+                  child: const Text('Decline booking')),
+              const SizedBox(height: 8),
+            ],
             if (!isCustomer && status == 'booked')
               PrimaryButton(
                   label: 'I am on the way',
@@ -899,30 +1013,46 @@ class _BookingDetailState extends State<BookingDetailScreen> {
               PrimaryButton(
                   label: 'Start job',
                   onPressed: () => setStatus('in_progress')),
-            if (!isCustomer && status == 'in_progress')
+            if (!isCustomer &&
+                (status == 'in_progress' || status == 'done_by_worker'))
               PrimaryButton(
-                  label: 'Mark job done',
-                  onPressed: () => setStatus('done_by_worker')),
-            if (isCustomer && status == 'booked')
-              PrimaryButton(
-                  label: 'Worker arrived / Job done',
-                  onPressed: () => setStatus('done_by_worker')),
-            if (isCustomer && status == 'done_by_worker')
-              PrimaryButton(
-                  label: 'Confirm completion',
-                  onPressed: () async {
-                    setStatus('completed');
-                    if (mounted) {
-                      context.push('/booking/${widget.bookingId}/review');
-                    }
-                  }),
-            if (isCustomer && status == 'completed')
+                  label: 'Mark completed',
+                  onPressed: () => setStatus('completed')),
+            if (isCustomer && status == 'completed') ...[
               PrimaryButton(
                   label: 'Write a review',
                   onPressed: () =>
                       context.push('/booking/${widget.bookingId}/review')),
+              if (onDispute != null &&
+                  disputeWindowOpen(completedAt, DateTime.now())) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                    onPressed: onDispute,
+                    child: const Text('Raise dispute (within 12 hours)')),
+              ],
+            ],
+            if (onProposeReschedule != null &&
+                (status == 'awaiting_acceptance' || status == 'booked') &&
+                proposedScheduledAt == null) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                  onPressed: onProposeReschedule,
+                  child: const Text('Propose new schedule')),
+            ],
+            if (proposedScheduledAt != null && !proposedByMe) ...[
+              const SizedBox(height: 8),
+              PrimaryButton(
+                  label: 'Accept new schedule',
+                  onPressed: onAcceptReschedule ?? () {}),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                  onPressed: onRejectReschedule,
+                  child: const Text('Keep original schedule')),
+            ],
             const SizedBox(height: 10),
-            if (status == 'booked' || status == 'on_the_way')
+            if (status == 'awaiting_acceptance' ||
+                status == 'booked' ||
+                status == 'on_the_way')
               OutlinedButton(
                   style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger),
@@ -1007,6 +1137,12 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       (isCustomer ? m['workerId'] : m['customerId']) as String?;
                   _otherUid = otherUid;
                   _category = m['category'] as String? ?? '';
+                  _status = status;
+                  _isCustomer = isCustomer;
+                  DateTime? ts(Object? v) =>
+                      v is Timestamp ? v.toDate() : null;
+                  _scheduledAt = ts(m['scheduledAt']);
+                  _completedAt = ts(m['completedAt']);
                   return _bookingBody(
                     category: m['category'] as String? ?? 'Booking',
                     workerName: m['workerName'] as String? ?? 'Worker',
@@ -1014,7 +1150,48 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                     status: status,
                     isCustomer: isCustomer,
                     isDemo: false,
-                    setStatus: _setStatus,
+                    setStatus: (st) => _setStatus(st),
+                    scheduledAt: _scheduledAt,
+                    proposedScheduledAt: ts(m['proposedScheduledAt']),
+                    proposedByMe: m['proposedBy'] == _uid,
+                    completedAt: _completedAt,
+                    onProposeReschedule: _proposeReschedule,
+                    onAcceptReschedule: () => _updateBooking({
+                      'scheduledAt': m['proposedScheduledAt'],
+                      'proposedScheduledAt': null,
+                      'proposedBy': null,
+                    }, 'Schedule updated.'),
+                    onRejectReschedule: () => _updateBooking({
+                      'proposedScheduledAt': null,
+                      'proposedBy': null,
+                    }, 'Original schedule kept.'),
+                    onDispute: () async {
+                      final ctrl = TextEditingController();
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (_) => AlertDialog(
+                          title: const Text('Raise dispute'),
+                          content: TextField(
+                              controller: ctrl,
+                              decoration: const InputDecoration(
+                                  labelText: 'Reason')),
+                          actions: [
+                            TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(context, false),
+                                child: const Text('Cancel')),
+                            FilledButton(
+                                onPressed: () =>
+                                    Navigator.pop(context, true),
+                                child: const Text('Submit dispute')),
+                          ],
+                        ),
+                      );
+                      if (ok == true && ctrl.text.trim().isNotEmpty) {
+                        await _setStatus('disputed',
+                            extra: {'disputeReason': ctrl.text.trim()});
+                      }
+                    },
                     onChat: otherUid == null
                         ? null
                         : () => openChat(context, otherUid,

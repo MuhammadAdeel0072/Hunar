@@ -471,7 +471,7 @@ service cloud.firestore {
         || resource.data.workerId == request.auth.uid || hasModule('bookings'));
       allow create: if contactVerified()
         && request.resource.data.customerId == request.auth.uid
-        && request.resource.data.status == 'booked'
+        && request.resource.data.status == 'awaiting_acceptance'
         && id == 'booking_' + request.resource.data.requestId
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId == request.auth.uid
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status == 'open'
@@ -486,19 +486,79 @@ service cloud.firestore {
             || (get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.get('counterAccepted', false) == true
                 && request.resource.data.agreedPrice
                    == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.counterPrice));
+      // Phase 6 lifecycle (mirrors booking_logic.dart): agreed price
+      // and identity immutable; only the authorized party may make
+      // each transition; customer can never force progress/completion;
+      // dispute only within 12h of server-stamped completion.
       allow update: if signedIn()
         && (resource.data.customerId == request.auth.uid
             || resource.data.workerId == request.auth.uid)
-        && unchanged(['requestId', 'customerId', 'workerId', 'agreedPrice', 'createdAt'])
+        && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
+                      'agreedPrice', 'createdAt', 'scheduledAt'])
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reviewed'])
-        && request.resource.data.get('status', '')
-             in ['booked', 'on_the_way', 'in_progress', 'done_by_worker',
-                 'completed', 'cancelled'];
+             .hasOnly(['status', 'reviewed', 'statusUpdatedAt',
+                       'acceptedAt', 'declinedAt', 'cancelledAt',
+                       'completedAt', 'disputedAt', 'disputeReason',
+                       'cancelReason'])
+        && (
+          (resource.data.workerId == request.auth.uid
+            && ((resource.data.status == 'awaiting_acceptance'
+                   && request.resource.data.status in ['booked', 'declined'])
+                || (resource.data.status == 'booked'
+                      && request.resource.data.status == 'on_the_way')
+                || (resource.data.status == 'on_the_way'
+                      && request.resource.data.status == 'in_progress')
+                || (resource.data.status in ['in_progress', 'done_by_worker']
+                      && request.resource.data.status == 'completed'
+                      && request.resource.data.get('completedAt', null)
+                           == request.time)))
+          || (resource.data.status in ['awaiting_acceptance', 'booked', 'on_the_way']
+                && request.resource.data.status == 'cancelled')
+          || (resource.data.customerId == request.auth.uid
+                && resource.data.status == 'completed'
+                && request.resource.data.status == 'disputed'
+                && resource.data.get('completedAt', request.time)
+                     + duration.value(12, 'h') >= request.time
+                && request.resource.data.get('disputeReason', '') is string
+                && request.resource.data.get('disputeReason', '').size() > 0
+                && request.resource.data.get('disputeReason', '').size() <= 1000)
+          // Review flag only, status untouched.
+          || (request.resource.data.status == resource.data.status
+                && request.resource.data.diff(resource.data).affectedKeys()
+                     .hasOnly(['reviewed']))
+        );
+      // Reschedule proposal: either party, before work starts, future
+      // time only. The other party accepts/rejects (consent) below;
+      // no fee exists (OD-02 undecided).
+      allow update: if signedIn()
+        && (resource.data.customerId == request.auth.uid
+            || resource.data.workerId == request.auth.uid)
+        && resource.data.status in ['awaiting_acceptance', 'booked']
+        && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
+                      'agreedPrice', 'createdAt', 'status', 'scheduledAt'])
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['proposedScheduledAt', 'proposedBy'])
+        && request.resource.data.get('proposedBy', '') == request.auth.uid
+        && request.resource.data.get('proposedScheduledAt', request.time)
+             > request.time;
+      allow update: if signedIn()
+        && (resource.data.customerId == request.auth.uid
+            || resource.data.workerId == request.auth.uid)
+        && resource.data.get('proposedBy', '') != request.auth.uid
+        && resource.data.get('proposedBy', '') != ''
+        && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
+                      'agreedPrice', 'createdAt', 'status'])
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['scheduledAt', 'proposedScheduledAt', 'proposedBy'])
+        && request.resource.data.get('proposedScheduledAt', null) == null
+        && (request.resource.data.get('scheduledAt', null)
+              == resource.data.get('proposedScheduledAt', null)
+            || request.resource.data.get('scheduledAt', null)
+                 == resource.data.get('scheduledAt', null));
       // Admin cancel / force-complete without Cloud Functions
       // (bookings module), mirroring adminBookingAction.
       allow update: if hasModule('bookings')
-        && resource.data.status in ['booked', 'on_the_way', 'in_progress']
+        && resource.data.status in ['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress']
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'adminAction', 'adminReason',
                        'adminActorId', 'cancelledAt', 'completedAt',
@@ -615,7 +675,23 @@ service cloud.firestore {
              .get(request.resource.data.participants[0], ''))
         && photoValueOk(request.resource.data.get('participantPhotos', {})
              .get(request.resource.data.participants[1], ''))
-        && chatMembersOnly(request.resource.data);
+        && chatMembersOnly(request.resource.data)
+        // FR-CHAT-001: a chat exists only for a bid or its booking,
+        // between that request's customer and bidding professional.
+        && (
+          (request.resource.data.get('bookingId', '') is string
+            && request.resource.data.get('bookingId', '') != ''
+            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
+                 == request.resource.data.customerId
+            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+                 == request.resource.data.workerId)
+          || (request.resource.data.get('requestId', '') is string
+            && request.resource.data.get('requestId', '') != ''
+            && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId
+                 == request.resource.data.customerId
+            && get(/databases/$(db)/documents/offers/$(request.resource.data.requestId + '_' + request.resource.data.workerId)).data.status
+                 in ['pending', 'countered', 'accepted'])
+        );
       // Participants may move only the live thread state. Identity fields
       // (participants, participantIds, customerId, workerId, createdAt)
       // are immutable because they are absent from this whitelist.
@@ -651,6 +727,12 @@ service cloud.firestore {
         allow read: if isParticipant(parentChat()) || hasModule('support');
         allow create: if contactVerified()
           && isParticipant(parentChat())
+          // Losing/closed bids reject new messages (FR-CHAT-001);
+          // the winner's booking chat continues.
+          && (parentChat().get('bookingId', '') != ''
+              || parentChat().get('requestId', '') == ''
+              || get(/databases/$(db)/documents/offers/$(parentChat().requestId + '_' + parentChat().workerId)).data.status
+                   in ['pending', 'countered', 'accepted'])
           && request.resource.data.keys().hasOnly([
                'senderId', 'type', 'text', 'mediaUrl', 'mediaPath',
                'mediaName', 'mediaSize', 'mediaMime', 'durationMs', 'lat',

@@ -16,7 +16,7 @@ directly, Hunar never holds service payments.
 | Categories & skills | `categories/{id}` | Admin-managed physical service categories; public read, admin write, soft-disable only. |
 | Service requests | `requests/{id}` | Customer request, status, notified eligible professionals; exact address only to selected professional after acceptance. |
 | Bids | `offers/{requestId}_{workerId}` | Phase 5: deterministic bid id (one bid doc per professional/request), price/message/status/counterPrice/counterAccepted; requests carry bidDurationHours/extensionUsed/publishedAt/expiresAt; bookings use deterministic `booking_{requestId}` + offerId. Admin presets in `settings/system` (bidDurationPresetsHours, defaultBidDurationHours). |
-| Bookings & scheduling | `bookings/{id}` | Accepted booking lifecycle; immediate COMPLETED + 12h dispute window in pilot design. |
+| Bookings & scheduling | `bookings/{id}` | Phase 6: deterministic `booking_{requestId}`, awaiting_acceptance → booked → on_the_way → in_progress → completed → disputed (12h window), declined/cancelled terminal; agreedPrice/offerId frozen, scheduledAt copied from request, proposedScheduledAt/proposedBy consented reschedule, server timestamps. Chats require requestId (bid) or bookingId context; losing bids reject new messages. Notifications use deterministic dedupe ids for subject events. |
 | Conversations & messages | `chats/{id}`, `chats/{id}/messages/{mid}` | Text chat after a bid; participant-only access. Media deferred (Spark). |
 | Reviews | `reviews/{id}` | Only after eligible completed service (Phase 8 integrity checks). |
 | Notifications | `notifications/{id}` | In-app notifications, whitelisted shape, recipient-only read/update of read flag. FCM sending deferred. |
