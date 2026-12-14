@@ -347,23 +347,70 @@ function createServer(options = {}) {
   return server;
 }
 
+// Vercel's Node preset uses this file as the entrypoint, while the api/
+// files cover the serverless-functions layout. Export a real request
+// handler (delegating to the signed-token handlers) so both layouts work.
+const vercelHandlers = require('./lib/vercel-handlers');
+
+function withResponseHelpers(res) {
+  if (typeof res.status !== 'function') {
+    res.status = function status(code) {
+      res.statusCode = code;
+      return res;
+    };
+  }
+  if (typeof res.json !== 'function') {
+    res.json = function json(payload) {
+      if (!res.headersSent) res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify(payload));
+      return res;
+    };
+  }
+  return res;
+}
+
+async function handler(req, res) {
+  withResponseHelpers(res);
+  const path = String(req.url || '/').split('?')[0].replace(/\/$/, '') || '/';
+  try {
+    if (path === '/' || path === '/health' || path === '/api/health') {
+      return await vercelHandlers.health(req, res);
+    }
+    if (path === '/send-email-otp' || path === '/api/send-email-otp') {
+      return await vercelHandlers.sendEmailOtp(req, res);
+    }
+    if (path === '/verify-email-otp' || path === '/api/verify-email-otp') {
+      return await vercelHandlers.verifyEmailOtp(req, res);
+    }
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.end(JSON.stringify({ ok: false, error: 'not_found', message: 'Not found.' }));
+  } catch (err) {
+    console.error(`handler failed (${err.code || err.name || 'error'})`);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    }
+    return res.end(
+      JSON.stringify({ ok: false, error: 'server_error', message: 'Server error. Please try again.' })
+    );
+  }
+}
+
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
-  const server = createServer();
-  server.listen(port, '0.0.0.0', () => {
-    console.log(
-      `hunar-otp-backend listening on port ${port} (configured: ${server.otpConfig.configured})`
-    );
+  http.createServer(handler).listen(port, '0.0.0.0', () => {
+    console.log(`hunar-otp-backend listening on port ${port}`);
   });
 }
 
-module.exports = {
-  createServer,
-  readConfig,
-  OtpStore,
-  hashOtp,
-  isValidEmail,
-  normaliseEmail,
-  createBrevoSender,
-  buildOtpEmail,
-};
+module.exports = handler;
+module.exports.default = handler;
+module.exports.createServer = createServer;
+module.exports.readConfig = readConfig;
+module.exports.OtpStore = OtpStore;
+module.exports.hashOtp = hashOtp;
+module.exports.isValidEmail = isValidEmail;
+module.exports.normaliseEmail = normaliseEmail;
+module.exports.createBrevoSender = createBrevoSender;
+module.exports.buildOtpEmail = buildOtpEmail;

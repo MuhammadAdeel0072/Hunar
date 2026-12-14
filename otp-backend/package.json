@@ -10,5 +10,6 @@
     "start": "node server.js",
     "test": "node --test test/otp.test.js test/vercel.test.js"
   },
-  "version": "1.0.0"
+  "version": "1.0.0",
+  "main": "server.js"
 }
