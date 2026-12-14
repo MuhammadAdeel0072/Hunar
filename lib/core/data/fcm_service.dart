@@ -53,6 +53,7 @@ class FcmService {
       if (initial != null) {
         onOpen?.call(notificationDeepLink(initial.data), initial);
       }
+      await _authSub?.cancel();
       _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
         if (user == null) {
           unawaited(_invalidate());
@@ -63,6 +64,14 @@ class FcmService {
     } catch (e) {
       debugPrint('FCM init skipped: $e');
     }
+  }
+
+  /// Cancels auth/token subscriptions (app teardown / tests).
+  Future<void> dispose() async {
+    await _authSub?.cancel();
+    _authSub = null;
+    await _tokenSub?.cancel();
+    _tokenSub = null;
   }
 
   Future<void> _register(String uid) async {

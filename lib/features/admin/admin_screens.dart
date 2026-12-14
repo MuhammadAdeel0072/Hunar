@@ -399,7 +399,6 @@ class AdminApprovalsScreen extends StatefulWidget {
 
 class _AdminApprovalsState extends State<AdminApprovalsScreen> {
   String _q = '';
-  String _filter = 'all';
   int _retry = 0;
 
   /// Real items decided in this session: hidden immediately
@@ -425,38 +424,6 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
 
   void _onDemoChanged() {
     if (mounted) setState(() {});
-  }
-
-  Future<void> _act(Map<String, dynamic> m, DocumentReference ref, String status, {String? reply}) async {
-    if (!ticketTransitionAllowed(adminStr(m, 'status', 'open'), status) && status != adminStr(m, 'status', 'open')) {
-      adminSnack(context, 'That ticket transition is not allowed.');
-      return;
-    }
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    try {
-      await ref.update({
-        'status': status,
-        if (reply != null) 'reply': reply,
-        'assignedTo': uid,
-        'updatedAt': FieldValue.serverTimestamp(),
-        if (status == 'resolved' || status == 'closed') 'resolvedBy': uid,
-        if (status == 'resolved' || status == 'closed') 'resolvedAt': FieldValue.serverTimestamp(),
-      });
-      await ref.collection('history').add({
-        ...ticketHistoryEntry(action: status, actorId: uid, note: reply ?? ''),
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      await auditAdmin('support_$status');
-      if (mounted) adminSnack(context, 'Ticket updated.');
-    } catch (_) {
-      if (mounted) adminSnack(context, 'Could not update ticket.');
-    }
-  }
-
-  Future<void> _respond(Map<String, dynamic> m, DocumentReference ref) async {
-    final reply = await promptReason(context, title: 'Reply to ticket', hint: 'Response to user', required: true);
-    if (reply == null || !mounted) return;
-    await _act(m, ref, 'pending', reply: reply);
   }
 
   bool _matches(Map<String, dynamic> m) =>
@@ -684,7 +651,6 @@ class AdminPaymentsScreen extends StatefulWidget {
 
 class _AdminPaymentsState extends State<AdminPaymentsScreen> {
   String _q = '';
-  String _filter = 'all';
   int _retry = 0;
   final Set<String> _hidden = {};
   List<AdminDemoRow> get _demo => demoPendingPayments();
@@ -704,38 +670,6 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
 
   void _onDemoChanged() {
     if (mounted) setState(() {});
-  }
-
-  Future<void> _act(Map<String, dynamic> m, DocumentReference ref, String status, {String? reply}) async {
-    if (!ticketTransitionAllowed(adminStr(m, 'status', 'open'), status) && status != adminStr(m, 'status', 'open')) {
-      adminSnack(context, 'That ticket transition is not allowed.');
-      return;
-    }
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    try {
-      await ref.update({
-        'status': status,
-        if (reply != null) 'reply': reply,
-        'assignedTo': uid,
-        'updatedAt': FieldValue.serverTimestamp(),
-        if (status == 'resolved' || status == 'closed') 'resolvedBy': uid,
-        if (status == 'resolved' || status == 'closed') 'resolvedAt': FieldValue.serverTimestamp(),
-      });
-      await ref.collection('history').add({
-        ...ticketHistoryEntry(action: status, actorId: uid, note: reply ?? ''),
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      await auditAdmin('support_$status');
-      if (mounted) adminSnack(context, 'Ticket updated.');
-    } catch (_) {
-      if (mounted) adminSnack(context, 'Could not update ticket.');
-    }
-  }
-
-  Future<void> _respond(Map<String, dynamic> m, DocumentReference ref) async {
-    final reply = await promptReason(context, title: 'Reply to ticket', hint: 'Response to user', required: true);
-    if (reply == null || !mounted) return;
-    await _act(m, ref, 'pending', reply: reply);
   }
 
   bool _matches(Map<String, dynamic> m) =>
@@ -942,7 +876,6 @@ class AdminCategoriesScreen extends StatefulWidget {
 
 class _AdminCategoriesState extends State<AdminCategoriesScreen> {
   String _q = '';
-  String _filter = 'all';
   int _retry = 0;
   final List<AdminDemoRow> _demo = demoCategories();
 
