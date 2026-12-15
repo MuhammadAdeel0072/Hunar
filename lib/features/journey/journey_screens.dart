@@ -867,7 +867,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
             context,
             e.toString().contains('insufficient')
                 ? 'Insufficient wallet balance to reserve commission. Top up your wallet first.'
-                : 'Could not update the booking.\nCode: $e');
+                : 'Could not update the booking. Please check your connection and try again.');
       }
     } finally {
       _busy = false;

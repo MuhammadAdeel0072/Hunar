@@ -88,7 +88,7 @@ class _AddMobileState extends ConsumerState<AddMobileScreen> {
         if (mounted) {
           setState(() {
             _busy = false;
-            _error = '${mapPhoneLinkError(e.code, e.message)}\nCode: ${e.code}';
+            _error = '${mapPhoneLinkError(e.code, e.message)}';
           });
         }
       } catch (e) {

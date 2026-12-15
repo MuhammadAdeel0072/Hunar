@@ -129,7 +129,7 @@ class AuthRepository {
             onSent();
           }
         } on FirebaseAuthException catch (e) {
-          onError('${mapAuthError(e.code, e.message)}\nCode: ${e.code}');
+          onError('${mapAuthError(e.code, e.message)}');
         } catch (e) {
           onError(describeProfileError(e));
         }
@@ -176,7 +176,7 @@ class AuthRepository {
         onAutoRetrievalTimeout: (id) => _verificationId = id,
       );
     } on FirebaseAuthException catch (e) {
-      onError('${mapAuthError(e.code, e.message)}\nCode: ${e.code}');
+      onError('${mapAuthError(e.code, e.message)}');
     } catch (e) {
       onError(describeProfileError(e));
     }
