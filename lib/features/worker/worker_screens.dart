@@ -656,8 +656,8 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   icon: Icons.photo_camera_outlined,
                   onPressed: () async {
                     await context.push('/edit-profile?actor=worker');
-                    // Name/bio/photo may have changed there; reload so
-                    // the completeness card reflects the saved values.
+                    // Photo may have changed there; reload so the
+                    // profile reflects the saved photo.
                     if (mounted) await _load();
                   }),
               const SizedBox(height: 10),
@@ -1333,12 +1333,17 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                     String when(Object? v) {
                       try {
                         final d = (v as dynamic).toDate() as DateTime;
-                        return d.toLocal().toIso8601String().substring(0, 16).replaceFirst('T', ' ');
+                        return d
+                            .toLocal()
+                            .toIso8601String()
+                            .substring(0, 16)
+                            .replaceFirst('T', ' ');
                       } catch (_) {
                         return '';
                       }
                     }
-                    final date = when(b['completedAt']) .isNotEmpty
+
+                    final date = when(b['completedAt']).isNotEmpty
                         ? when(b['completedAt'])
                         : when(b['scheduledAt']).isNotEmpty
                             ? when(b['scheduledAt'])

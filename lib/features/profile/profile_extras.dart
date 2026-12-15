@@ -48,12 +48,12 @@ class FavouriteButton extends StatelessWidget {
 
 /// Edit profile: photo (gallery/camera), name, bio, city.
 ///
-/// With [worker] true (opened from Worker Profile) name/bio/photo
-/// load from and save to `workers/{uid}` — the document profile
-/// completeness and Admin approval read. Without it they belong to
-/// the customer profile in `users/{uid}`. Mixing the two was the
-/// bug where a 20+ character worker bio never cleared
-/// "Profile incomplete".
+/// With [worker] true (opened from Worker Profile) this screen is
+/// photo-only: name, area and About your work are edited on the
+/// Worker Profile screen itself (single source, `workers/{uid}`),
+/// so they are not duplicated here. Only the photo saves to
+/// `workers/{uid}`. Without [worker] name/bio/city/photo belong to
+/// the customer profile in `users/{uid}`.
 class EditProfileScreen extends ConsumerStatefulWidget {
   const EditProfileScreen({super.key, this.worker = false});
   final bool worker;
@@ -89,17 +89,10 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
                 .doc(uid)
                 .get();
             final m = doc.data() ?? const <String, dynamic>{};
-            final workerBio = (m['bio'] as String? ?? '').trim();
-            // Rescue: a bio typed earlier through this screen was
-            // saved to users/{uid}; if it is longer, show it here so
-            // saving now writes it to the worker document.
-            if (workerBio.length >= _bio.text.trim().length) {
-              _bio.text = workerBio;
-            }
+            // Avatar initial only; name/area/about are edited on
+            // the Worker Profile screen, not duplicated here.
             final workerName = (m['displayName'] as String? ?? '').trim();
             if (workerName.isNotEmpty) _name.text = workerName;
-            final area = (m['areaLabel'] as String? ?? '').trim();
-            if (area.isNotEmpty) _city.text = area;
           } catch (e) {
             logLoadError('worker edit profile load', e);
           }
@@ -174,7 +167,7 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
   }
 
   Future<void> _save() async {
-    if (_name.text.trim().length < 3) {
+    if (!widget.worker && _name.text.trim().length < 3) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Please enter a name of at least 3 characters.')));
       return;
@@ -244,8 +237,9 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
     if (Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
-  /// Worker mode: persist name/bio/area/photo to `workers/{uid}`
-  /// only, then report whether the bio requirement is now met.
+  /// Worker mode: persist only the photo to `workers/{uid}`.
+  /// Name, area and About your work are saved from the Worker
+  /// Profile screen itself.
   Future<void> _saveWorker(LocalProfile lp) async {
     var synced = false;
     try {
@@ -255,9 +249,6 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
             .collection('workers')
             .doc(user.uid)
             .set({
-          'displayName': _name.text.trim(),
-          'bio': _bio.text.trim(),
-          if (_city.text.trim().isNotEmpty) 'areaLabel': _city.text.trim(),
           'photoData': lp.photoData ?? '',
           'photoUrl': lp.photoUrl ?? '',
           'updatedAt': FieldValue.serverTimestamp(),
@@ -265,20 +256,15 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
         synced = true;
       }
     } catch (e) {
-      logLoadError('worker edit profile save', e);
+      logLoadError('worker profile photo save', e);
     }
     if (!mounted) return;
     setState(() => _saving = false);
-    final bioLength = _bio.text.trim().length;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(!synced
-            ? 'Could not save. Check your connection and try again.'
-            : bioLength >= 20
-                ? 'Worker profile saved. About your work is complete '
-                    '($bioLength characters).'
-                : 'Worker profile saved. Add ${20 - bioLength} more '
-                    'characters to About your work (at least 20) so '
-                    'Admin can approve you.')));
+        content: Text(synced
+            ? 'Profile photo saved.'
+            : 'Could not save the photo. Check your connection '
+                'and try again.')));
     if (synced && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
@@ -289,7 +275,8 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
         appBar: AppBar(
             leading: AppBackButton(
                 fallback: widget.worker ? '/worker/profile' : '/profile'),
-            title: Text(widget.worker ? 'Edit worker profile' : 'Edit profile')),
+            title:
+                Text(widget.worker ? 'Worker profile photo' : 'Edit profile')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           Center(
             child: Stack(children: [
@@ -318,49 +305,40 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
               label: const Text('Add profile photo'),
             ),
           ),
-          const SizedBox(height: 16),
-          const Text('Display name',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-          const SizedBox(height: 6),
-          AppField(
-              controller: _name, hint: 'Your name', icon: Icons.person_outline),
-          const SizedBox(height: 14),
-          Text(widget.worker ? 'About your work' : 'Bio',
-              style:
-                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-          const SizedBox(height: 6),
-          AppField(
-              controller: _bio,
-              hint: widget.worker
-                  ? 'e.g. Experienced electrician for home wiring and repairs'
-                  : 'For example: Looking for skilled help at home',
-              icon: Icons.info_outline,
-              maxLines: widget.worker ? 3 : 1,
-              onChanged: (_) => setState(() {})),
-          if (widget.worker)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                  '${_bio.text.trim().length} / 20 characters'
-                  '${_bio.text.trim().length >= 20 ? ' — complete' : ' — add ${20 - _bio.text.trim().length} more'}',
-                  style: TextStyle(
-                      color: _bio.text.trim().length >= 20
-                          ? AppColors.primary
-                          : AppColors.danger,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600)),
-            ),
-          const SizedBox(height: 14),
-          Text(widget.worker ? 'Your area' : 'City',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-          const SizedBox(height: 6),
-          AppField(
-              controller: _city,
-              hint: 'For example: Islamabad',
-              icon: Icons.location_city_outlined),
+          if (!widget.worker) ...[
+            const SizedBox(height: 16),
+            const Text('Display name',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            const SizedBox(height: 6),
+            AppField(
+                controller: _name,
+                hint: 'Your name',
+                icon: Icons.person_outline),
+            const SizedBox(height: 14),
+            const Text('Bio',
+                style:
+                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            const SizedBox(height: 6),
+            AppField(
+                controller: _bio,
+                hint: 'For example: Looking for skilled help at home',
+                icon: Icons.info_outline,
+                maxLines: 1,
+                onChanged: (_) => setState(() {})),
+            const SizedBox(height: 14),
+            const Text('City',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            const SizedBox(height: 6),
+            AppField(
+                controller: _city,
+                hint: 'For example: Islamabad',
+                icon: Icons.location_city_outlined),
+          ],
           const SizedBox(height: 22),
           PrimaryButton(
-              label: 'Save profile', loading: _saving, onPressed: _save),
+              label: widget.worker ? 'Save photo' : 'Save profile',
+              loading: _saving,
+              onPressed: _save),
         ]),
       );
 }

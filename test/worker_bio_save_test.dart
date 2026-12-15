@@ -39,11 +39,12 @@ void main() {
     expect(missing, isEmpty);
   });
 
-  test('worker edit screen saves bio to workers collection', () {
+  test('worker profile screen saves bio to workers collection', () {
     final src =
         File('lib/features/profile/profile_extras.dart').readAsStringSync();
     expect(src, contains("collection('workers')"));
-    expect(src, contains("'bio': _bio.text.trim()"));
+    // Photo screen must not duplicate name/area/about fields.
+    expect(src, contains('if (!widget.worker)'));
     final workerSrc =
         File('lib/features/worker/worker_screens.dart').readAsStringSync();
     expect(workerSrc, contains('/edit-profile?actor=worker'));
@@ -51,19 +52,33 @@ void main() {
     expect(workerSrc, contains('await _load()'));
     // Rescue prefill for bios previously saved to the users doc.
     expect(workerSrc, contains("um['bio']"));
+    expect(workerSrc, contains("'bio': _bio.text.trim()"));
   });
 
-  testWidgets('worker edit profile shows About your work counter',
+  testWidgets('worker photo screen has no name/area/about fields',
       (tester) async {
     await tester.pumpWidget(const ProviderScope(
         child: MaterialApp(home: EditProfileScreen(worker: true))));
     await tester.pump();
-    expect(find.text('Edit worker profile'), findsOneWidget);
-    expect(find.text('About your work'), findsOneWidget);
-    await tester.enterText(
-        find.byType(TextFormField).at(1),
-        'Experienced electrician for home wiring');
+    expect(find.text('Worker profile photo'), findsOneWidget);
+    expect(find.text('Add profile photo'), findsOneWidget);
+    expect(find.text('Save photo'), findsOneWidget);
+    expect(find.text('Display name'), findsNothing);
+    expect(find.text('About your work'), findsNothing);
+    expect(find.text('Bio'), findsNothing);
+    expect(find.text('Your area'), findsNothing);
+    expect(find.text('City'), findsNothing);
+  });
+
+  testWidgets('customer edit profile keeps name/bio/city fields',
+      (tester) async {
+    await tester.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: EditProfileScreen())));
     await tester.pump();
-    expect(find.textContaining('complete'), findsWidgets);
+    expect(find.text('Edit profile'), findsOneWidget);
+    expect(find.text('Display name'), findsOneWidget);
+    expect(find.text('Bio'), findsOneWidget);
+    expect(find.text('City'), findsOneWidget);
+    expect(find.text('Save profile'), findsOneWidget);
   });
 }
