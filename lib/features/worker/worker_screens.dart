@@ -748,26 +748,33 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               const SizedBox(height: 10),
               AppField(
                   controller: _area,
-                  hint: 'Base area, e.g. Johar Town, Lahore',
+                  hint: 'Your area, e.g. Johar Town, Lahore',
                   icon: Icons.place_outlined),
               const SizedBox(height: 10),
               OutlineButtonX(
-                  label: 'Set base point on map',
+                  label: 'Set your service location on map',
                   icon: Icons.map_outlined,
                   onPressed: () => context.push(
                       '/location-picker?returnTo=/worker/profile&purpose=workerBase')),
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                    'Customers within 10 km of this location can find you.',
+                    style: TextStyle(
+                        color: AppColors.textSecondary, fontSize: 12.5)),
+              ),
               const SizedBox(height: 10),
               Row(children: [
                 Expanded(
                     child: AppField(
                         controller: _fee,
-                        hint: 'Base fee Rs.',
+                        hint: 'Starting fee Rs.',
                         keyboard: TextInputType.number)),
                 const SizedBox(width: 10),
                 Expanded(
                     child: AppField(
                         controller: _radius,
-                        hint: 'Radius km',
+                        hint: 'Service radius (km)',
                         keyboard: TextInputType.number)),
               ]),
               const SizedBox(height: 10),
