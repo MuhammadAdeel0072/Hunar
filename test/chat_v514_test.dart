@@ -106,10 +106,12 @@ void main() {
       expect(canEditMessage(t, t.add(const Duration(minutes: 6))), isFalse);
     });
 
-    test('media limits per FR-CHAT-06', () {
-      expect(mediaLimitBytes('image'), 10 * 1024 * 1024);
-      expect(mediaLimitBytes('video'), 50 * 1024 * 1024);
-      expect(mediaLimitBytes('document'), 25 * 1024 * 1024);
+    test('media limits fit Spark Firestore message (no Storage)', () {
+      for (final t in ['image', 'video', 'document', 'voice']) {
+        expect(mediaLimitBytes(t), chatMediaMaxBytes);
+      }
+      // Base64 of the max raw size fits a 1 MiB Firestore document.
+      expect(chatMediaMaxBytes * 4 ~/ 3, lessThan(1024 * 1024));
     });
 
     test('specific friendly errors, no raw code or rules guide', () {

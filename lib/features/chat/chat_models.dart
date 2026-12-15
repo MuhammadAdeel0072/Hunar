@@ -4,6 +4,8 @@
 /// is unit-testable without a backend.
 library;
 
+import 'dart:convert';
+
 /// Deterministic 1-to-1 room id: same pair always opens the same room,
 /// from either side, so customer and worker never get duplicate chats.
 String chatIdForPair(String a, String b) {
@@ -139,18 +141,47 @@ bool canDeleteForEveryone(DateTime sentAt, DateTime now) =>
 bool canEditMessage(DateTime sentAt, DateTime now) =>
     now.difference(sentAt) <= const Duration(minutes: 5);
 
-/// Media size limits (FR-CHAT-06 defaults).
-int mediaLimitBytes(String type) => switch (type) {
-      'image' => 10 * 1024 * 1024,
-      'video' => 50 * 1024 * 1024,
-      'document' => 25 * 1024 * 1024,
-      'voice' => 16 * 1024 * 1024,
-      _ => 25 * 1024 * 1024,
-    };
+/// Media size limits. Firebase Spark has no Storage for this project,
+/// so chat media travels as a base64 data URI inside the Firestore
+/// message document (1 MiB hard limit). 650 KB raw -> ~867 KB base64,
+/// leaving room for the other message fields.
+const chatMediaMaxBytes = 650 * 1024;
 
-String mediaTooLargeMessage(String type) {
-  final mb = mediaLimitBytes(type) ~/ (1024 * 1024);
-  return 'File is too large. Maximum $mb MB.';
+int mediaLimitBytes(String type) => chatMediaMaxBytes;
+
+String mediaTooLargeMessage(String type) =>
+    'This ${type == 'voice' ? 'voice note' : 'file'} is too large to '
+    'send in chat. Maximum 650 KB. '
+    '${type == 'image' ? 'Try a smaller photo.' : type == 'video' ? 'Videos are usually too large; send a photo or document instead.' : 'Try a shorter note or smaller file.'}';
+
+/// Base64 data URI stored in the existing `mediaUrl` field, so the
+/// published Firestore rules (which whitelist that field) accept it
+/// with no rules change.
+String mediaDataUri(String mime, List<int> bytes) =>
+    'data:$mime;base64,${base64Encode(bytes)}';
+
+bool isMediaDataUri(String? v) => v != null && v.startsWith('data:');
+
+/// Decoded bytes of a data URI, or null for legacy http(s) URLs.
+List<int>? bytesFromMediaDataUri(String? v) {
+  if (!isMediaDataUri(v)) return null;
+  final comma = v!.indexOf(',');
+  if (comma < 0) return null;
+  try {
+    return base64Decode(v.substring(comma + 1));
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Insert [emoji] at the cursor (replacing any selection).
+/// Returns (newText, newCursorOffset).
+(String, int) insertEmojiAtCursor(
+    String text, int selStart, int selEnd, String emoji) {
+  final start = selStart < 0 ? text.length : selStart.clamp(0, text.length);
+  final end = selEnd < 0 ? start : selEnd.clamp(start, text.length);
+  final next = text.replaceRange(start, end, emoji);
+  return (next, start + emoji.length);
 }
 
 /// Specific English chat error + support code line. Never a bare
