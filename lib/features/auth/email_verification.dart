@@ -75,6 +75,21 @@ String mapEmailError(String? code, [String? message]) {
       return 'An e-mail is already linked to this account.';
     case 'requires-recent-login':
       return 'For your safety, enter your password to continue.';
+    case 'core/no-app':
+    case 'no-app':
+    case 'api-key-not-valid':
+    case 'invalid-api-key':
+    case 'app-not-authorized':
+      return 'App setup is incomplete: Firebase is not configured for '
+          'this platform yet, so no account was created. '
+          'Please contact support.';
+    case 'verification-send-failed':
+      return 'Your account was created, but the verification e-mail '
+          'could not be sent. Log in and tap Resend verification.';
+    case 'permission-denied':
+      return 'The server refused to save your profile (permission '
+          'denied). Your account may exist; try logging in, or '
+          'contact support.';
     case 'operation-not-allowed':
       return 'E-mail verification is not set up yet: e-mail sign-in is '
           'switched off for this app, so no mail was sent. '
@@ -322,7 +337,15 @@ class EmailVerificationService {
       throw FirebaseAuthException(code: 'invalid-email');
     }
     await _gateway.createEmailAccount(email, password);
-    await _gateway.sendEmailVerification();
+    try {
+      await _gateway.sendEmailVerification();
+    } on FirebaseAuthException catch (e) {
+      // Partial failure: account exists, mail did not send. Surface a
+      // distinct code so UI tells user to log in and resend, instead
+      // of implying registration failed entirely.
+      throw FirebaseAuthException(
+          code: 'verification-send-failed', message: e.code);
+    }
   }
 
   Future<void> signInWithEmail(String rawEmail, String password) =>

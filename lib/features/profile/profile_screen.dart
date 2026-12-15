@@ -118,7 +118,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
       );
       return ListView(padding: const EdgeInsets.all(16), children: [
         if (loadFailed) ...[
-          // The signed-in account below is real, never demo: say plainly
+          // The signed-in account below is real, say plainly
           // that the live profile document could not be loaded (v5.1.8).
           InfoBanner(
             margin: EdgeInsets.zero,
@@ -132,7 +132,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
           ),
           const SizedBox(height: 12),
         ],
-        // Header: the user's OWN name/photo (v5.1.5), never demo data.
+        // Header: the user's OWN name/photo (v5.1.5), from the account.
         ListenableBuilder(
           listenable: LocalProfile.instance,
           builder: (_, __) {
@@ -257,11 +257,6 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                 profileEmail: m?['email'] as String?,
                 profileVerified: m?['emailVerified'] == true);
           }
-          final mobile = (m?['mobile'] as String?)?.isNotEmpty == true
-              ? m!['mobile'] as String
-              : user.phoneNumber;
-          final phoneVerified =
-              m?['phoneVerified'] == true || user.phoneNumber != null;
           return Column(children: [
             Card(
                 child: ListTile(
@@ -277,18 +272,6 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
               onTap: () => context.push('/verify-email',
                   extra:
                       VerifyEmailArgs(email: email, verified: emailVerified)),
-            )),
-            Card(
-                child: ListTile(
-              leading:
-                  const Icon(Icons.phone_android, color: AppColors.primary),
-              title: Text(mobile ?? 'Add mobile number'),
-              subtitle: Text(
-                  mobile == null ? 'Verify with an SMS code' : 'Mobile number'),
-              trailing: mobile == null
-                  ? const Icon(Icons.chevron_right)
-                  : _badge(phoneVerified),
-              onTap: () => context.push('/add-mobile'),
             )),
           ]);
         }),
@@ -481,6 +464,15 @@ class HelpScreen extends StatelessWidget {
             subtitle: Text(
                 'Use an e-mail verification link or a mobile OTP — whichever '
                 'you prefer. You can link the other method later from Profile.'),
+          )),
+          Card(
+              child: ListTile(
+            leading: const Icon(Icons.confirmation_number_outlined,
+                color: AppColors.primary),
+            title: const Text('Support tickets'),
+            subtitle: const Text('Submit and track a support ticket'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/support'),
           )),
           const Card(
               child: ListTile(

@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +9,6 @@ import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/router/app_router.dart';
 import 'package:hunar_near_me/features/admin/admin_auth_screens.dart';
 import 'package:hunar_near_me/features/admin/admin_core.dart';
-import 'package:hunar_near_me/features/admin/admin_demo.dart';
 import 'package:hunar_near_me/features/admin/admin_ops.dart';
 import 'package:hunar_near_me/features/admin/admin_ops2.dart';
 import 'package:hunar_near_me/features/admin/admin_people.dart';
@@ -21,58 +21,55 @@ void _phoneSize(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+/// Admin modules require real admin claims. The claims are an
+/// isolated fixture; with no Firebase the screens themselves must
+/// still show the genuine backend-unavailable error state rather
+/// than sample data.
+Widget _adminApp(Widget home) => ProviderScope(
+      overrides: [
+        adminClaimsProvider
+            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+      ],
+      child: MaterialApp(home: home),
+    );
+
 List<String> _paths(List<RouteBase> routes) =>
     routes.whereType<GoRoute>().map((r) => r.path).toList();
 
 class _FakeGateway implements AdminAuthGateway {
   _FakeGateway({
     this.claims,
-    this.totpEnrolled = true,
-    this.claimError,
+    this.changePasswordError,
   });
 
   Map<String, dynamic>? claims;
-  final bool totpEnrolled;
-  final AdminCallException? claimError;
+  final Object? changePasswordError;
   final List<String> calls = [];
+  String? changedFrom;
+  String? changedTo;
 
   @override
   Future<Map<String, dynamic>?> signIn(String email, String password) async =>
       claims;
 
   @override
-  Future<Map<String, dynamic>?> createOrSignIn(
-          String email, String password) async =>
-      claims;
-
-  @override
   Future<Map<String, dynamic>?> refreshClaims() async => claims;
 
   @override
-  Future<Map<String, dynamic>> call(
-      String name, Map<String, dynamic> data) async {
-    calls.add(name);
-    switch (name) {
-      case 'adminTotpStatus':
-        return {'enrolled': totpEnrolled, 'backupCodesRemaining': 7};
-      case 'adminTotpVerify':
-        return data['code'] == '123456'
-            ? {
-                'ok': true,
-                'stepUpToken': 'test-token',
-                'expiresAt': DateTime.now()
-                    .add(const Duration(minutes: 10))
-                    .toIso8601String(),
-              }
-            : {'ok': false};
-      case 'claimSuperAdmin':
-        if (claimError != null) throw claimError!;
-        claims = {'adminRole': 'superAdmin', 'adminModules': <String>[]};
-        return {'ok': true};
-      default:
-        return {'ok': true};
-    }
+  Future<void> changePassword(
+      String currentPassword, String newPassword) async {
+    calls.add('changePassword');
+    if (changePasswordError != null) throw changePasswordError!;
+    changedFrom = currentPassword;
+    changedTo = newPassword;
   }
+
+  @override
+  Future<void> signOut() async {
+    calls.add('signOut');
+    claims = null;
+  }
+
 }
 
 Widget _loginApp(_FakeGateway gateway) {
@@ -81,11 +78,8 @@ Widget _loginApp(_FakeGateway gateway) {
         path: '/admin-login',
         builder: (_, __) => AdminLoginScreen(gateway: gateway)),
     GoRoute(
-        path: '/admin-setup',
-        builder: (_, __) => const Scaffold(body: Text('setup stub'))),
-    GoRoute(
-        path: '/admin-totp-enroll',
-        builder: (_, __) => const Scaffold(body: Text('enroll stub'))),
+        path: '/forgot-password',
+        builder: (_, __) => const Scaffold(body: Text('reset stub'))),
     GoRoute(
         path: '/admin',
         builder: (_, __) => const Scaffold(body: Text('dashboard stub'))),
@@ -99,12 +93,12 @@ void main() {
 
   setUp(() {
     AdminSession.signOutReset();
-    AdminSession.locked = true;
+    AdminSession.markUnlocked();
   });
 
   group('build split (public has no admin)', () {
-    test('default flags are the public build', () {
-      expect(kAdminBuild, isFalse);
+    test('default flags include accessible admin login', () {
+      expect(kAdminBuild, isTrue);
       expect(kShowGallery, isFalse);
       expect(appLabel, 'Hunar Near Me');
     });
@@ -123,8 +117,7 @@ void main() {
       for (final p in [
         '/admin-login',
         '/admin-setup',
-        '/admin-totp',
-        '/admin-totp-enroll',
+        '/admin/change-password',
         '/admin',
         '/admin/approvals',
         '/admin/payments',
@@ -148,14 +141,18 @@ void main() {
       ]) {
         expect(paths, contains(p), reason: 'missing $p');
       }
-      // Gallery stays out of the admin release build too.
+      // Gallery and legacy authenticator routes stay out.
       expect(paths, isNot(contains('/gallery')));
+      expect(paths, isNot(contains('/admin-totp')));
+      expect(paths, isNot(contains('/admin-totp-enroll')));
     });
 
-    test('gallery only with SHOW_GALLERY', () {
+    test('prototype gallery is removed even with SHOW_GALLERY', () {
+      // ignore: deprecated_member_use
       final paths = _paths(buildAppRoutes(adminBuild: true, showGallery: true));
-      expect(paths, contains('/gallery'));
-      expect(paths, contains('/screen/:id'));
+      expect(paths, isNot(contains('/gallery')));
+      expect(paths, isNot(contains('/screen/:id')));
+      expect(paths.where((p) => p.startsWith('/screen/')), isEmpty);
     });
 
     test('redirects: public /admin and gallery go home', () {
@@ -213,6 +210,20 @@ void main() {
           isNull);
       expect(
           appRedirect(
+              path: '/admin-totp',
+              signedIn: true,
+              firebaseReady: true,
+              adminBuild: true),
+          '/admin-login');
+      expect(
+          appRedirect(
+              path: '/admin/change-password',
+              signedIn: false,
+              firebaseReady: true,
+              adminBuild: true),
+          '/admin-login');
+      expect(
+          appRedirect(
               path: '/home',
               signedIn: false,
               firebaseReady: true,
@@ -245,16 +256,25 @@ void main() {
           isFalse);
       expect(adminAccessAllowed({'adminRole': 'superAdmin'}, 'settings', true),
           isTrue);
+      expect(adminAccessAllowed({'adminRole': 'support'}, 'account', false),
+          isTrue);
+      expect(adminAccessAllowed({}, 'account', false), isFalse);
     });
 
-    test('step-up token attaches to callable payloads only when held', () {
-      expect(AdminSession.withStepUp({'a': 1}), {'a': 1});
-      AdminSession.storeStepUp(
-          'tok', DateTime.now().add(const Duration(minutes: 5)));
-      expect(AdminSession.hasStepUp, isTrue);
-      expect(AdminSession.withStepUp({'a': 1})['stepUpToken'], 'tok');
+    test('session lock, expiry and sign-out reset clear Admin state', () {
+      AdminSession.role = 'superAdmin';
+      AdminSession.modules = ['settings'];
+      AdminSession.email = 'owner@example.com';
+      AdminSession.markUnlocked();
+      expect(AdminSession.locked, isFalse);
+      expect(AdminSession.expired, isFalse);
       AdminSession.lock();
-      expect(AdminSession.hasStepUp, isFalse);
+      expect(AdminSession.locked, isTrue);
+      AdminSession.signOutReset();
+      expect(AdminSession.role, isNull);
+      expect(AdminSession.modules, isEmpty);
+      expect(AdminSession.email, isNull);
+      expect(AdminSession.expired, isTrue);
     });
 
     test('plain callable errors are English with a Code line', () {
@@ -302,7 +322,7 @@ void main() {
   });
 
   group('admin auth screens', () {
-    testWidgets('login renders; no claim shows denial + owner setup',
+    testWidgets('login renders; no claim shows access denied, no owner setup',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(_loginApp(_FakeGateway(claims: {})));
@@ -314,113 +334,220 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Admin login'));
       await tester.pumpAndSettle();
       expect(find.text('No Admin access'), findsOneWidget);
-      expect(find.text('Run Owner setup'), findsOneWidget);
+      expect(find.textContaining('Access denied'), findsOneWidget);
+      expect(find.textContaining('Owner setup'), findsNothing);
       expect(find.text('dashboard stub'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('claim + TOTP: code step, wrong code, then dashboard',
+    testWidgets('claim opens dashboard with password only, no code step',
         (tester) async {
       _phoneSize(tester);
-      final gateway = _FakeGateway(
-          claims: {'adminRole': 'superAdmin', 'adminModules': <String>[]});
+      final gateway = _FakeGateway(claims: {
+        'adminRole': 'superAdmin',
+        'adminModules': ['users', 'settings']
+      });
       await tester.pumpWidget(_loginApp(gateway));
       await tester.pumpAndSettle();
       await tester.enterText(
           find.byType(TextFormField).at(0), 'owner@example.com');
       await tester.enterText(find.byType(TextFormField).at(1), 'password123');
       await tester.tap(find.widgetWithText(FilledButton, 'Admin login'));
-      await tester.pumpAndSettle();
-      expect(find.text('Authenticator code'), findsOneWidget);
-      expect(find.textContaining('Backup codes remaining: 7'), findsOneWidget);
-      await tester.enterText(find.byType(TextFormField).first, '000000');
-      await tester
-          .tap(find.widgetWithText(FilledButton, 'Verify and open dashboard'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Incorrect code'), findsOneWidget);
-      await tester.enterText(find.byType(TextFormField).first, '123456');
-      await tester
-          .tap(find.widgetWithText(FilledButton, 'Verify and open dashboard'));
       await tester.pumpAndSettle();
       expect(find.text('dashboard stub'), findsOneWidget);
-      expect(AdminSession.hasStepUp, isTrue);
+      expect(find.text('Authenticator code'), findsNothing);
+      expect(gateway.calls, isEmpty);
       expect(AdminSession.locked, isFalse);
+      expect(AdminSession.role, 'superAdmin');
+      expect(AdminSession.modules, ['users', 'settings']);
     });
 
-    testWidgets('claim without TOTP goes to enrollment', (tester) async {
+    test('password change validation is strong and exact', () {
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: '',
+              newPassword: 'newpass123',
+              confirmPassword: 'newpass123'),
+          contains('current'));
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'short1',
+              confirmPassword: 'short1'),
+          contains('10'));
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'onlyletters',
+              confirmPassword: 'onlyletters'),
+          contains('letters and numbers'));
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'oldpass123',
+              confirmPassword: 'oldpass123'),
+          contains('different'));
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'newpass123',
+              confirmPassword: 'newpass124'),
+          contains('do not match'));
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'newpass123',
+              confirmPassword: 'newpass123'),
+          isNull);
+    });
+
+    Widget changePasswordApp(_FakeGateway gateway,
+            {Map<String, dynamic>? claims = const {
+              'adminRole': 'superAdmin'
+            }}) =>
+        ProviderScope(
+          overrides: [
+            adminClaimsProvider.overrideWith((ref) async => claims),
+          ],
+          child: MaterialApp(home: AdminChangePasswordScreen(gateway: gateway)),
+        );
+
+    testWidgets('change password reauthenticates and updates', (tester) async {
       _phoneSize(tester);
-      final gateway = _FakeGateway(
-          claims: {'adminRole': 'superAdmin'}, totpEnrolled: false);
-      await tester.pumpWidget(_loginApp(gateway));
+      final gateway = _FakeGateway(claims: {'adminRole': 'superAdmin'});
+      await tester.pumpWidget(changePasswordApp(gateway));
       await tester.pumpAndSettle();
-      await tester.enterText(
-          find.byType(TextFormField).at(0), 'owner@example.com');
-      await tester.enterText(find.byType(TextFormField).at(1), 'password123');
-      await tester.tap(find.widgetWithText(FilledButton, 'Admin login'));
+      await tester.enterText(find.byType(TextFormField).at(0), 'oldpass123');
+      await tester.enterText(find.byType(TextFormField).at(1), 'newpass123');
+      await tester.enterText(find.byType(TextFormField).at(2), 'newpass123');
+      await tester.tap(find.widgetWithText(FilledButton, 'Change password'));
       await tester.pumpAndSettle();
-      expect(find.text('enroll stub'), findsOneWidget);
+      expect(gateway.calls, ['changePassword']);
+      expect(gateway.changedFrom, 'oldpass123');
+      expect(gateway.changedTo, 'newpass123');
+      expect(find.text('Admin password changed successfully.'), findsWidgets);
     });
 
-    testWidgets('owner setup: wrong code is a plain error, no code shown',
+    testWidgets('change password wrong current password shows error',
         (tester) async {
       _phoneSize(tester);
       final gateway = _FakeGateway(
-          claims: {},
-          claimError:
-              AdminCallException('permission-denied', 'server says no'));
-      await tester.pumpWidget(ProviderScope(
-          child: MaterialApp(home: OwnerSetupScreen(gateway: gateway))));
+        claims: {'adminRole': 'superAdmin'},
+        changePasswordError: FirebaseAuthException(code: 'invalid-credential'),
+      );
+      await tester.pumpWidget(changePasswordApp(gateway));
       await tester.pumpAndSettle();
-      expect(find.textContaining('one-time'), findsWidgets);
-      await tester.enterText(
-          find.byType(TextFormField).at(0), 'owner@example.com');
-      await tester.enterText(find.byType(TextFormField).at(1), 'password123');
-      await tester.enterText(find.byType(TextFormField).at(2), 'password123');
-      await tester.enterText(find.byType(TextFormField).at(3), 'wrong-code');
-      await tester
-          .ensureVisible(find.widgetWithText(FilledButton, 'Claim SuperAdmin'));
-      await tester.tap(find.widgetWithText(FilledButton, 'Claim SuperAdmin'));
+      await tester.enterText(find.byType(TextFormField).at(0), 'wrongpass123');
+      await tester.enterText(find.byType(TextFormField).at(1), 'newpass123');
+      await tester.enterText(find.byType(TextFormField).at(2), 'newpass123');
+      await tester.tap(find.widgetWithText(FilledButton, 'Change password'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Wrong setup code'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expect(find.text('Admin password changed successfully.'), findsNothing);
+      expect(
+          find.textContaining('Current password is incorrect'), findsOneWidget);
     });
 
-    testWidgets('TOTP enroll demo state is labelled and confirm disabled',
+    testWidgets('change password expired session asks sign-in again',
         (tester) async {
       _phoneSize(tester);
-      await tester.pumpWidget(
-          const ProviderScope(child: MaterialApp(home: TotpEnrollScreen())));
+      final gateway = _FakeGateway(
+        claims: {'adminRole': 'superAdmin'},
+        changePasswordError:
+            FirebaseAuthException(code: 'requires-recent-login'),
+      );
+      await tester.pumpWidget(changePasswordApp(gateway));
       await tester.pumpAndSettle();
-      expect(find.text('Set up your authenticator'), findsOneWidget);
-      expect(find.text('Demo'), findsWidgets);
-      expect(find.textContaining('DEMO'), findsWidgets);
-      final button = tester.widget<FilledButton>(find.widgetWithText(
-          FilledButton, 'Demo — confirmation will work after server setup'));
-      expect(button.onPressed, isNull);
-      expect(tester.takeException(), isNull);
+      await tester.enterText(find.byType(TextFormField).at(0), 'oldpass123');
+      await tester.enterText(find.byType(TextFormField).at(1), 'newpass123');
+      await tester.enterText(find.byType(TextFormField).at(2), 'newpass123');
+      await tester.tap(find.widgetWithText(FilledButton, 'Change password'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('session has expired'), findsOneWidget);
     });
 
-    testWidgets('public Welcome has no Admin entry', (tester) async {
+    testWidgets('change password denied without Admin claims', (tester) async {
+      _phoneSize(tester);
+      final gateway = _FakeGateway(claims: {});
+      await tester.pumpWidget(changePasswordApp(gateway, claims: {}));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('does not have Admin access'), findsOneWidget);
+      expect(find.text('Change password'), findsNothing);
+    });
+
+    testWidgets('logout clears gateway session and Admin state',
+        (tester) async {
+      final gateway = _FakeGateway(claims: {'adminRole': 'superAdmin'});
+      AdminSession.role = 'superAdmin';
+      AdminSession.markUnlocked();
+      await gateway.signOut();
+      AdminSession.signOutReset();
+      expect(gateway.calls, ['signOut']);
+      expect(gateway.claims, isNull);
+      expect(AdminSession.locked, isTrue);
+      expect(AdminSession.role, isNull);
+    });
+
+    test('module aliases map claim modules to gated screens', () {
+      final claims = {
+        'adminRole': 'operations',
+        'adminModules': ['analytics', 'workers', 'requests', 'moderation']
+      };
+      expect(adminAccessAllowed(claims, 'dashboard', false), isTrue);
+      expect(adminAccessAllowed(claims, 'approvals', false), isTrue);
+      expect(adminAccessAllowed(claims, 'bookings', false), isTrue);
+      expect(adminAccessAllowed(claims, 'payments', false), isFalse);
+      expect(adminAccessAllowed({'adminModules': ['users']}, 'users', false),
+          isFalse);
+    });
+
+    testWidgets('Welcome has accessible Admin entry', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: WelcomeScreen())));
       await tester.pumpAndSettle();
-      expect(find.text('Admin login'), findsNothing);
+      expect(find.text('Admin login'), findsOneWidget);
     });
   });
 
-  group('dashboard + modules at 360x740 (demo)', () {
-    testWidgets('dashboard demo KPIs, charts, fees render, no overflow',
+  group('dashboard + modules at 360x740 (live data only)', () {
+    // Isolated fixture standing in for one live Firestore aggregate;
+    // production has no sample dashboard instance.
+    const fixture = AdminDashboardData(
+      totalUsers: 128,
+      customers: 90,
+      workers: 38,
+      pendingApprovals: 3,
+      pendingPayments: 2,
+      openRequests: 7,
+      activeBookings: 4,
+      completedJobs: 51,
+      feesCollected: 16000,
+      openDisputes: 1,
+      openTickets: 2,
+      requestsLast7Days: [
+        ('Mon', 2),
+        ('Tue', 3),
+        ('Wed', 1),
+        ('Thu', 4),
+        ('Fri', 5),
+        ('Sat', 2),
+        ('Sun', 3),
+      ],
+      requestsByCategory: [('Electrician', 9), ('Plumber', 6)],
+      activity: [('Worker approved', 'admin@example.com')],
+    );
+
+    testWidgets('dashboard KPIs, charts, fees render, no overflow',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(body: AdminDashboardBody(data: AdminDashboardData.demo)),
+        home: Scaffold(body: AdminDashboardBody(data: fixture)),
       ));
       await tester.pumpAndSettle();
       expect(find.text('Total users'), findsOneWidget);
       expect(find.text('128'), findsOneWidget);
       expect(find.text('Pending approvals'), findsOneWidget);
-      expect(find.text('Demo'), findsWidgets);
+      expect(find.text('Demo'), findsNothing);
       await tester.scrollUntilVisible(
           find.text('Registration fees collected'), 200,
           scrollable: find.byType(Scrollable).first);
@@ -428,53 +555,93 @@ void main() {
       await tester.scrollUntilVisible(find.text('Requests — last 7 days'), 200,
           scrollable: find.byType(Scrollable).first);
       expect(find.text('Requests by category'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Recent activity'), 200,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text('Worker approved'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('approvals demo renders and approve removes locally',
+    testWidgets('empty live backend: real zeros and empty states',
         (tester) async {
+      _phoneSize(tester);
+      const empty = AdminDashboardData(
+        totalUsers: 0,
+        customers: 0,
+        workers: 0,
+        pendingApprovals: 0,
+        pendingPayments: 0,
+        openRequests: 0,
+        activeBookings: 0,
+        completedJobs: 0,
+        feesCollected: 0,
+        requestsLast7Days: [
+          ('Mon', 0),
+          ('Tue', 0),
+          ('Wed', 0),
+          ('Thu', 0),
+          ('Fri', 0),
+          ('Sat', 0),
+          ('Sun', 0),
+        ],
+        requestsByCategory: [],
+        activity: [],
+      );
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(body: AdminDashboardBody(data: empty)),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Total users'), findsOneWidget);
+      expect(find.text('0'), findsWidgets);
+      expect(find.text('128'), findsNothing);
+      await tester.scrollUntilVisible(find.text('No category data yet.'), 200,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text('No category data yet.'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('No activity yet.'), 200,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text('No activity yet.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'approvals without backend: unavailable error, '
+        'no sample queue', (tester) async {
+      _phoneSize(tester);
+      await tester.pumpWidget(_adminApp(const AdminApprovalsScreen()));
+      await tester.pumpAndSettle();
+      expect(find.text('Admin backend not configured'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Bilal Hussain'), findsNothing);
+      expect(find.text('Approve anyway'), findsNothing);
+      expect(find.text('Demo'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'payments without backend: unavailable error, '
+        'no sample queue', (tester) async {
+      _phoneSize(tester);
+      await tester.pumpWidget(_adminApp(const AdminPaymentsScreen()));
+      await tester.pumpAndSettle();
+      expect(find.text('Admin backend not configured'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.textContaining('EP-88231'), findsNothing);
+      expect(find.text('Verify'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('approvals without admin claims are denied', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(const ProviderScope(
           child: MaterialApp(home: AdminApprovalsScreen())));
       await tester.pumpAndSettle();
-      expect(find.text('Bilal Hussain'), findsOneWidget);
-      expect(find.text('Demo'), findsWidgets);
-      // Bilal's fee is pending, so approval is "Approve anyway"
-      // with a confirmation dialog (v5.1.10).
-      expect(find.text('Pending'), findsWidgets);
-      await tester.scrollUntilVisible(find.text('Approve anyway').first, 120,
-          scrollable: find.byType(Scrollable).first);
-      await tester.ensureVisible(find.text('Approve anyway').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Approve anyway').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Approve anyway?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Approve anyway'));
-      await tester.pumpAndSettle();
+      expect(find.textContaining('does not have Admin access'), findsOneWidget);
       expect(find.text('Bilal Hussain'), findsNothing);
-      expect(find.textContaining('Demo:'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('payments demo renders and verify removes locally',
-        (tester) async {
-      _phoneSize(tester);
-      await tester.pumpWidget(
-          const ProviderScope(child: MaterialApp(home: AdminPaymentsScreen())));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('EP-88231'), findsWidgets);
-      await tester.scrollUntilVisible(find.text('Verify').first, 120,
-          scrollable: find.byType(Scrollable).first);
-      await tester.ensureVisible(find.text('Verify').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Verify').first);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('EP-88231'), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('every admin module renders demo at 360x740, no overflow',
-        (tester) async {
+    testWidgets(
+        'every admin module renders its genuine state at 360x740, '
+        'no overflow', (tester) async {
       _phoneSize(tester);
       const screens = <String, Widget>{
         'dashboard': AdminDashboardScreen(),
@@ -496,11 +663,12 @@ void main() {
         'fee settings': AdminSettingsScreen(),
       };
       for (final entry in screens.entries) {
-        await tester
-            .pumpWidget(ProviderScope(child: MaterialApp(home: entry.value)));
+        await tester.pumpWidget(_adminApp(entry.value));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull,
             reason: '${entry.key} overflowed or crashed at 360x740');
+        expect(find.text('Demo'), findsNothing,
+            reason: '${entry.key} must not show sample data');
         // Scroll a little: lazy rows below the fold must also fit.
         final scrollable = find.byType(Scrollable);
         if (scrollable.evaluate().isNotEmpty) {
@@ -512,16 +680,15 @@ void main() {
       }
     });
 
-    testWidgets('support demo renders tickets + moderation links',
+    testWidgets('support without backend: unavailable error, no tickets',
         (tester) async {
       _phoneSize(tester);
-      await tester.pumpWidget(
-          const ProviderScope(child: MaterialApp(home: AdminSupportScreen())));
+      await tester.pumpWidget(_adminApp(const AdminSupportScreen()));
       await tester.pumpAndSettle();
-      expect(find.text('Worker arrived late'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Review moderation'), 200,
-          scrollable: find.byType(Scrollable).first);
-      expect(find.text('Reported chats'), findsOneWidget);
+      expect(find.text('Admin backend not configured'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Worker arrived late'), findsNothing);
+      expect(find.text('Resolve'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

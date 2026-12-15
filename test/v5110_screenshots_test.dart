@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/theme/app_colors.dart';
-import 'package:hunar_near_me/features/admin/admin_core.dart';
 import 'package:hunar_near_me/features/admin/admin_screens.dart';
 import 'package:hunar_near_me/features/profile/profile_screen.dart';
 
@@ -17,7 +17,7 @@ void main() {
 
   setUp(() {
     AdminSession.signOutReset();
-    AdminSession.locked = false;
+    AdminSession.markUnlocked();
   });
 
   // Golden render of the profile role chip (the live Profile screen
@@ -59,27 +59,41 @@ void main() {
         matchesGoldenFile('goldens/v5110_admin_profile_chip_360.png'));
   });
 
-  testWidgets('v5.1.10 screenshots 360x740 admin approvals fee status',
+  testWidgets(
+      'v5.1.10 screenshots 360x740 admin approvals backend unavailable',
       (tester) async {
     _phoneSize(tester);
-    await tester.pumpWidget(const ProviderScope(
-        child: MaterialApp(home: AdminApprovalsScreen())));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        adminClaimsProvider
+            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+      ],
+      child: const MaterialApp(home: AdminApprovalsScreen()),
+    ));
     await tester.pumpAndSettle();
-    expect(find.text('Registration fee:'), findsWidgets);
-    expect(find.text('Approve anyway'), findsWidgets);
+    expect(find.text('Admin backend not configured'), findsOneWidget);
+    expect(find.text('Registration fee:'), findsNothing);
+    expect(find.text('Approve anyway'), findsNothing);
     expect(tester.takeException(), isNull);
     await expectLater(find.byType(AdminApprovalsScreen),
         matchesGoldenFile('goldens/v5110_admin_approvals_fee_360.png'));
   });
 
-  testWidgets('v5.1.10 screenshots 360x740 admin fee review payments',
+  testWidgets(
+      'v5.1.10 screenshots 360x740 admin fee review backend unavailable',
       (tester) async {
     _phoneSize(tester);
-    await tester.pumpWidget(
-        const ProviderScope(child: MaterialApp(home: AdminPaymentsScreen())));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        adminClaimsProvider
+            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+      ],
+      child: const MaterialApp(home: AdminPaymentsScreen()),
+    ));
     await tester.pumpAndSettle();
-    expect(find.text('Registration fee:'), findsWidgets);
-    expect(find.text('Pending'), findsWidgets);
+    expect(find.text('Admin backend not configured'), findsOneWidget);
+    expect(find.text('Registration fee:'), findsNothing);
+    expect(find.text('Pending'), findsNothing);
     expect(tester.takeException(), isNull);
     await expectLater(find.byType(AdminPaymentsScreen),
         matchesGoldenFile('goldens/v5110_admin_fee_review_360.png'));

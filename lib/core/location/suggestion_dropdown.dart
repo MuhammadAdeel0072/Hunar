@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
-import '../data/categories.dart';
 import '../theme/app_colors.dart';
 import '../widgets/states.dart';
 import 'place_suggestions.dart';
@@ -9,10 +8,14 @@ import 'place_suggestions.dart';
 /// Google-Maps-style suggestion dropdown shown directly under the floating
 /// search pill (v5.1.1).
 ///
-/// - Empty query: "Use my current location", saved/popular areas, recents.
+/// - Empty query: "Use my current location", the user's recents, and
+///   caller-supplied [SuggestionDropdown.popularAreas] only (e.g. the
+///   admin-configured `settings/popularAreas`); there is no hardcoded
+///   "popular" list, so nothing is presented as popular by default.
 /// - Typing (>=3 chars): debounced Nominatim place rows (pin icon, bold
 ///   name, grey address, distance right) plus visually distinct service
-///   rows when the text matches a category (e.g. "electrician").
+///   rows when the text matches a caller-supplied live category
+///   ([SuggestionDropdown.serviceCategories]); no bundled categories.
 /// - No results / offline: one plain row; manual pin drop always works.
 class SuggestionDropdown extends StatefulWidget {
   const SuggestionDropdown({
@@ -23,13 +26,8 @@ class SuggestionDropdown extends StatefulWidget {
     required this.onCurrentLocation,
     this.onService,
     this.service,
-    this.popularAreas = const {
-      'Johar Town, Lahore': LatLng(31.4697, 74.2728),
-      'Gulberg, Lahore': LatLng(31.5204, 74.3587),
-      'DHA, Lahore': LatLng(31.4800, 74.4000),
-      'F-7, Islamabad': LatLng(33.7215, 73.0540),
-      'Clifton, Karachi': LatLng(24.8138, 67.0300),
-    },
+    this.popularAreas = const {},
+    this.serviceCategories = const [],
   });
 
   final String query;
@@ -40,7 +38,14 @@ class SuggestionDropdown extends StatefulWidget {
 
   /// Injectable for tests (mock HTTP; never hammer the live API in tests).
   final PlaceSuggestionService? service;
+
+  /// Admin-configured shortcut areas supplied by the caller; empty by
+  /// default, in which case no "Popular area" rows are shown.
   final Map<String, LatLng> popularAreas;
+
+  /// Live category names supplied by the caller for service rows;
+  /// empty by default, in which case no service rows are shown.
+  final List<String> serviceCategories;
 
   @override
   State<SuggestionDropdown> createState() => _SuggestionDropdownState();
@@ -116,9 +121,8 @@ class _SuggestionDropdownState extends State<SuggestionDropdown> {
   List<String> get _serviceMatches {
     final q = widget.query.trim().toLowerCase();
     if (q.length < 3 || widget.onService == null) return const [];
-    return fallbackCategories
-        .where((c) => c.name != 'More' && c.name.toLowerCase().contains(q))
-        .map((c) => c.name)
+    return widget.serviceCategories
+        .where((name) => name != 'More' && name.toLowerCase().contains(q))
         .toList();
   }
 

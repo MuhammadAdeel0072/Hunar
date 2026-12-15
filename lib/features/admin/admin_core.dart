@@ -21,9 +21,9 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 
-/// Shared admin plumbing (v5.1.2): session lock, role gate, step-up
-/// (password + TOTP), callable wrapper and the small shared widgets
-/// every admin module uses.
+/// Shared admin plumbing: session lock, role gate, password
+/// reauthentication for sensitive actions, callable wrapper and the
+/// small shared widgets every admin module uses.
 ///
 /// This file is only reachable from the private Admin build
 /// (`--dart-define=ADMIN_BUILD=true`); in the public build every
@@ -34,21 +34,12 @@ bool get adminBackendReady => Firebase.apps.isNotEmpty;
 
 /// Admin session state (SRS FR-ADM-M7): locks after 30 minutes of
 /// inactivity and whenever the app goes to the background. Unlocking
-/// needs the admin password again, plus a TOTP code when the account
-/// has an authenticator enrolled. The step-up token issued by
-/// `adminTotpVerify` lives only in memory and is attached to
-/// sensitive callable payloads while it is valid.
+/// and sensitive actions require the Admin password again.
+/// Authorization itself comes from Firebase custom claims
+/// (`adminRole`/`adminModules`), enforced again by Firestore rules.
 class AdminSession {
   static DateTime? _lastActivity;
   static bool locked = true;
-
-  /// Step-up token from adminTotpVerify (memory only, never stored).
-  static String? stepUpToken;
-  static DateTime? stepUpExpiresAt;
-
-  /// Null = not checked yet this session.
-  static bool? totpEnrolled;
-  static int? backupCodesRemaining;
 
   /// Cached from the ID-token claims by AdminGate / admin login.
   static String? role;
@@ -61,17 +52,6 @@ class AdminSession {
       _lastActivity == null ||
       DateTime.now().difference(_lastActivity!) > const Duration(minutes: 30);
 
-  static bool get hasStepUp =>
-      stepUpToken != null &&
-      (stepUpExpiresAt == null || DateTime.now().isBefore(stepUpExpiresAt!));
-
-  static void storeStepUp(String? token, Object? expiresAt) {
-    if (token == null || token.isEmpty) return;
-    stepUpToken = token;
-    stepUpExpiresAt = parseAdminDate(expiresAt) ??
-        DateTime.now().add(const Duration(minutes: 10));
-  }
-
   static void markUnlocked() {
     locked = false;
     touch();
@@ -79,28 +59,15 @@ class AdminSession {
 
   static void lock() {
     locked = true;
-    stepUpToken = null;
-    stepUpExpiresAt = null;
   }
 
   static void signOutReset() {
     lock();
-    totpEnrolled = null;
-    backupCodesRemaining = null;
     role = null;
     modules = const [];
     email = null;
     _lastActivity = null;
   }
-
-  /// Adds the step-up token to a callable payload when we hold a
-  /// valid one. The server only requires it from TOTP-enrolled
-  /// admins, so sending it whenever available is always safe.
-  static Map<String, dynamic> withStepUp(Map<String, dynamic> data) => {
-        ...data,
-        if (hasStepUp && !data.containsKey('stepUpToken'))
-          'stepUpToken': stepUpToken,
-      };
 }
 
 DateTime? parseAdminDate(Object? v) {
@@ -226,8 +193,9 @@ Object? _deepConvert(Object? v) {
   return v;
 }
 
-/// Calls a Cloud Function with the step-up token attached when held.
-/// Throws [AdminCallException] with a plain message on failure.
+/// Calls a Cloud Function. Admin authorization is carried by the
+/// Firebase ID token custom claims. Throws [AdminCallException]
+/// with a plain message on failure.
 Future<Map<String, dynamic>> adminCallable(
     String name, Map<String, dynamic> data) async {
   if (!adminBackendReady) {
@@ -235,9 +203,8 @@ Future<Map<String, dynamic>> adminCallable(
         'unavailable', plainCallableError('unavailable', null));
   }
   try {
-    final result = await FirebaseFunctions.instance
-        .httpsCallable(name)
-        .call(AdminSession.withStepUp(data));
+    final result =
+        await FirebaseFunctions.instance.httpsCallable(name).call(data);
     return _asStringMap(result.data);
   } on FirebaseFunctionsException catch (e) {
     throw AdminCallException(e.code, plainCallableError(e.code, e.message));
@@ -267,8 +234,8 @@ const adminDirectActions = {
 /// direct path cannot do everything the function would (for example
 /// disabling an Auth sign-in). Throws [AdminCallException] with a
 /// plain message on refusal. Only call this when the callable is
-/// missing/unreachable — never to bypass a permission or step-up
-/// refusal from a deployed function.
+/// missing/unreachable — never to bypass a permission refusal from
+/// a deployed function.
 Future<Map<String, dynamic>> adminDirectAction(
     String fn, Map<String, dynamic> data) async {
   final db = FirebaseFirestore.instance;
@@ -552,8 +519,7 @@ Future<Map<String, dynamic>> adminDirectAction(
 
 /// Callable first; when the function is not deployed (Spark plan)
 /// the same action runs as a direct rules-gated Firestore write.
-/// A permission/step-up refusal from a deployed function is never
-/// bypassed.
+/// A permission refusal from a deployed function is never bypassed.
 Future<Map<String, dynamic>> adminCallableOrDirect(
     String fn, Map<String, dynamic> data) async {
   try {
@@ -597,10 +563,15 @@ Future<bool> adminCall(
 // ------------------------------------------------------------ step-up
 
 /// Password step-up: re-enter the admin password (SRS FR-SENS-02).
-/// In demo mode (no Firebase) there is nothing real to protect, so
-/// demo actions are not blocked behind a password that cannot exist.
+/// Without a configured Firebase backend there is no admin session to
+/// verify against, so this fails closed instead of waving actions
+/// through.
 Future<bool> stepUp(BuildContext context) async {
-  if (!adminBackendReady) return true;
+  if (!adminBackendReady) {
+    adminSnack(context,
+        'Admin backend is not configured. Sign-in verification is unavailable.');
+    return false;
+  }
   final user = FirebaseAuth.instance.currentUser;
   if (user == null || user.email == null) return false;
   final c = TextEditingController();
@@ -638,127 +609,23 @@ Future<bool> stepUp(BuildContext context) async {
   }
 }
 
-/// Asks for a 6-digit authenticator code (or a backup code).
-Future<String?> promptTotpCode(BuildContext context,
-    {String title = 'Authenticator code'}) async {
-  final c = TextEditingController();
-  final remaining = AdminSession.backupCodesRemaining;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text(
-            'Enter the 6-digit code from your authenticator app. A backup code also works.',
-            style: TextStyle(fontSize: 13)),
-        const SizedBox(height: 12),
-        TextField(
-          controller: c,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-              labelText: '6-digit code', hintText: '123456'),
-        ),
-        if (remaining != null) ...[
-          const SizedBox(height: 8),
-          Text('Backup codes remaining: $remaining',
-              style: const TextStyle(
-                  fontSize: 12, color: AppColors.textSecondary)),
-        ],
-      ]),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel')),
-        FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Verify')),
-      ],
-    ),
-  );
-  if (ok != true) return null;
-  final code = c.text.trim().replaceAll(' ', '');
-  return code.isEmpty ? null : code;
-}
+/// Sensitive actions always reauthenticate with the Admin password.
+/// This is Spark-compatible and never depends on deployed Cloud
+/// Functions. Firestore rules/custom claims remain the authority.
+Future<bool> ensureStepUp(BuildContext context) => stepUp(context);
 
-/// Verifies a TOTP code with the server and stores the step-up token.
-Future<bool> verifyTotpCode(BuildContext context, String code) async {
-  try {
-    final res = await adminCallable('adminTotpVerify', {'code': code});
-    if (res['ok'] == true) {
-      AdminSession.storeStepUp(res['stepUpToken'] as String?, res['expiresAt']);
-      AdminSession.totpEnrolled = true;
-      return true;
-    }
-    if (context.mounted) {
-      adminSnack(context, 'Incorrect code. Wait for a new code and try again.');
-    }
-    return false;
-  } on AdminCallException catch (e) {
-    if (context.mounted) adminSnack(context, e.message);
-    return false;
-  }
-}
-
-/// Makes sure a sensitive action is allowed right now: a live step-up
-/// token passes silently; otherwise TOTP (when enrolled) or the admin
-/// password is asked again.
-Future<bool> ensureStepUp(BuildContext context) async {
-  if (!adminBackendReady) return true;
-  if (AdminSession.hasStepUp) {
-    AdminSession.touch();
-    return true;
-  }
-  if (AdminSession.totpEnrolled == true) {
-    final code = await promptTotpCode(context, title: 'Confirm with code');
-    if (code == null || !context.mounted) return false;
-    return verifyTotpCode(context, code);
-  }
-  return stepUp(context);
-}
-
-/// Full unlock: admin password, then TOTP when enrolled. When the
-/// TOTP functions are not deployed yet (not-found / unavailable) the
-/// owner is told plainly and password-only unlock is allowed for now,
-/// so a missing deploy can never lock the owner out of his own app;
-/// every other failure keeps the lock on.
+/// Unlocks Admin mode after password reauthentication. The account
+/// must already have passed AdminGate custom-claim authorization.
 Future<bool> unlockAdmin(BuildContext context) async {
   if (!adminBackendReady) {
-    AdminSession.markUnlocked();
-    return true;
-  }
-  if (!await stepUp(context) || !context.mounted) return false;
-  try {
-    final status = await adminCallable('adminTotpStatus', const {});
-    AdminSession.totpEnrolled = status['enrolled'] == true;
-    AdminSession.backupCodesRemaining =
-        (status['backupCodesRemaining'] as num?)?.toInt();
-    if (AdminSession.totpEnrolled != true) {
-      AdminSession.markUnlocked();
-      await auditAdmin('admin_mode_open');
-      return true;
-    }
-    if (!context.mounted) return false;
-    final code = await promptTotpCode(context);
-    if (code == null || !context.mounted) return false;
-    if (!await verifyTotpCode(context, code)) return false;
-    AdminSession.markUnlocked();
-    await auditAdmin('admin_mode_open');
-    return true;
-  } on AdminCallException catch (e) {
-    if (e.code == 'not-found' || e.code == 'unavailable') {
-      if (context.mounted) {
-        adminSnack(
-            context,
-            'The authenticator server is not ready yet, so the dashboard is opening with your password only. '
-            'A code will also be required once the functions are deployed.');
-      }
-      AdminSession.markUnlocked();
-      return true;
-    }
-    if (context.mounted) adminSnack(context, e.message);
+    adminSnack(context,
+        'Firebase is not configured, so Admin mode cannot be unlocked.');
     return false;
   }
+  if (!await stepUp(context) || !context.mounted) return false;
+  AdminSession.markUnlocked();
+  await auditAdmin('admin_mode_open');
+  return true;
 }
 
 Future<String?> promptReason(BuildContext context,
@@ -829,17 +696,26 @@ bool adminAccessAllowed(
     Map<String, dynamic>? claims, String module, bool superAdminOnly) {
   final role = claims?['adminRole'] as String?;
   if (role == null) return false;
+  // Every authenticated Admin may manage their own account password;
+  // this grants no module/data access by itself.
+  if (module == 'account') return true;
   if (role == 'superAdmin') return true;
   if (superAdminOnly) return false;
   final mods = claims?['adminModules'];
-  return mods is List && mods.contains(module);
+  if (mods is! List) return false;
+  const aliases = {
+    'dashboard': 'analytics',
+    'approvals': 'workers',
+    'bookings': 'requests',
+    'customers': 'users',
+  };
+  return mods.contains(module) || mods.contains(aliases[module]);
 }
 
 /// Role gate. The real protection is on the server (Cloud Functions +
 /// Firestore rules); this only hides screens the account may not open
-/// (SRS FR-ADM-M1, M3). With no Firebase backend at all it opens in
-/// clearly-labelled demo mode so the owner can preview the dashboard
-/// before setup — demo data only, nothing real is reachable.
+/// (SRS FR-ADM-M1, M3). Access requires real admin claims on the
+/// signed-in account; there is no preview bypass.
 class AdminGate extends ConsumerWidget {
   const AdminGate(
       {super.key,
@@ -861,11 +737,6 @@ class AdminGate extends ConsumerWidget {
             const Scaffold(body: Center(child: CircularProgressIndicator())),
         error: (_, __) => const _AdminDenied(),
         data: (claims) {
-          if (claims == null && !adminBackendReady) {
-            AdminSession.role = 'superAdmin';
-            AdminSession.modules = const ['demo'];
-            return SecureScreen(child: Builder(builder: builder));
-          }
           if (!adminAccessAllowed(claims, module, superAdminOnly)) {
             return const _AdminDenied();
           }
@@ -898,8 +769,8 @@ class _AdminDenied extends StatelessWidget {
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               const Text(
-                  'This account has no admin role. Sign in with your admin email, '
-                  'or run Owner setup if this is the first time.',
+                  'Access denied. Sign in with an account that has Admin '
+                  'custom claims assigned by the platform owner.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),
@@ -940,17 +811,13 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _ch.invokeMethod('enable').catchError((_) {});
-    if (!adminBackendReady) {
-      // Demo preview: nothing real to lock.
-      AdminSession.locked = false;
-    } else if (AdminSession.expired) {
+    if (AdminSession.expired) {
       AdminSession.lock();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!adminBackendReady) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       AdminSession.lock();
@@ -967,7 +834,7 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (adminBackendReady && AdminSession.locked) {
+    if (AdminSession.locked) {
       return Scaffold(
         appBar: AppBar(title: const Text('Admin mode locked')),
         body: Center(
@@ -982,7 +849,7 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
               const SizedBox(height: 6),
               const Text(
                   'Confirm it is you to open Admin mode. '
-                  'You will need your password and, if an authenticator is set up, a code as well.',
+                  'You will need your Admin password.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),
@@ -1400,15 +1267,57 @@ class AdminContactLine extends StatelessWidget {
   }
 }
 
-/// Title row for a demo item: name + Demo badge, never overflowing.
-Widget adminDemoTitle(String title) => Row(children: [
-      Expanded(
-          child: Text(title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700))),
-      const Padding(padding: EdgeInsets.only(left: 6), child: DemoBadge()),
-    ]);
+/// One Firestore document as a plain map (with its `id` merged in),
+/// the row shape every admin list renders.
+typedef AdminRow = Map<String, dynamic>;
+
+/// Genuine load-failure state for an admin module: plain message,
+/// the real error code when known, and a Retry action. Shown instead
+/// of any placeholder content when a stream/query fails or the
+/// backend is not configured.
+class AdminLoadError extends StatelessWidget {
+  const AdminLoadError({
+    super.key,
+    this.title = 'Could not load',
+    this.message,
+    this.error,
+    this.onRetry,
+  });
+  final String title;
+  final String? message;
+  final Object? error;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => FriendlyEmpty(
+        icon: Icons.cloud_off_outlined,
+        title: title,
+        subtitle: [
+          message ??
+              'This data could not be loaded from the server. '
+                  'Check your connection and try again.',
+          if (error != null) describeLoadError(error!),
+        ].join('\n'),
+        actionLabel: onRetry == null ? null : 'Retry',
+        onAction: onRetry,
+      );
+}
+
+/// State shown when Firebase is not configured in this build, so no
+/// real admin data can be read at all.
+class AdminBackendUnavailable extends StatelessWidget {
+  const AdminBackendUnavailable({super.key, this.onRetry});
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => AdminLoadError(
+        title: 'Admin backend not configured',
+        message: 'Firebase is not configured in this build, so live '
+            'admin data cannot be loaded. Complete server setup and '
+            'sign in with an admin account.',
+        onRetry: onRetry,
+      );
+}
 
 /// Module list tile used on Dashboard quick actions and More.
 class AdminModuleTile extends StatelessWidget {
@@ -1450,7 +1359,7 @@ String adminRoleLabel(String? role) => switch (role) {
 /// Registration-fee state for one worker, always visible to the
 /// admin: Paid / Pending / Unpaid / Payment rejected / Fee waived,
 /// with amount, method, reference and date when a payment exists.
-/// Simulated/demo payments are labelled simulated.
+/// Payments the server flags as simulated are labelled as such.
 class AdminFeeStatusLine extends StatelessWidget {
   const AdminFeeStatusLine({super.key, required this.worker, this.payment});
   final Map<String, dynamic> worker;
@@ -1536,9 +1445,35 @@ class AdminWorkerFeeLine extends StatelessWidget {
       );
 }
 
+/// Module claim names an admin account can be granted (set by
+/// Cloud Functions as `adminModules`).
+const adminModuleNames = [
+  'dashboard',
+  'approvals',
+  'payments',
+  'users',
+  'workers',
+  'requests',
+  'bookings',
+  'categories',
+  'locations',
+  'support',
+  'announcements',
+  'analytics',
+  'settings',
+];
+
+/// Admin role claim values (`adminRole`).
+const adminRoleNames = [
+  'superAdmin',
+  'operations',
+  'paymentsReviewer',
+  'support',
+  'analyst',
+];
+
 /// Whether the signed-in admin may open [module] (for menus).
 bool adminCan(String module, {bool superOnly = false}) {
-  if (!adminBackendReady) return true; // demo preview shows everything
   if (AdminSession.role == 'superAdmin') return true;
   if (superOnly) return false;
   // Claim module names (set by Cloud Functions) and menu names for

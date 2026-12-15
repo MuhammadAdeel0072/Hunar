@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:hunar_near_me/core/demo/demo_store.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/theme/app_theme.dart';
 import 'package:hunar_near_me/features/admin/admin_screens.dart';
 import 'package:hunar_near_me/features/home/home_screens.dart';
@@ -20,7 +20,35 @@ void _phoneSize(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-Widget _app(Widget home) => ProviderScope(
+/// Decode the logo + category icons before the golden capture so the
+/// image does not depend on asset-cache state / host speed (the same
+/// screen rendered with blank icon boxes when captured uncached).
+Future<void> _precacheHomeAssets(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    final context = tester.element(find.byType(MaterialApp));
+    for (final asset in const [
+      'assets/logo/hunar_logo.png',
+      'assets/images/cat_electrician.png',
+      'assets/images/cat_plumber.png',
+      'assets/images/cat_acrepair.png',
+      'assets/images/cat_mechanic.png',
+      'assets/images/cat_painter.png',
+      'assets/images/cat_carpenter.png',
+      'assets/images/cat_cleaning.png',
+      'assets/images/cat_tutor.png',
+    ]) {
+      await precacheImage(AssetImage(asset), context);
+    }
+  });
+  await tester.pump();
+}
+
+Widget _app(Widget home, {bool admin = false}) => ProviderScope(
+      overrides: [
+        if (admin)
+          adminClaimsProvider
+              .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+      ],
       child: MaterialApp(theme: buildTheme(), home: home),
     );
 
@@ -29,7 +57,8 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    await DemoStore.instance.resetForTest();
+    AdminSession.signOutReset();
+    AdminSession.markUnlocked();
     await LocalProfile.instance.resetForTest();
   });
 
@@ -90,7 +119,9 @@ void main() {
         caseSensitive: false,
       );
       final offenders = <String>[];
-      for (final dir in ['lib/features', 'lib/core', 'lib/screens']) {
+      expect(Directory('lib/screens').existsSync(), isFalse,
+          reason: 'prototype screens must stay removed');
+      for (final dir in ['lib/features', 'lib/core']) {
         for (final entity in Directory(dir).listSync(recursive: true)) {
           if (entity is! File || !entity.path.endsWith('.dart')) continue;
           final lines = entity.readAsLinesSync();
@@ -120,17 +151,18 @@ void main() {
   });
 
   group('polished screens 360x740 (v5.1.6)', () {
-    testWidgets('home with workers', (tester) async {
+    testWidgets('home without backend', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(_app(const HomeScreen()));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await _precacheHomeAssets(tester);
       expect(tester.takeException(), isNull);
       await expectLater(find.byType(HomeScreen),
           matchesGoldenFile('goldens/v516_home_360.png'));
     });
 
-    testWidgets('map with pins', (tester) async {
+    testWidgets('map with no live workers', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(
           _app(const MapSearchScreen(showTiles: false, debugWorkers: [])));
@@ -140,21 +172,23 @@ void main() {
           matchesGoldenFile('goldens/v516_map_360.png'));
     });
 
-    testWidgets('worker profile', (tester) async {
+    testWidgets('worker profile backend unavailable', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(
-          _app(const WorkerProfileScreen(workerId: 'demo_w_bilal')));
+          _app(const WorkerProfileScreen(workerId: 'worker_fixture_1')));
       await tester.pumpAndSettle();
+      expect(find.text('Profile could not be loaded'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await expectLater(find.byType(WorkerProfileScreen),
           matchesGoldenFile('goldens/v516_worker_profile_360.png'));
     });
 
-    testWidgets('chat thread', (tester) async {
+    testWidgets('chat thread backend unavailable', (tester) async {
       _phoneSize(tester);
       await tester
-          .pumpWidget(_app(const ChatRoomScreen(chatId: 'demo_chat_bilal')));
+          .pumpWidget(_app(const ChatRoomScreen(chatId: 'cust1_work9')));
       await tester.pumpAndSettle();
+      expect(find.text('Chat could not be loaded'), findsOneWidget);
       expect(find.byIcon(Icons.arrow_back), findsOneWidget);
       expect(tester.takeException(), isNull);
       await expectLater(find.byType(ChatRoomScreen),
@@ -171,10 +205,12 @@ void main() {
           matchesGoldenFile('goldens/v516_profile_360.png'));
     });
 
-    testWidgets('admin dashboard', (tester) async {
+    testWidgets('admin dashboard backend unavailable', (tester) async {
       _phoneSize(tester);
-      await tester.pumpWidget(_app(const AdminDashboardScreen()));
+      await tester
+          .pumpWidget(_app(const AdminDashboardScreen(), admin: true));
       await tester.pumpAndSettle();
+      expect(find.text('Admin backend not configured'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await expectLater(find.byType(AdminDashboardScreen),
           matchesGoldenFile('goldens/v516_admin_dashboard_360.png'));

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,7 +5,10 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:hunar_near_me/core/demo/demo_store.dart';
+import 'package:hunar_near_me/core/data/bidding_logic.dart';
+import 'package:hunar_near_me/core/data/journey_logic.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
+import 'package:hunar_near_me/core/models/models.dart';
 import 'package:hunar_near_me/core/location/place_suggestions.dart';
 import 'package:hunar_near_me/core/location/suggestion_dropdown.dart';
 import 'package:hunar_near_me/features/home/map_search_screen.dart';
@@ -31,27 +32,66 @@ const _nominatimJson = '''
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() async {
+  setUp(() {
     SharedPreferences.setMockInitialValues({});
-    await DemoStore.instance.resetForTest();
   });
 
-  group('DemoStore persistence', () {
-    test('accepting a demo offer creates a persisted booking', () async {
-      final store = DemoStore.instance;
-      final offer = store.offers().first;
-      final booking = store.acceptOffer(offer);
-      expect(booking.workerName, offer.workerName);
-      expect(store.bookingById(booking.id), isNotNull);
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString('hunar_demo_state_v1');
-      expect(raw, isNotNull);
-      expect(raw, contains(booking.id));
-      // Counter persists too.
-      store.counterOffer(store.offers().last, 400);
-      final reloaded = store.offers().last;
-      expect(reloaded.status, 'countered');
-      expect(reloaded.counterPrice, 400);
+  group('live offer acceptance logic', () {
+    // Isolated fixtures for live offer rows: accepting one offer
+    // creates exactly one booking and closes every other active
+    // bid; a counter-offer is recorded on the offer itself.
+    final offers = <({String id, Map<String, dynamic> data})>[
+      (
+        id: 'req1_worker1',
+        data: {'status': 'pending', 'price': 500, 'workerName': 'Worker One'}
+      ),
+      (
+        id: 'req1_worker2',
+        data: {'status': 'countered', 'price': 600, 'counterPrice': 550}
+      ),
+      (id: 'req1_worker3', data: {'status': 'declined', 'price': 450}),
+    ];
+
+    test('winner selection: one accepted, other active bids closed', () {
+      final plan =
+          winnerSelectionPlan(offers: offers, winnerOfferId: 'req1_worker1');
+      expect(plan, {
+        'req1_worker1': 'accepted',
+        'req1_worker2': 'not_selected',
+      });
+      // Applying the plan leaves no active bid behind.
+      for (final o in offers) {
+        final status = plan[o.id] ?? o.data['status'];
+        expect(bidActive({'status': status}), isFalse, reason: o.id);
+      }
+      expect(
+          () => winnerSelectionPlan(
+              offers: offers, winnerOfferId: 'req1_worker3'),
+          throwsStateError,
+          reason: 'a declined bid can never become the winner');
+    });
+
+    test('booking shape freezes the agreed price, one per request', () {
+      final booking = bookingDocShape(
+        requestId: 'req1',
+        customerId: 'cust1',
+        workerId: 'worker1',
+        workerName: 'Worker One',
+        category: 'Electrician',
+        agreedPrice: agreedBidPrice(offers[1].data),
+        createdAt: 't1',
+        offerId: 'req1_worker2',
+      );
+      // A pending counter-offer never silently becomes the price:
+      // only an explicitly accepted counter does.
+      expect(booking['agreedPrice'], 600);
+      expect(
+          agreedBidPrice(
+              {'price': 600, 'counterPrice': 550, 'counterAccepted': true}),
+          550);
+      expect(booking['status'], 'awaiting_acceptance');
+      expect(bookingDocId('req1'), 'booking_req1');
+      expect(offerDocId('req1', 'worker1'), 'req1_worker1');
     });
   });
 
@@ -129,6 +169,9 @@ void main() {
           onPlace: (_) {},
           onCurrentLocation: () {},
           onService: (s) => servicePicked = s,
+          // Live categories supplied by the caller; there is no
+          // bundled category list behind the dropdown.
+          serviceCategories: const ['Electrician', 'Plumber'],
         ),
       ),
     ));
@@ -155,6 +198,11 @@ void main() {
           centre: const LatLng(31.4697, 74.2728),
           onPlace: (_) {},
           onCurrentLocation: () {},
+          // Admin-configured popular areas supplied by the caller;
+          // nothing is presented as popular by default.
+          popularAreas: const {
+            'Johar Town, Lahore': LatLng(31.4697, 74.2728),
+          },
         ),
       ),
     ));
@@ -166,13 +214,13 @@ void main() {
   });
 
   testWidgets(
-      'Offers screen: backend unavailable -> labelled demo offers, '
-      'accept creates booking', (tester) async {
+      'Offers screen: backend unavailable -> genuine error with retry, '
+      'no sample offers', (tester) async {
     _phoneSize(tester);
     final router = GoRouter(routes: [
       GoRoute(
           path: '/',
-          builder: (_, __) => const OffersScreen(requestId: 'real_req_1')),
+          builder: (_, __) => const OffersScreen(requestId: 'req_fixture_1')),
       GoRoute(
           path: '/booking/:id',
           builder: (_, s) =>
@@ -184,17 +232,17 @@ void main() {
     await tester.pumpWidget(
         ProviderScope(child: MaterialApp.router(routerConfig: router)));
     await tester.pump();
-    expect(find.textContaining('Demo mode'), findsOneWidget);
-    expect(find.text('Bilal Hussain'), findsOneWidget);
-    expect(find.text('Accept'), findsWidgets);
-    await tester.tap(find.text('Accept').first);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Booking demo_booking_'), findsOneWidget);
+    expect(find.text('Offers could not be loaded'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.textContaining('Demo mode'), findsNothing);
+    expect(find.text('Bilal Hussain'), findsNothing);
+    expect(find.text('Accept'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Chats: empty/error path shows demo chats, thread send + reply',
-      (tester) async {
+  testWidgets(
+      'Chats: backend unavailable -> genuine error with retry, '
+      'no sample chats', (tester) async {
     _phoneSize(tester);
     final router = GoRouter(routes: [
       GoRoute(path: '/', builder: (_, __) => const ChatInboxScreen()),
@@ -211,33 +259,26 @@ void main() {
     await tester.pumpWidget(
         ProviderScope(child: MaterialApp.router(routerConfig: router)));
     await tester.pump();
-    // Backend unavailable in test: labelled demo chats show directly
-    // (signed-out real app offers the demo preview button first).
-    if (find.text('View demo chats').evaluate().isNotEmpty) {
-      await tester.tap(find.text('View demo chats'));
-      await tester.pump();
-    }
-    expect(find.text('Bilal Hussain'), findsOneWidget);
-    await tester.tap(find.text('Bilal Hussain'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('I am Bilal'), findsOneWidget);
-    await tester.enterText(
-        find.byType(TextField).last, 'Can you come tomorrow?');
-    await tester.pump();
-    await tester.tap(find.byIcon(Icons.send));
-    await tester.pump();
-    expect(find.text('Can you come tomorrow?'), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1400));
-    expect(find.textContaining('Demo reply'), findsWidgets);
+    expect(find.text('Chats could not be loaded'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('View demo chats'), findsNothing);
+    expect(find.text('Bilal Hussain'), findsNothing);
+    expect(find.textContaining('Demo reply'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-      'Map screen at 360x740: search pill, chips, pins, sheet, '
-      'demo fallback when no real workers', (tester) async {
+      'Map screen at 360x740: search pill, live chips, sheet, '
+      'genuine empty state when no live workers', (tester) async {
     _phoneSize(tester);
-    await tester.pumpWidget(const ProviderScope(
-      child: MaterialApp(
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        connectionStatusProvider.overrideWith(
+            (ref) => const ConnectionStatus.connected(signedIn: true)),
+        categoriesProvider
+            .overrideWith((ref) => Stream.value(const ['Electrician'])),
+      ],
+      child: const MaterialApp(
           home: MapSearchScreen(showTiles: false, debugWorkers: [])),
     ));
     await tester.pump();
@@ -245,12 +286,21 @@ void main() {
     expect(find.text('Set home'), findsOneWidget);
     expect(find.text('Electrician'), findsWidgets);
     expect(find.textContaining('Nearby workers'), findsOneWidget);
-    expect(find.text('Demo'), findsWidgets);
-    // Price/rating pins render on the map.
-    expect(find.textContaining('Rs. 500'), findsWidgets);
-    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.explore_outlined), findsOneWidget);
+    expect(find.text('Demo'), findsNothing);
+    // No sample price/rating pins are invented for an empty map.
+    expect(find.textContaining('Rs. 500'), findsNothing);
+    // Free OSM basemap only: no satellite/layers toggle; clear
+    // current-location button with tooltip (docs/FREE_MAP_LOCATION.md).
+    expect(find.byIcon(Icons.layers_outlined), findsNothing);
+    expect(find.byIcon(Icons.my_location), findsOneWidget);
+    expect(find.byTooltip('Current location'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
     expect(find.byIcon(Icons.directions), findsOneWidget);
+    // Expand the sheet: the genuine empty state, with real actions.
+    await tester.drag(find.text('Nearby workers'), const Offset(0, -420));
+    await tester.pumpAndSettle();
+    expect(find.text('No live workers yet'), findsOneWidget);
+    expect(find.text('Become a worker'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -265,34 +315,57 @@ void main() {
         matchesGoldenFile('goldens/v511_map_360.png'));
   });
 
-  testWidgets('Golden: offers demo fallback 360x740', (tester) async {
+  testWidgets('Golden: offers backend unavailable 360x740', (tester) async {
     _phoneSize(tester);
     await tester.pumpWidget(const ProviderScope(
-      child: MaterialApp(home: OffersScreen(requestId: 'demo_request_1')),
+      child: MaterialApp(home: OffersScreen(requestId: 'req_fixture_1')),
     ));
     await tester.pump();
+    expect(find.text('Offers could not be loaded'), findsOneWidget);
     await expectLater(find.byType(OffersScreen),
         matchesGoldenFile('goldens/v511_offers_360.png'));
   });
 
-  testWidgets('Golden: chats demo fallback 360x740', (tester) async {
+  testWidgets('Golden: chat backend unavailable 360x740', (tester) async {
     _phoneSize(tester);
     await tester.pumpWidget(const ProviderScope(
-      child: MaterialApp(home: ChatRoomScreen(chatId: 'demo_chat_bilal')),
+      child: MaterialApp(home: ChatRoomScreen(chatId: 'cust1_work9')),
     ));
     await tester.pump();
+    expect(find.text('Chat could not be loaded'), findsOneWidget);
     await expectLater(find.byType(ChatRoomScreen),
         matchesGoldenFile('goldens/v511_chat_360.png'));
   });
 
-  test('demo seed workers cover categories with Lahore coordinates', () {
-    expect(demoWorkers.length, greaterThanOrEqualTo(12));
-    expect(demoWorkers.every((w) => w.isDemo), isTrue);
-    expect(
-        demoWorkers.map((w) => w.service).toSet(),
-        containsAll(
-            ['Electrician', 'Plumber', 'AC Repair', 'Mechanic', 'Tutor']));
-    final encoded = jsonEncode(demoWorkers.first.id);
-    expect(encoded, contains('demo_'));
+  test('live worker filtering: only approved workers, by live category',
+      () {
+    Worker fixture(String id, String service, {String status = 'approved'}) =>
+        Worker(
+          id: id,
+          name: 'Worker $id',
+          service: service,
+          areaLabel: 'Johar Town, Lahore',
+          rating: 4.5,
+          reviewCount: 3,
+          baseFee: 600,
+          lat: 31.4697,
+          lng: 74.2728,
+          radiusKm: 10,
+          available: true,
+          verified: true,
+          status: status,
+        );
+    final live = [
+      fixture('w1', 'Electrician'),
+      fixture('w2', 'Plumber'),
+      fixture('w3', 'Electrician', status: 'under_review'),
+    ];
+    expect(filterWorkers(live, category: 'All').map((w) => w.id),
+        containsAll(['w1', 'w2']));
+    expect(filterWorkers(live, category: 'Electrician').single.id, 'w1');
+    expect(filterWorkers(live, category: 'NoSuchTrade'), isEmpty,
+        reason: 'an unmatched category is honestly empty, never '
+            'backfilled with sample workers');
+    expect(filterWorkers(const [], category: 'All'), isEmpty);
   });
 }

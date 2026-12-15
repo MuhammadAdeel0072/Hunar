@@ -6,7 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:hunar_near_me/core/demo/demo_store.dart';
+import 'package:hunar_near_me/core/data/bidding_logic.dart';
+import 'package:hunar_near_me/core/data/booking_logic.dart';
+import 'package:hunar_near_me/core/data/journey_logic.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
+import 'package:hunar_near_me/core/models/models.dart';
+import 'package:hunar_near_me/features/chat/chat_models.dart';
 import 'package:hunar_near_me/features/home/home_screens.dart';
 import 'package:hunar_near_me/features/home/map_search_screen.dart';
 import 'package:hunar_near_me/features/journey/journey_screens.dart';
@@ -18,44 +23,141 @@ void _phoneSize(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+/// Decode the logo + category icons before the golden capture so the
+/// image does not depend on asset-cache state / host speed (the same
+/// screen rendered with blank icon boxes when captured uncached).
+Future<void> _precacheHomeAssets(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    final context = tester.element(find.byType(MaterialApp));
+    for (final asset in const [
+      'assets/logo/hunar_logo.png',
+      'assets/images/cat_electrician.png',
+      'assets/images/cat_plumber.png',
+      'assets/images/cat_acrepair.png',
+      'assets/images/cat_mechanic.png',
+      'assets/images/cat_painter.png',
+      'assets/images/cat_carpenter.png',
+      'assets/images/cat_cleaning.png',
+      'assets/images/cat_tutor.png',
+    ]) {
+      await precacheImage(AssetImage(asset), context);
+    }
+  });
+  await tester.pump();
+}
+
+/// Isolated live-worker fixture (production has no seed workers).
+Worker _worker({
+  String id = 'worker_fixture_1',
+  String name = 'Fixture Worker',
+  String service = 'Electrician',
+  double lat = 33.6844,
+  double lng = 73.0479,
+  double radiusKm = 15,
+  int baseFee = 500,
+}) =>
+    Worker(
+      id: id,
+      name: name,
+      service: service,
+      areaLabel: 'Islamabad',
+      rating: 4.8,
+      reviewCount: 21,
+      baseFee: baseFee,
+      lat: lat,
+      lng: lng,
+      radiusKm: radiusKm,
+      available: true,
+      verified: true,
+    );
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    await DemoStore.instance.resetForTest();
     await LocalProfile.instance.resetForTest();
   });
 
-  group('workers visible in any city (v5.1.5)', () {
-    test('demo workers relocate near Islamabad centre', () {
-      final near = demoWorkersNear(33.6844, 73.0479); // Islamabad
-      expect(near.length, demoWorkers.length);
+  group('live workers near the customer (v5.1.5)', () {
+    test('workers inside their radius near Islamabad are listed', () {
+      final near = filterWorkers(
+        [
+          _worker(id: 'isb1', lat: 33.70, lng: 73.05),
+          _worker(id: 'isb2', service: 'Plumber', lat: 33.66, lng: 73.02),
+          // Lahore worker with a small radius: not relocated to
+          // Islamabad, simply out of range there.
+          _worker(
+              id: 'lhr1', lat: 31.4697, lng: 74.2728, radiusKm: 10),
+        ],
+        category: 'All',
+        loc: const LocationPoint(lat: 33.6844, lng: 73.0479),
+      );
+      expect(near.map((w) => w.id), containsAll(['isb1', 'isb2']));
+      expect(near.map((w) => w.id), isNot(contains('lhr1')));
       for (final w in near) {
         expect((w.lat - 33.6844).abs(), lessThan(0.1));
         expect((w.lng - 73.0479).abs(), lessThan(0.1));
-        expect(w.isDemo, isTrue);
       }
-      // Near Lahore the original seeds stay.
-      final lahore = demoWorkersNear(31.4697, 74.2728);
-      expect(lahore.first.areaLabel, contains('Lahore'));
+      // Near Lahore the Lahore worker is in range instead.
+      final lahore = filterWorkers(
+        [_worker(id: 'lhr1', lat: 31.4697, lng: 74.2728, radiusKm: 10)],
+        category: 'All',
+        loc: const LocationPoint(lat: 31.4697, lng: 74.2728),
+      );
+      expect(lahore.single.id, 'lhr1');
     });
 
     test('category filter is honest (no empty->all fallback)', () {
-      expect(DemoStore.instance.workersFor('Electrician').length, 2);
-      expect(DemoStore.instance.workersFor('All').length, demoWorkers.length);
-      expect(DemoStore.instance.workersFor('NoSuchTrade'), isEmpty);
+      final live = [
+        _worker(id: 'e1'),
+        _worker(id: 'e2', name: 'Second Electrician'),
+        _worker(id: 'p1', service: 'Plumber'),
+      ];
+      expect(filterWorkers(live, category: 'Electrician').length, 2);
+      expect(filterWorkers(live, category: 'All').length, 3);
+      expect(filterWorkers(live, category: 'NoSuchTrade'), isEmpty);
+      expect(filterWorkers(const [], category: 'Electrician'), isEmpty);
     });
 
-    testWidgets('home shows demo workers with no backend', (tester) async {
+    testWidgets('home shows live workers from the provider', (tester) async {
+      _phoneSize(tester);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          workersProvider.overrideWith(
+              (ref, category) => Stream.value([_worker()])),
+          connectionStatusProvider.overrideWith(
+              (ref) => const ConnectionStatus.connected(signedIn: true)),
+          categoriesProvider
+              .overrideWith((ref) => Stream.value(const ['Electrician'])),
+        ],
+        child: const MaterialApp(home: HomeScreen()),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.scrollUntilVisible(find.text('Fixture Worker'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
+      expect(find.text('Fixture Worker'), findsOneWidget);
+      expect(find.text('Demo'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home with no backend shows a genuine error, no samples',
+        (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: HomeScreen())));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Top rated near you'), findsOneWidget);
-      expect(find.text('Bilal Hussain'), findsOneWidget);
-      expect(find.text('Demo'), findsWidgets);
+      await tester.scrollUntilVisible(
+          find.text('Live workers could not be loaded'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
+      expect(find.text('Live workers could not be loaded'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Bilal Hussain'), findsNothing);
+      expect(find.text('Demo'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -80,13 +182,22 @@ void main() {
     testWidgets('map pins + sheet workers near centre, chat in card',
         (tester) async {
       _phoneSize(tester);
-      await tester.pumpWidget(const ProviderScope(
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          connectionStatusProvider.overrideWith(
+              (ref) => const ConnectionStatus.connected(signedIn: true)),
+          categoriesProvider
+              .overrideWith((ref) => Stream.value(const ['Electrician'])),
+        ],
         child: MaterialApp(
-            home: MapSearchScreen(showTiles: false, debugWorkers: [])),
+            home: MapSearchScreen(showTiles: false, debugWorkers: [
+              _worker(lat: 31.4697, lng: 74.2728)
+            ])),
       ));
       await tester.pump();
       expect(find.textContaining('Rs. 500'), findsWidgets);
       expect(find.textContaining('Nearby workers'), findsOneWidget);
+      expect(find.text('Fixture Worker'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -102,7 +213,7 @@ void main() {
                   body: Center(
                     child: Builder(
                       builder: (context) => FilledButton(
-                        onPressed: () => context.push('/chat/demo_chat_bilal'),
+                        onPressed: () => context.push('/chat/cust1_work9'),
                         child: const Text('Open chat'),
                       ),
                     ),
@@ -126,14 +237,28 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('worker profile Chat opens thread, back returns',
-        (tester) async {
+    testWidgets(
+        'worker profile without backend: could-not-load state, '
+        'back returns', (tester) async {
       _phoneSize(tester);
       final router = GoRouter(routes: [
         GoRoute(
             path: '/',
-            builder: (_, __) =>
-                const WorkerProfileScreen(workerId: 'demo_w_bilal')),
+            builder: (_, __) => Scaffold(
+                  body: Center(
+                    child: Builder(
+                      builder: (context) => FilledButton(
+                        onPressed: () =>
+                            context.push('/worker-profile/worker_fixture_1'),
+                        child: const Text('Open profile'),
+                      ),
+                    ),
+                  ),
+                )),
+        GoRoute(
+            path: '/worker-profile/:id',
+            builder: (_, s) =>
+                WorkerProfileScreen(workerId: s.pathParameters['id']!)),
         GoRoute(
             path: '/chat/:id',
             builder: (_, s) => ChatRoomScreen(chatId: s.pathParameters['id']!)),
@@ -146,22 +271,17 @@ void main() {
       await tester.pumpWidget(
           ProviderScope(child: MaterialApp.router(routerConfig: router)));
       await tester.pumpAndSettle();
-      expect(find.text('Bilal Hussain'), findsWidgets);
-      expect(find.byIcon(Icons.arrow_back), findsOneWidget);
-      await tester.tap(find.text('Chat'));
-      await tester.pumpAndSettle();
-      expect(find.byType(ChatRoomScreen), findsOneWidget);
-      // Send a message; demo worker auto-replies.
-      await tester.enterText(find.byType(TextField).last, 'Hello, I need help');
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.send));
-      await tester.pump();
-      expect(find.text('Hello, I need help'), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 1600));
-      expect(find.textContaining('Demo reply'), findsWidgets);
-      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.tap(find.text('Open profile'));
       await tester.pumpAndSettle();
       expect(find.byType(WorkerProfileScreen), findsOneWidget);
+      expect(find.text('Profile could not be loaded'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Bilal Hussain'), findsNothing);
+      expect(find.text('Chat'), findsNothing);
+      expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      expect(find.text('Open profile'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -199,14 +319,19 @@ void main() {
 
     testWidgets('favourite toggle + favourites list', (tester) async {
       _phoneSize(tester);
-      await LocalProfile.instance.toggleFavourite('demo_w_bilal');
-      expect(LocalProfile.instance.isFavourite('demo_w_bilal'), isTrue);
-      await tester.pumpWidget(
-          const ProviderScope(child: MaterialApp(home: FavouritesScreen())));
+      await LocalProfile.instance.toggleFavourite('worker_fixture_1');
+      expect(LocalProfile.instance.isFavourite('worker_fixture_1'), isTrue);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          workersProvider.overrideWith(
+              (ref, category) => Stream.value([_worker()])),
+        ],
+        child: const MaterialApp(home: FavouritesScreen()),
+      ));
       await tester.pumpAndSettle();
-      expect(find.text('Bilal Hussain'), findsOneWidget);
+      expect(find.text('Fixture Worker'), findsOneWidget);
       expect(find.byIcon(Icons.arrow_back), findsOneWidget);
-      await LocalProfile.instance.toggleFavourite('demo_w_bilal');
+      await LocalProfile.instance.toggleFavourite('worker_fixture_1');
       await tester.pump();
       expect(find.textContaining('No favourite workers yet'), findsOneWidget);
     });
@@ -237,54 +362,152 @@ void main() {
     });
   });
 
-  group('customer loop demo (v5.1.5)', () {
-    test('request offers accept -> booking -> complete', () {
-      final store = DemoStore.instance;
-      final offer = store.offers().first;
-      final booking = store.acceptOffer(offer);
-      store.setBookingStatus(booking.id, 'completed');
-      expect(store.bookingById(booking.id)?.status, 'completed');
-      expect(store.requests().first.offerCount, 3);
+  group('customer loop (v5.1.5, live logic)', () {
+    test('request -> offers -> accept -> booking -> complete', () {
+      // Isolated fixtures for the live documents in the loop.
+      final request = requestDocShape(
+        customerId: 'cust1',
+        category: 'Electrician',
+        subService: 'Fan repair',
+        description: 'Ceiling fan repair',
+        location: const {'areaLabel': 'Islamabad'},
+        geo: const {'lat': 33.6844, 'lng': 73.0479},
+        proposedPrice: 800,
+        notifiedWorkerIds: const ['worker_fixture_1', 'worker_fixture_2'],
+        expiresAt: 't-exp',
+        createdAt: 't1',
+      );
+      expect(request['status'], 'open');
+      expect(request['notifiedCount'], 2);
+
+      final offers = <({String id, Map<String, dynamic> data})>[
+        (
+          id: offerDocId('req1', 'worker_fixture_1'),
+          data: offerDocShape(
+            requestId: 'req1',
+            workerId: 'worker_fixture_1',
+            workerName: 'Fixture Worker',
+            category: 'Electrician',
+            price: 700,
+            createdAt: 't2',
+          )
+        ),
+        (
+          id: offerDocId('req1', 'worker_fixture_2'),
+          data: offerDocShape(
+            requestId: 'req1',
+            workerId: 'worker_fixture_2',
+            workerName: 'Second Worker',
+            category: 'Electrician',
+            price: 750,
+            createdAt: 't2',
+          )
+        ),
+      ];
+      expect(offers.every((o) => bidActive(o.data)), isTrue);
+
+      final plan = winnerSelectionPlan(
+          offers: offers, winnerOfferId: 'req1_worker_fixture_1');
+      expect(plan['req1_worker_fixture_1'], 'accepted');
+      expect(plan['req1_worker_fixture_2'], 'not_selected');
+
+      final booking = bookingDocShape(
+        requestId: 'req1',
+        customerId: 'cust1',
+        workerId: 'worker_fixture_1',
+        workerName: 'Fixture Worker',
+        category: 'Electrician',
+        agreedPrice: 700,
+        createdAt: 't3',
+        offerId: 'req1_worker_fixture_1',
+      );
+      expect(booking['status'], 'awaiting_acceptance');
+      // Only the assigned professional drives it to completion.
+      expect(
+          bookingTransitionAllowed(
+              from: 'awaiting_acceptance',
+              to: 'booked',
+              isCustomer: false,
+              isWorker: true),
+          isTrue);
+      expect(
+          bookingTransitionAllowed(
+              from: 'in_progress',
+              to: 'completed',
+              isCustomer: false,
+              isWorker: true),
+          isTrue);
+      expect(
+          bookingTransitionAllowed(
+              from: 'in_progress',
+              to: 'completed',
+              isCustomer: true,
+              isWorker: false),
+          isFalse);
+      expect(bookingHistoryGroup('completed'), 'done');
     });
 
-    test('every demo worker gets own chat thread, category offers match', () {
-      final store = DemoStore.instance;
-      final id = store.chatIdForWorker('demo_w_ahmed', 'Ahmed Raza',
-          service: 'Electrician');
-      expect(id, isNot('demo_chat_bilal'));
-      expect(store.chatById(id)?.otherName, 'Ahmed Raza');
-      final plumber = store.offers(category: 'Plumber');
-      expect(plumber.every((o) => o.category == 'Plumber'), isTrue);
-      store.addUserRequest(
-          category: 'Plumber', description: 'Leakage', price: 800);
-      expect(store.requests().first.category, 'Plumber');
-      store.addReview('demo_booking_x', 5, 'Great work');
-      expect(store.reviews.length, 1);
+    test('every worker gets their own chat thread; category offers match',
+        () {
+      final first = chatIdForPair('cust1', 'worker_fixture_1');
+      final second = chatIdForPair('cust1', 'worker_fixture_2');
+      expect(first, isNot(second));
+      expect(chatIdForPair('worker_fixture_1', 'cust1'), first,
+          reason: 'same pair, same thread from either side');
+      final plumberOffers = [
+        offerDocShape(
+          requestId: 'req2',
+          workerId: 'worker_fixture_3',
+          workerName: 'Plumber One',
+          category: 'Plumber',
+          price: 900,
+          createdAt: 't1',
+        ),
+      ];
+      expect(
+          plumberOffers.every((o) => o['category'] == 'Plumber'), isTrue);
+      final request = requestDocShape(
+        customerId: 'cust1',
+        category: 'Plumber',
+        subService: 'Leakage',
+        description: 'Bathroom leakage',
+        location: const {'areaLabel': 'Islamabad'},
+        geo: const {'lat': 33.6844, 'lng': 73.0479},
+        proposedPrice: 800,
+        notifiedWorkerIds: const ['worker_fixture_3'],
+        expiresAt: 't-exp',
+        createdAt: 't1',
+      );
+      expect(request['category'], 'Plumber');
     });
 
-    testWidgets('offers screen shows demo offers, chat button present',
+    testWidgets(
+        'offers screen without backend: genuine error, back present',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(const ProviderScope(
-          child: MaterialApp(home: OffersScreen(requestId: 'demo_request_1'))));
+          child: MaterialApp(home: OffersScreen(requestId: 'req_fixture_1'))));
       await tester.pumpAndSettle();
-      expect(find.text('Bilal Hussain'), findsWidgets);
+      expect(find.text('Offers could not be loaded'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Bilal Hussain'), findsNothing);
       expect(find.byIcon(Icons.arrow_back), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
 
   group('goldens 360x740 (v5.1.5)', () {
-    testWidgets('home with workers', (tester) async {
+    testWidgets('home without backend', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: HomeScreen())));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      await _precacheHomeAssets(tester);
       await expectLater(find.byType(HomeScreen),
           matchesGoldenFile('goldens/v515_home_360.png'));
     });
-    testWidgets('map with pins', (tester) async {
+    testWidgets('map with no live workers', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(const ProviderScope(
         child: MaterialApp(
@@ -294,20 +517,23 @@ void main() {
       await expectLater(find.byType(MapSearchScreen),
           matchesGoldenFile('goldens/v515_map_360.png'));
     });
-    testWidgets('worker profile', (tester) async {
+    testWidgets('worker profile backend unavailable', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(const ProviderScope(
           child: MaterialApp(
-              home: WorkerProfileScreen(workerId: 'demo_w_bilal'))));
+              home: WorkerProfileScreen(workerId: 'worker_fixture_1'))));
       await tester.pumpAndSettle();
+      expect(find.text('Profile could not be loaded'), findsOneWidget);
       await expectLater(find.byType(WorkerProfileScreen),
           matchesGoldenFile('goldens/v515_worker_profile_360.png'));
     });
-    testWidgets('chat thread with back button', (tester) async {
+    testWidgets('chat thread backend unavailable with back button',
+        (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(const ProviderScope(
-          child: MaterialApp(home: ChatRoomScreen(chatId: 'demo_chat_bilal'))));
+          child: MaterialApp(home: ChatRoomScreen(chatId: 'cust1_work9'))));
       await tester.pumpAndSettle();
+      expect(find.text('Chat could not be loaded'), findsOneWidget);
       await expectLater(find.byType(ChatRoomScreen),
           matchesGoldenFile('goldens/v515_chat_360.png'));
     });

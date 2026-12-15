@@ -1,6 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/admin/admin_auth_screens.dart';
@@ -9,7 +8,6 @@ import '../../features/admin/admin_ops.dart';
 import '../../features/admin/admin_ops2.dart';
 import '../../features/admin/admin_people.dart';
 import '../../features/admin/admin_screens.dart';
-import '../../features/auth/add_mobile_screen.dart';
 import '../../features/auth/auth_screens.dart';
 import '../../features/auth/complete_profile_screen.dart';
 import '../../features/auth/verify_email_screen.dart';
@@ -18,13 +16,12 @@ import '../../features/journey/journey_screens.dart';
 import '../../features/location/location_picker.dart';
 import '../../features/profile/profile_extras.dart';
 import '../../features/profile/profile_screen.dart';
+import '../../features/profile/support_tickets_screen.dart';
 import '../../features/request/request_screens.dart';
 import '../../features/worker/worker_screens.dart';
-import '../../screens/screen_registry.dart';
+import '../../features/worker/wallet_screen.dart';
+import '../../features/admin/admin_wallet.dart';
 import '../build_flags.dart';
-import '../data/screen_catalogue.dart';
-import '../models/models.dart';
-import 'gallery.dart';
 
 /// Real routes for the wired journeys.
 ///
@@ -33,9 +30,9 @@ import 'gallery.dart';
 ///   (`--dart-define=ADMIN_BUILD=true`). In the public build
 ///   [kAdminBuild] is const-false, so the admin screens tree-shake
 ///   out of the binary and any /admin path redirects to '/'.
-/// * The generated-screen gallery (/gallery, /screen/:id — including
-///   the generated admin SCRs) exists only with
-///   `--dart-define=SHOW_GALLERY=true`, in neither release build.
+/// * The generated prototype gallery (/gallery, /screen/:id) is
+///   removed: no route references the `lib/screens` registry or
+///   catalogue, in any build, and those paths redirect to '/'.
 
 const _protectedPrefixes = [
   '/home',
@@ -49,7 +46,6 @@ const _protectedPrefixes = [
   '/saved-addresses',
   '/edit-profile',
   '/verify-email',
-  '/add-mobile',
   '/complete-profile',
   '/worker',
   '/booking/',
@@ -63,30 +59,40 @@ String? appRedirect({
   required String path,
   required bool signedIn,
   required bool firebaseReady,
+  bool emailVerified = true,
   bool adminBuild = kAdminBuild,
-  bool showGallery = kShowGallery,
+  @Deprecated('Prototype gallery removed; ignored') bool showGallery = false,
 }) {
-  // Public build: admin does not exist. Admin build: the login /
-  // setup / TOTP screens are reachable signed-out; the dashboard
-  // itself is role-gated inside AdminGate.
+  // Public build: admin does not exist. Admin build: the login and
+  // setup screens are reachable signed-out; the dashboard itself is
+  // custom-claim-gated inside AdminGate.
   if (path == '/admin' ||
       path.startsWith('/admin/') ||
       path.startsWith('/admin-')) {
     if (!adminBuild) return '/';
-    final isAuthScreen = path == '/admin-login' ||
-        path == '/admin-setup' ||
-        path == '/admin-totp' ||
-        path == '/admin-totp-enroll';
+    // Legacy authenticator routes no longer exist.
+    if (path == '/admin-totp' || path == '/admin-totp-enroll') {
+      return '/admin-login';
+    }
+    final isAuthScreen = path == '/admin-login' || path == '/admin-setup';
     if (!isAuthScreen && firebaseReady && !signedIn) return '/admin-login';
     return null;
   }
-  if ((path == '/gallery' || path.startsWith('/screen/')) && !showGallery) {
-    return '/';
-  }
+  // Prototype gallery paths never resolve, in any build.
+  if (path == '/gallery' || path.startsWith('/screen/')) return '/';
   if (!firebaseReady) return null;
-  if (!signedIn &&
-      _protectedPrefixes.any((p) => path == p || path.startsWith(p))) {
-    return '/login';
+  final isProtected =
+      _protectedPrefixes.any((p) => path == p || path.startsWith(p));
+  if (!signedIn && isProtected) return '/login';
+  // Phase 2: e-mail verification is the only verification channel.
+  // Signed-in but unverified users may only reach verification and
+  // profile completion; every other protected route waits.
+  if (signedIn &&
+      !emailVerified &&
+      isProtected &&
+      path != '/verify-email' &&
+      path != '/complete-profile') {
+    return '/verify-email';
   }
   return null;
 }
@@ -98,14 +104,12 @@ String? appRedirect({
 List<RouteBase> adminRoutes() => [
       GoRoute(
           path: '/admin-login', builder: (_, __) => const AdminLoginScreen()),
+      // Legacy Owner Setup path: removed; Admin claims are
+      // provisioned owner-side via Admin SDK only.
+      GoRoute(path: '/admin-setup', redirect: (_, __) => '/admin-login'),
       GoRoute(
-          path: '/admin-setup', builder: (_, __) => const OwnerSetupScreen()),
-      GoRoute(
-          path: '/admin-totp-enroll',
-          builder: (_, __) => const TotpEnrollScreen()),
-      GoRoute(
-          path: '/admin-totp',
-          builder: (_, s) => TotpVerifyScreen(justEnrolled: s.extra == true)),
+          path: '/admin/change-password',
+          builder: (_, __) => const AdminChangePasswordScreen()),
       GoRoute(path: '/admin', builder: (_, __) => const AdminDashboardScreen()),
       GoRoute(
           path: '/admin/approvals',
@@ -141,6 +145,9 @@ List<RouteBase> adminRoutes() => [
           path: '/admin/analytics',
           builder: (_, __) => const AdminAnalyticsScreen()),
       GoRoute(
+          path: '/admin/disputes',
+          builder: (_, __) => const AdminDisputesScreen()),
+      GoRoute(
           path: '/admin/reviews',
           builder: (_, __) => const AdminReviewsScreen()),
       GoRoute(
@@ -163,44 +170,24 @@ List<RouteBase> adminRoutes() => [
           builder: (_, __) => const AdminBrandingScreen()),
       GoRoute(
           path: '/admin/audit', builder: (_, __) => const AdminAuditScreen()),
-    ];
-
-/// Dev-only generated-screen gallery routes (SHOW_GALLERY builds).
-List<RouteBase> galleryRoutes() => [
-      GoRoute(path: '/gallery', builder: (_, __) => const ScreenGallery()),
       GoRoute(
-          path: '/screen/:id',
-          builder: (c, s) {
-            final id = int.tryParse(s.pathParameters['id'] ?? '') ?? 0;
-            final b = screenBuilders[id];
-            return b != null ? b(c) : PlaceholderScreen(id: id);
-          }),
+          path: '/admin/wallet', builder: (_, __) => const AdminWalletScreen()),
     ];
 
-/// The full route table. Parameters exist for tests; production
+/// The full route table. [adminBuild] exists for tests; production
 /// selects between the const-guarded variants below so the public
-/// binary cannot retain admin or gallery code at all.
+/// binary cannot retain admin code. There is no gallery variant.
 List<RouteBase> buildAppRoutes({
   bool adminBuild = kAdminBuild,
-  bool showGallery = kShowGallery,
+  @Deprecated('Prototype gallery removed; ignored') bool showGallery = false,
 }) =>
-    adminBuild
-        ? (showGallery ? adminGalleryAppRoutes() : adminAppRoutes())
-        : (showGallery ? publicGalleryAppRoutes() : publicAppRoutes());
+    adminBuild ? adminAppRoutes() : publicAppRoutes();
 
-/// Public build routes: no admin, no gallery references at all.
+/// Public build routes: no admin, no prototype gallery.
 List<RouteBase> publicAppRoutes() => _baseRoutes();
-
-/// Public build + dev gallery (SHOW_GALLERY only).
-List<RouteBase> publicGalleryAppRoutes() =>
-    [...galleryRoutes(), ..._baseRoutes()];
 
 /// Private Admin build routes.
 List<RouteBase> adminAppRoutes() => [..._baseRoutes(), ...adminRoutes()];
-
-/// Admin build + dev gallery (SHOW_GALLERY only).
-List<RouteBase> adminGalleryAppRoutes() =>
-    [...galleryRoutes(), ..._baseRoutes(), ...adminRoutes()];
 
 List<RouteBase> _baseRoutes() => [
       GoRoute(path: '/', builder: (_, __) => const WelcomeScreen()),
@@ -211,22 +198,17 @@ List<RouteBase> _baseRoutes() => [
           path: '/signup/:role',
           builder: (_, s) => SignupScreen(role: s.pathParameters['role']!)),
       GoRoute(
-          path: '/otp',
-          builder: (_, s) => OtpScreen(data: s.extra as SignupData)),
-      GoRoute(
           path: '/login',
           builder: (_, state) =>
               LoginScreen(initialPhone: state.extra as String? ?? '')),
       GoRoute(
           path: '/forgot-password',
           builder: (_, __) => const ForgotPasswordScreen()),
-      // Dual verification: e-mail link and mobile OTP are both
-      // first-class and linkable on one account (Profile).
+      // E-mail verification link only (Phase 2).
       GoRoute(
           path: '/verify-email',
           builder: (_, s) => VerifyEmailScreen(
               args: s.extra as VerifyEmailArgs? ?? const VerifyEmailArgs())),
-      GoRoute(path: '/add-mobile', builder: (_, __) => const AddMobileScreen()),
       GoRoute(
           path: '/complete-profile',
           builder: (_, __) => const CompleteProfileScreen()),
@@ -249,6 +231,8 @@ List<RouteBase> _baseRoutes() => [
           path: '/favourites', builder: (_, __) => const FavouritesScreen()),
       GoRoute(path: '/settings', builder: (_, __) => const SettingsScreen()),
       GoRoute(path: '/help', builder: (_, __) => const HelpScreen()),
+      GoRoute(
+          path: '/support', builder: (_, __) => const SupportTicketsScreen()),
       GoRoute(path: '/terms', builder: (_, __) => const TermsScreen()),
       GoRoute(
           path: '/notifications',
@@ -288,43 +272,23 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(
           path: '/worker/requests',
           builder: (_, __) => const WorkerRequestsScreen()),
+      GoRoute(path: '/worker/bids', builder: (_, __) => const MyBidsScreen()),
+      GoRoute(path: '/worker/wallet', builder: (_, __) => const WalletScreen()),
       GoRoute(
           path: '/worker/jobs', builder: (_, __) => const WorkerJobsScreen()),
     ];
 
 final appRouter = GoRouter(
-  initialLocation: kShowGallery ? '/gallery' : '/',
+  initialLocation: '/',
   redirect: (context, state) => appRedirect(
     path: state.uri.path,
     signedIn:
         Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null,
+    emailVerified: Firebase.apps.isEmpty ||
+        (FirebaseAuth.instance.currentUser?.emailVerified ?? true),
     firebaseReady: Firebase.apps.isNotEmpty,
   ),
-  // Const selection: the losing branches (admin screens in the
-  // public build, gallery registry in both releases) tree-shake out.
-  routes: kAdminBuild
-      ? (kShowGallery ? adminGalleryAppRoutes() : adminAppRoutes())
-      : (kShowGallery ? publicGalleryAppRoutes() : publicAppRoutes()),
+  // Const selection: admin screens tree-shake out of the public build.
+  // The prototype registry is not imported at all.
+  routes: kAdminBuild ? adminAppRoutes() : publicAppRoutes(),
 );
-
-class PlaceholderScreen extends StatelessWidget {
-  const PlaceholderScreen({super.key, required this.id});
-  final int id;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text('SCR-${id.toString().padLeft(3, '0')}')),
-        body: Center(
-            child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(screenCatalogue[id] ?? 'Unknown screen',
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.w700),
-                      textAlign: TextAlign.center),
-                  const SizedBox(height: 8),
-                  const Text(
-                      'This screen is designed in the prototype but not built in code yet.',
-                      textAlign: TextAlign.center),
-                ]))),
-      );
-}

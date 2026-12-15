@@ -45,8 +45,9 @@ class VerifyEmailArgs {
 
 enum _Phase { addForm, otpEntry, pending, verified }
 
-/// Optional e-mail verification. Primary path (v5.1.9): a 6-digit code
-/// mailed by the OTP backend. The Firebase verification link remains as
+/// E-mail verification via Firebase verification link only (Phase 2).
+/// Legacy e-mail OTP code paths below are unreachable from the UI and
+/// retained only as deprecated code pending removal. Previously:
 /// a clearly labelled fallback. Never blocks app use: Skip / Later is
 /// always available and the mobile number stays the main login.
 class VerifyEmailScreen extends ConsumerStatefulWidget {
@@ -458,7 +459,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
         const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
-                'We will mail you a 6-digit code to enter here. '
+                'We will mail you a verification link to tap. '
                 'For password reset by mail and backup notifications. '
                 'After verification you can also log in with this '
                 'e-mail + your password.',
@@ -466,14 +467,9 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
                     TextStyle(fontSize: 12, color: AppColors.textSecondary))),
         const SizedBox(height: 16),
         PrimaryButton(
-            label: 'Send OTP code',
-            trailing: Icons.pin_outlined,
+            label: 'Send verification link',
+            trailing: Icons.link_outlined,
             loading: _busy,
-            onPressed: _sendOtp),
-        const SizedBox(height: 10),
-        OutlineButtonX(
-            label: 'Use verification link instead',
-            icon: Icons.link_outlined,
             onPressed: _busy ? null : _submitEmail),
         const SizedBox(height: 8),
         if (_registration)
@@ -568,16 +564,6 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
           textAlign: TextAlign.center,
           style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
       const SizedBox(height: 18),
-      PrimaryButton(
-          label: 'Send OTP code',
-          trailing: Icons.pin_outlined,
-          loading: _busy,
-          onPressed: _sendOtp),
-      const SizedBox(height: 14),
-      const Text('Or use the verification link instead:',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-      const SizedBox(height: 10),
       PrimaryButton(
           label: 'I have verified',
           trailing: Icons.check_circle_outline,

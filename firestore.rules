@@ -17,7 +17,16 @@ service cloud.firestore {
         && request.auth.token.email is string
         && request.auth.token.get('email_verified', false) == true;
     }
-    function contactVerified() { return phoneVerified() || emailVerified(); }
+    // Phase 2: e-mail verification only. A phone token alone never
+    // satisfies verification; mobile is optional contact info only.
+    function contactVerified() { return emailVerified(); }
+    function maintenanceOn() {
+      return exists(/databases/$(db)/documents/settings/system)
+        && get(/databases/$(db)/documents/settings/system).data.get('maintenanceMode', false) == true;
+    }
+    // Maintenance mode (FR-CONFIG-003): non-admin marketplace
+    // writes are blocked server-side; admins retain access.
+    function notMaintenance() { return isAdmin() || !maintenanceOn(); }
     // Admin power lives only in custom claims, which only Cloud Functions can
     // set (setAdminRole, SuperAdmin only). Nothing a client writes into a
     // document can grant admin access.
@@ -39,8 +48,6 @@ service cloud.firestore {
         : m == 'requests' ? 'bookings'
         : m == 'approvals' ? 'workers'
         : m == 'workers' ? 'approvals'
-        : m == 'support' ? 'announcements'
-        : m == 'announcements' ? 'support'
         : m == 'dashboard' ? 'analytics'
         : m == 'analytics' ? 'dashboard'
         : m;
@@ -71,6 +78,23 @@ service cloud.firestore {
     function photoDataOk(d) {
       return photoValueOk(d.get('photoData', ''));
     }
+    // Phase 3 multi-category profile (FR-PROF-002 / FR-CAT-004):
+    // `categories` is optional while drafting (legacy documents
+    // carry only `mainTrade`), but when present it must be a list
+    // of 1..10 entries; `mainTrade` (the primary-category mirror)
+    // must stay a string. Submission additionally requires a
+    // non-empty categories list, enforced in the workers update
+    // rule below. Rules cannot verify each entry against the live
+    // categories collection without a read per entry, so live-list
+    // membership is enforced by the client sanitizer; the shape
+    // and bounds here stop malformed or unbounded lists.
+    function workerCategoriesOk(d) {
+      return (!('categories' in d)
+          || (d.categories is list
+              && d.categories.size() >= 1
+              && d.categories.size() <= 10))
+        && (!('mainTrade' in d) || d.mainTrade is string);
+    }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || hasModule('customers'));
@@ -79,9 +103,8 @@ service cloud.firestore {
       // and/or e-mail == verified address), roles can only be the two public
       // roles, and no admin fields may be planted in the document.
       allow create: if contactVerified() && request.auth.uid == uid
-        && (request.resource.data.get('mobile', '') == ''
-            || (phoneVerified()
-                && request.resource.data.get('mobile', '') == request.auth.token.phone_number))
+        && request.resource.data.get('mobile', '') is string
+        && request.resource.data.get('mobile', '').size() <= 20
         && (request.resource.data.get('email', '') == ''
             || (emailVerified()
                 && request.resource.data.get('email', '') == request.auth.token.email))
@@ -111,9 +134,8 @@ service cloud.firestore {
         && (request.resource.data.get('createdAt', null)
               == resource.data.get('createdAt', null)
             || !('createdAt' in resource.data))
-        && (request.resource.data.get('mobile', '') == resource.data.get('mobile', '')
-            || (phoneVerified()
-                && request.resource.data.get('mobile', '') == request.auth.token.phone_number))
+        && request.resource.data.get('mobile', '') is string
+        && request.resource.data.get('mobile', '').size() <= 20
         && (request.resource.data.get('email', '') == resource.data.get('email', '')
             || (emailVerified()
                 && request.resource.data.get('email', '') == request.auth.token.email));
@@ -147,6 +169,7 @@ service cloud.firestore {
         && request.resource.data.get('verifiedId', false) == false
         && request.resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'pending']
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && request.resource.data.get('feeRequired', true) == true;
       // Workers edit their own profile, but approval state, ratings, the
       // verified badge and the fee state are admin/Cloud-Function only.
@@ -154,26 +177,38 @@ service cloud.firestore {
       // (FR-FEE-06 gate) or approve themselves.
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt',
                       'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
         && (request.resource.data.get('available', false) == false
             || resource.data.status == 'approved');
-      // The only status moves a worker may make themselves: submit a draft
-      // for review once the fee is verified, or reopen a rejected profile
-      // as a draft to fix it. Approval itself stays admin-only.
+      // The only status moves a worker may make themselves: submit a
+      // draft (or resubmit a rejected profile) for review, or reopen
+      // a rejected profile as a draft to fix it. Approval itself
+      // stays admin-only, so self-approval is impossible here.
+      // Phase 3 (FR-VERIF-003/006): submission requires a verified
+      // e-mail (contactVerified is e-mail-only since Phase 2) and at
+      // least one stored category; the client additionally gates on
+      // full profile completeness, which rules cannot itemise.
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && unchanged(['ratingAvg', 'reviewCount', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'createdAt'])
         && ((resource.data.status in ['draft', 'rejected']
-              && request.resource.data.status == 'under_review')
+              && request.resource.data.status == 'under_review'
+              && contactVerified()
+              && 'categories' in request.resource.data
+              && request.resource.data.categories is list
+              && request.resource.data.categories.size() >= 1)
             || (resource.data.status == 'rejected'
               && request.resource.data.status == 'draft'));
       // Worker may mark their own fee as submitted (pending) after paying;
       // verification is admin-only below (FR-FEE-06).
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
+        && workerCategoriesOk(request.resource.data)
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
                       'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
         && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
@@ -236,13 +271,30 @@ service cloud.firestore {
 
     match /categories/{id} {
       allow read: if true;
-      allow create, update: if hasModule('categories');
+      // Phase 11: admin writes are shape-validated (no unbounded docs).
+      allow create, update: if hasModule('categories')
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.get('name', '').size() >= 2
+        && request.resource.data.get('name', '').size() <= 80
+        && request.resource.data.get('active', true) is bool
+        && request.resource.data.get('sortOrder', 999) is number
+        && request.resource.data.get('sortOrder', 999) >= 0
+        && request.resource.data.get('sortOrder', 999) <= 100000
+        && request.resource.data.keys().size() <= 12;
       allow delete: if false; // soft-disable via active=false (FR-SENS-03)
     }
     match /content/{id} { allow read: if true; allow write: if false; }
     match /settings/{id} {
       allow read: if signedIn(); // fee + merchant account shown to workers
-      allow write: if isSuper() || hasModule('settings');
+      // Phase 11: commission rate bounded 0..50% (5000 bps, matches
+      // client clamp); document size capped.
+      allow create, update: if (isSuper() || hasModule('settings'))
+        && request.resource.data.keys().size() <= 30
+        && (!('commissionBps' in request.resource.data)
+            || (request.resource.data.commissionBps is number
+                && request.resource.data.commissionBps >= 0
+                && request.resource.data.commissionBps <= 5000));
+      allow delete: if false;
     }
     // App branding (v5.1.7 logo, v5.1.9 app name):
     // appConfig/branding {logoUrl, appName, updatedAt, updatedBy}.
@@ -270,18 +322,40 @@ service cloud.firestore {
     // No other appConfig documents exist yet; keep the rest closed.
     match /appConfig/{id} { allow read, write: if false; }
     match /supportTickets/{id} {
+      // Phase 9: owner submits validated ticket; admin support module
+      // assigns/responds/resolves/closes with history. Owner cannot
+      // change status, reply, assignment or priority after creation.
       allow create: if contactVerified()
-        && request.resource.data.get('userId', request.auth.uid) == request.auth.uid
-        && request.resource.data.get('status', 'open') == 'open';
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.category in ['account','booking','payment','technical','other']
+        && request.resource.data.priority in ['low','normal','high']
+        && request.resource.data.subject is string
+        && request.resource.data.subject.size() >= 3
+        && request.resource.data.subject.size() <= 120
+        && request.resource.data.description is string
+        && request.resource.data.description.size() >= 10
+        && request.resource.data.description.size() <= 2000
+        && !('reply' in request.resource.data)
+        && !('assignedTo' in request.resource.data);
       allow read: if signedIn() && (resource.data.get('userId', '') == request.auth.uid
         || hasModule('support'));
-      // Support resolves/replies; the ticket itself is never rewritten.
       allow update: if hasModule('support')
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reply', 'resolvedBy', 'resolvedAt', 'updatedAt'])
+             .hasOnly(['status', 'reply', 'assignedTo', 'resolvedBy', 'resolvedAt', 'updatedAt'])
         && request.resource.data.get('status', 'open')
-             in ['open', 'in_progress', 'resolved'];
+             in ['open', 'pending', 'in_progress', 'resolved', 'closed']
+        && !(resource.data.get('status', 'open') == 'closed')
+        && request.resource.data.get('userId', '') == resource.data.get('userId', '')
+        && request.resource.data.get('subject', '') == resource.data.get('subject', '');
       allow delete: if false;
+      match /history/{hid} {
+        allow read: if signedIn() && (get(/databases/$(db)/documents/supportTickets/$(id)).data.get('userId','') == request.auth.uid || hasModule('support'));
+        allow create: if hasModule('support')
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.action in ['pending','in_progress','resolved','closed','open'];
+        allow update, delete: if false;
+      }
     }
 
     match /requests/{id} {
@@ -291,7 +365,7 @@ service cloud.firestore {
       // and writes it at create. The customer is choosing who may
       // read their own request, so this cannot expose anyone else's
       // data; the list is capped and the count must match it.
-      allow create: if contactVerified()
+      allow create: if notMaintenance() && contactVerified()
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.status == 'open'
         && request.resource.data.get('offerCount', 0) == 0
@@ -305,6 +379,17 @@ service cloud.firestore {
              in request.resource.data.get('notifiedWorkerIds', []))
         && request.resource.data.get('notifiedCount', 0)
              == request.resource.data.get('notifiedWorkerIds', []).size()
+        && request.resource.data.get('description', '') is string
+        && request.resource.data.get('description', '').size() >= 5
+        && request.resource.data.get('description', '').size() <= 3000
+        && request.resource.data.get('category', '').size() <= 80
+        && request.resource.data.get('proposedPrice', 0) <= 100000000
+        && request.resource.data.keys().size() <= 30
+        && request.resource.data.get('expiresAt', request.time) is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt
+             <= request.time + duration.value(168, 'h')
+        && request.resource.data.get('extensionUsed', false) == false
         && !request.resource.data.keys().hasAny(['assignedWorkerId']);
       // Participant-only: the customer, a worker the system notified about
       // this request, the assigned worker, or an admin with the module.
@@ -324,8 +409,30 @@ service cloud.firestore {
       allow update: if signedIn() && resource.data.customerId == request.auth.uid
         && resource.data.status in ['open', 'offered']
         && request.resource.data.status == 'booked'
+        && resource.data.get('expiresAt', request.time) > request.time
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'bookingId', 'assignedWorkerId']);
+      // Phase 5: customer edits before winner selection, while open
+      // and unexpired (FR-REQ-005). Category/location/assignment frozen.
+      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+        && resource.data.status in ['open', 'offered']
+        && resource.data.get('expiresAt', request.time) > request.time
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['description', 'subService', 'proposedPrice',
+                       'scheduledAt', 'updatedAt'])
+        && request.resource.data.get('description', '').size() >= 5
+        && request.resource.data.get('proposedPrice', 0) > 0;
+      // Phase 5: exactly one +24h extension (FR-BID-010/BR-009).
+      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+        && resource.data.status in ['open', 'offered']
+        && resource.data.get('extensionUsed', false) == false
+        && resource.data.get('expiresAt', request.time) > request.time
+        && request.resource.data.extensionUsed == true
+        && request.resource.data.expiresAt
+             == resource.data.expiresAt + duration.value(24, 'h')
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['expiresAt', 'extensionUsed']);
       // While waiting, the customer may ADD newly-available workers
       // to the notified list (never remove anyone, never edit the
       // request itself).
@@ -342,6 +449,7 @@ service cloud.firestore {
       // Approved worker sends an offer: only the counter may move, by one.
       allow update: if isApprovedWorker()
         && resource.data.status == 'open'
+        && resource.data.get('expiresAt', request.time) > request.time
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['offerCount'])
         && request.resource.data.offerCount == resource.data.get('offerCount', 0) + 1;
@@ -354,10 +462,15 @@ service cloud.firestore {
           || get(/databases/$(db)/documents/requests/$(id)).data.customerId == request.auth.uid
           || hasModule('bookings'));
         // Only an approved worker may offer, and only on an open request.
-        allow create: if contactVerified()
+        allow create: if notMaintenance() && contactVerified()
           && request.resource.data.workerId == request.auth.uid
           && request.resource.data.get('status', 'active') == 'active'
+          && request.resource.data.get('price', 0) is number
+          && request.resource.data.get('price', 0) > 0
+          && request.resource.data.get('price', 0) <= 100000000
+          && request.resource.data.keys().size() <= 15
           && get(/databases/$(db)/documents/requests/$(id)).data.status == 'open'
+          && get(/databases/$(db)/documents/requests/$(id)).data.customerId != request.auth.uid
           && get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.status == 'approved';
         allow update: if signedIn() && resource.data.workerId == request.auth.uid
           && unchanged(['workerId', 'createdAt'])
@@ -373,12 +486,24 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid
         || get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
         || hasModule('bookings'));
-      allow create: if contactVerified() && isApprovedWorker()
+      allow create: if notMaintenance() && contactVerified() && isApprovedWorker()
         && request.resource.data.workerId == request.auth.uid
+        && id == request.resource.data.requestId + '_' + request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.price is number
         && request.resource.data.price > 0
-        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status == 'open';
+        && request.resource.data.price <= 100000000
+        && request.resource.data.keys().size() <= 20
+        && request.resource.data.get('message', '') is string
+        && request.resource.data.get('message', '').size() <= 1000
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status == 'open'
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('expiresAt', request.time) > request.time
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId != request.auth.uid
+        && request.auth.uid in get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('notifiedWorkerIds', [])
+        && (get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('mainTrade', '')
+              == get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.category
+            || get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.category
+              in get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('categories', []));
       // Worker withdraws/re-prices own offer; customer counters or accepts.
       allow update: if signedIn()
         && unchanged(['requestId', 'workerId', 'createdAt'])
@@ -387,7 +512,8 @@ service cloud.firestore {
             || (get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
               && resource.data.status in ['pending', 'countered']
               && request.resource.data.status
-                   in ['countered', 'accepted', 'declined']
+                   in ['countered', 'accepted', 'declined',
+                       'not_selected', 'cancelled']
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['status', 'counterPrice'])));
       allow delete: if false;
@@ -398,23 +524,96 @@ service cloud.firestore {
     match /bookings/{id} {
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
         || resource.data.workerId == request.auth.uid || hasModule('bookings'));
-      allow create: if contactVerified()
+      allow create: if notMaintenance() && contactVerified()
         && request.resource.data.customerId == request.auth.uid
-        && request.resource.data.status == 'booked'
-        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId == request.auth.uid;
+        && request.resource.data.status == 'awaiting_acceptance'
+        && id == 'booking_' + request.resource.data.requestId
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status == 'open'
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('expiresAt', request.time) > request.time
+        && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.workerId
+             == request.resource.data.workerId
+        && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.status
+             in ['pending', 'countered']
+        && request.resource.data.agreedPrice > 0
+        && (request.resource.data.agreedPrice
+              == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.price
+            || (get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.get('counterAccepted', false) == true
+                && request.resource.data.agreedPrice
+                   == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.counterPrice));
+      // Phase 6 lifecycle (mirrors booking_logic.dart): agreed price
+      // and identity immutable; only the authorized party may make
+      // each transition; customer can never force progress/completion;
+      // dispute only within 12h of server-stamped completion.
       allow update: if signedIn()
         && (resource.data.customerId == request.auth.uid
             || resource.data.workerId == request.auth.uid)
-        && unchanged(['requestId', 'customerId', 'workerId', 'agreedPrice', 'createdAt'])
+        && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
+                      'agreedPrice', 'createdAt', 'scheduledAt'])
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reviewed'])
-        && request.resource.data.get('status', '')
-             in ['booked', 'on_the_way', 'in_progress', 'done_by_worker',
-                 'completed', 'cancelled'];
+             .hasOnly(['status', 'reviewed', 'statusUpdatedAt',
+                       'acceptedAt', 'declinedAt', 'cancelledAt',
+                       'completedAt', 'disputedAt', 'disputeReason',
+                       'cancelReason'])
+        && (
+          (resource.data.workerId == request.auth.uid
+            && ((resource.data.status == 'awaiting_acceptance'
+                   && request.resource.data.status in ['booked', 'declined'])
+                || (resource.data.status == 'booked'
+                      && request.resource.data.status == 'on_the_way')
+                || (resource.data.status == 'on_the_way'
+                      && request.resource.data.status == 'in_progress')
+                || (resource.data.status in ['in_progress', 'done_by_worker']
+                      && request.resource.data.status == 'completed'
+                      && request.resource.data.get('completedAt', null)
+                           == request.time)))
+          || (resource.data.status in ['awaiting_acceptance', 'booked', 'on_the_way']
+                && request.resource.data.status == 'cancelled')
+          || (resource.data.customerId == request.auth.uid
+                && resource.data.status == 'completed'
+                && request.resource.data.status == 'disputed'
+                && resource.data.get('completedAt', request.time)
+                     + duration.value(12, 'h') >= request.time
+                && request.resource.data.get('disputeReason', '') is string
+                && request.resource.data.get('disputeReason', '').size() > 0
+                && request.resource.data.get('disputeReason', '').size() <= 1000)
+          // Review flag only, status untouched.
+          || (request.resource.data.status == resource.data.status
+                && request.resource.data.diff(resource.data).affectedKeys()
+                     .hasOnly(['reviewed']))
+        );
+      // Reschedule proposal: either party, before work starts, future
+      // time only. The other party accepts/rejects (consent) below;
+      // no fee exists (OD-02 undecided).
+      allow update: if signedIn()
+        && (resource.data.customerId == request.auth.uid
+            || resource.data.workerId == request.auth.uid)
+        && resource.data.status in ['awaiting_acceptance', 'booked']
+        && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
+                      'agreedPrice', 'createdAt', 'status', 'scheduledAt'])
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['proposedScheduledAt', 'proposedBy'])
+        && request.resource.data.get('proposedBy', '') == request.auth.uid
+        && request.resource.data.get('proposedScheduledAt', request.time)
+             > request.time;
+      allow update: if signedIn()
+        && (resource.data.customerId == request.auth.uid
+            || resource.data.workerId == request.auth.uid)
+        && resource.data.get('proposedBy', '') != request.auth.uid
+        && resource.data.get('proposedBy', '') != ''
+        && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
+                      'agreedPrice', 'createdAt', 'status'])
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['scheduledAt', 'proposedScheduledAt', 'proposedBy'])
+        && request.resource.data.get('proposedScheduledAt', null) == null
+        && (request.resource.data.get('scheduledAt', null)
+              == resource.data.get('proposedScheduledAt', null)
+            || request.resource.data.get('scheduledAt', null)
+                 == resource.data.get('scheduledAt', null));
       // Admin cancel / force-complete without Cloud Functions
       // (bookings module), mirroring adminBookingAction.
       allow update: if hasModule('bookings')
-        && resource.data.status in ['booked', 'on_the_way', 'in_progress']
+        && resource.data.status in ['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress']
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'adminAction', 'adminReason',
                        'adminActorId', 'cancelledAt', 'completedAt',
@@ -440,8 +639,14 @@ service cloud.firestore {
         && request.resource.data.rating is number
         && request.resource.data.rating >= 1
         && request.resource.data.rating <= 5
+        && id == 'review_' + request.resource.data.bookingId
+        && request.resource.data.get('text', '') is string
+        && request.resource.data.get('text', '').size() <= 500
+        && request.resource.data.get('createdAt', null) == request.time
         && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId == request.auth.uid
-        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status == 'completed';
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId == request.resource.data.workerId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status == 'completed'
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('reviewed', false) != true;
       // Moderation hide/unhide without Cloud Functions: only the
       // visibility fields may move (mirrors adminModerateReview).
       allow update: if hasModule('moderation')
@@ -504,7 +709,7 @@ service cloud.firestore {
           && d.get('typing', {}).keys().hasOnly(d.get('participants', []));
       }
       allow read: if isParticipant(resource.data) || hasModule('support');
-      allow create: if contactVerified()
+      allow create: if notMaintenance() && contactVerified()
         && request.resource.data.keys().hasOnly([
              'participants', 'participantIds', 'participantNames',
              'participantPhotos', 'customerId', 'workerId', 'requestId',
@@ -531,7 +736,23 @@ service cloud.firestore {
              .get(request.resource.data.participants[0], ''))
         && photoValueOk(request.resource.data.get('participantPhotos', {})
              .get(request.resource.data.participants[1], ''))
-        && chatMembersOnly(request.resource.data);
+        && chatMembersOnly(request.resource.data)
+        // FR-CHAT-001: a chat exists only for a bid or its booking,
+        // between that request's customer and bidding professional.
+        && (
+          (request.resource.data.get('bookingId', '') is string
+            && request.resource.data.get('bookingId', '') != ''
+            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
+                 == request.resource.data.customerId
+            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+                 == request.resource.data.workerId)
+          || (request.resource.data.get('requestId', '') is string
+            && request.resource.data.get('requestId', '') != ''
+            && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId
+                 == request.resource.data.customerId
+            && get(/databases/$(db)/documents/offers/$(request.resource.data.requestId + '_' + request.resource.data.workerId)).data.status
+                 in ['pending', 'countered', 'accepted'])
+        );
       // Participants may move only the live thread state. Identity fields
       // (participants, participantIds, customerId, workerId, createdAt)
       // are immutable because they are absent from this whitelist.
@@ -546,6 +767,23 @@ service cloud.firestore {
         && photoValueOk(request.resource.data.get('participantPhotos', {})
              .get(request.auth.uid, ''))
         && chatMembersOnly(request.resource.data)
+        // Booking/request linkage may only point at a booking or bid
+        // between these same two participants (losing bidders cannot
+        // attach an unrelated bookingId to keep messaging).
+        && (request.resource.data.get('bookingId', '')
+              == resource.data.get('bookingId', '')
+            || (request.resource.data.get('bookingId', '') != ''
+              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
+                   == resource.data.customerId
+              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+                   == resource.data.workerId))
+        && (request.resource.data.get('requestId', '')
+              == resource.data.get('requestId', '')
+            || (request.resource.data.get('requestId', '') != ''
+              && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId
+                   == resource.data.customerId
+              && get(/databases/$(db)/documents/offers/$(request.resource.data.requestId + '_' + resource.data.workerId)).data.status
+                   in ['pending', 'countered', 'accepted']))
         // Nobody may attribute the last message to the other side.
         && (!('lastSenderId' in request.resource.data.diff(resource.data)
                 .affectedKeys())
@@ -565,8 +803,18 @@ service cloud.firestore {
         }
         // Participants, plus support admins moderating a reported chat.
         allow read: if isParticipant(parentChat()) || hasModule('support');
-        allow create: if contactVerified()
+        allow create: if notMaintenance() && contactVerified()
           && isParticipant(parentChat())
+          // Losing/closed bids reject new messages (FR-CHAT-001);
+          // the winner's booking chat continues.
+          && ((parentChat().get('bookingId', '') != ''
+              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.customerId
+                   == parentChat().customerId
+              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.workerId
+                   == parentChat().workerId)
+              || parentChat().get('requestId', '') == ''
+              || get(/databases/$(db)/documents/offers/$(parentChat().requestId + '_' + parentChat().workerId)).data.status
+                   in ['pending', 'countered', 'accepted'])
           && request.resource.data.keys().hasOnly([
                'senderId', 'type', 'text', 'mediaUrl', 'mediaPath',
                'mediaName', 'mediaSize', 'mediaMime', 'durationMs', 'lat',
@@ -643,7 +891,9 @@ service cloud.firestore {
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.amount is number
-        && request.resource.data.amount > 0;
+        && request.resource.data.amount > 0
+        && request.resource.data.amount <= 10000000
+        && request.resource.data.keys().size() <= 15;
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
       // Admin verify/reject without Cloud Functions (payments
       // module), mirroring verifyPayment/rejectPayment. The worker
@@ -664,6 +914,19 @@ service cloud.firestore {
     // create is allowed for a verified sender naming themselves,
     // with a whitelisted shape and size caps. Push (FCM) still needs
     // Functions/Blaze and degrades to this in-app list.
+    // FCM device tokens (Phase 10 receiving only): owner-only.
+    match /users/{uid}/deviceTokens/{tokenId} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys()
+             .hasOnly(['token', 'platform', 'updatedAt'])
+        && request.resource.data.get('token', '') is string
+        && request.resource.data.get('token', '').size() >= 10
+        && request.resource.data.get('token', '').size() <= 512
+        && request.resource.data.get('platform', '') is string
+        && request.resource.data.get('platform', '').size() <= 30;
+    }
+
     match /notifications/{id} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid
         || hasModule('support'));
@@ -677,12 +940,15 @@ service cloud.firestore {
         && request.resource.data.get('userId', '') != request.auth.uid
         && request.resource.data.get('type', '') in [
              'new_request', 'new_offer', 'offer_countered',
-             'offer_accepted', 'booking_update', 'announcement']
+             'offer_accepted', 'booking_update', 'announcement',
+             'chat_message', 'dispute_update', 'wallet_update',
+             'support_update', 'verification_update']
         && request.resource.data.get('title', '') is string
         && request.resource.data.get('title', '').size() <= 120
         && request.resource.data.get('body', '') is string
         && request.resource.data.get('body', '').size() <= 1000
-        && request.resource.data.get('read', true) == false;
+        && request.resource.data.get('read', true) == false
+        && request.resource.data.get('createdAt', null) == request.time;
       allow update: if signedIn() && resource.data.userId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
       allow delete: if false;
@@ -698,6 +964,8 @@ service cloud.firestore {
              'status', 'createdAt'])
         && request.resource.data.get('reporterId', '') == request.auth.uid
         && request.resource.data.get('status', '') == 'open'
+        && request.resource.data.get('type', '') is string
+        && request.resource.data.get('type', '').size() <= 40
         && request.resource.data.get('reason', '') is string
         && request.resource.data.get('reason', '').size() <= 1000;
       allow read: if signedIn()
@@ -715,16 +983,18 @@ service cloud.firestore {
     match /auditLog/{id} {
       allow read: if isSuper();
       allow create: if isAdmin()
-        && request.resource.data.get('actorId', '') == request.auth.uid;
+        && request.resource.data.get('actorId', '') == request.auth.uid
+        && request.resource.data.keys().size() <= 12
+        && request.resource.data.get('action', '') is string
+        && request.resource.data.get('action', '').size() <= 80;
       allow update, delete: if false;
     }
-    // Announcements: adminSendAnnouncement when Functions are
-    // deployed; on Spark the Admin app writes the announcement and
-    // fans out notification documents itself (support/announcements
-    // module). Recipients only ever see their notification.
+    // Announcements: on Spark the Admin app writes the announcement
+    // and fans out notification documents itself (announcements
+    // module only). Recipients only ever see their notification.
     match /announcements/{id} {
-      allow read: if hasModule('support');
-      allow create: if hasModule('support')
+      allow read: if hasModule('announcements');
+      allow create: if hasModule('announcements')
         && request.resource.data.get('sentBy', '') == request.auth.uid
         && request.resource.data.get('title', '') is string
         && request.resource.data.get('title', '').size() <= 120
@@ -736,23 +1006,125 @@ service cloud.firestore {
     // Managed location lists for the map/admin dashboard.
     match /locations/{id} {
       allow read: if true;
-      allow create, update: if hasModule('locations');
+      allow create, update: if hasModule('locations')
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.get('name', '').size() <= 120
+        && request.resource.data.keys().size() <= 15;
       allow delete: if false; // soft-disable via active=false
     }
     match /popularAreas/{id} {
       allow read: if true;
-      allow create, update: if hasModule('locations');
+      allow create, update: if hasModule('locations')
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.get('name', '').size() <= 120
+        && request.resource.data.keys().size() <= 15;
       allow delete: if false;
     }
 
-    // Server-only collections: TOTP secrets/backup-code hashes, step-up
-    // sessions and the owner-claim record. No client may read or write
+    // Server-only legacy collections and the owner-claim record.
+    // No client may read or write
     // these under any role; only Cloud Functions (Admin SDK, which bypasses
     // rules) touch them.
     match /adminSecrets/{uid} { allow read, write: if false; }
     match /adminSessions/{id} { allow read, write: if false; }
     match /platform/{id} { allow read, write: if false; }
     match /platform/{id}/{document=**} { allow read, write: if false; }
+
+    // Phase 7 wallet: owner/admin read. Balance writes only by
+    // payments admin (bank credit) or owner reserve/release/deduct
+    // transitions with non-negative balances and no total increase.
+    // NOTE: client transactions are not a trusted server; production
+    // financial processing requires server verification (Spark limit).
+    match /wallets/{id} {
+      allow read: if signedIn() && (id == request.auth.uid || hasModule('payments'));
+      allow create: if hasModule('payments')
+        && request.resource.data.workerId == id
+        && request.resource.data.availablePaisa >= 0
+        && request.resource.data.reservedPaisa >= 0;
+      allow update: if request.resource.data.workerId == id
+        && request.resource.data.availablePaisa >= 0
+        && request.resource.data.reservedPaisa >= 0
+        && (hasModule('payments')
+          || (id == request.auth.uid && contactVerified()
+            && request.resource.data.availablePaisa + request.resource.data.reservedPaisa
+               <= resource.data.availablePaisa + resource.data.reservedPaisa));
+      allow delete: if false;
+    }
+    match /walletTransactions/{id} {
+      allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
+      allow create: if contactVerified()
+        && request.resource.data.amountPaisa is int
+        && request.resource.data.amountPaisa >= 0
+        && request.resource.data.amountPaisa <= 1000000000
+        && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record','bank_topup','safepay_topup']
+        && request.resource.data.keys().size() <= 15
+        && request.resource.data.currency == 'PKR'
+        && request.resource.data.status == 'completed'
+        && (hasModule('payments')
+          || (request.resource.data.workerId == request.auth.uid
+            && request.resource.data.actorId == request.auth.uid
+            && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record']));
+      allow update, delete: if false;
+    }
+    match /walletFundingRequests/{id} {
+      allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
+      allow create: if notMaintenance() && contactVerified()
+        && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.amountPaisa is int
+        && request.resource.data.amountPaisa > 0
+        && request.resource.data.amountPaisa <= 1000000000
+        && request.resource.data.keys().size() <= 15
+        && request.resource.data.currency == 'PKR'
+        && ((request.resource.data.method == 'bank_transfer' && request.resource.data.status == 'pending')
+          || (request.resource.data.method == 'safepay' && request.resource.data.status == 'pending_verification'));
+      allow update: if hasModule('payments')
+        && resource.data.status == 'pending'
+        && resource.data.method == 'bank_transfer'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status','reviewerId','reviewedAt','reason'])
+        && request.resource.data.status in ['approved','rejected']
+        && request.resource.data.reviewerId == request.auth.uid;
+      allow delete: if false;
+    }
+    match /transactions/{id} { allow read, write: if false; }
+    // Phase 8 disputes: deterministic id prevents duplicates; customer
+    // creates within 12h of completion; admin (bookings module) decides
+    // with reason; no refund/reversal fields are writable.
+    match /disputes/{id} {
+      allow read: if signedIn() && (resource.data.customerId == request.auth.uid
+        || resource.data.workerId == request.auth.uid || hasModule('bookings'));
+      allow create: if contactVerified()
+        && id == 'dispute_' + request.resource.data.bookingId
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.get('reason', '') is string
+        && request.resource.data.get('reason', '').size() > 0
+        && request.resource.data.get('reason', '').size() <= 1000
+        && request.resource.data.get('createdAt', null) == request.time
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId == request.resource.data.workerId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status in ['completed', 'disputed']
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('completedAt', request.time)
+             + duration.value(12, 'h') >= request.time;
+      allow update: if hasModule('bookings')
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'decided'
+        && request.resource.data.get('decision', '') in ['customer_upheld', 'professional_upheld', 'no_action']
+        && request.resource.data.get('decisionReason', '') is string
+        && request.resource.data.get('decisionReason', '').size() > 0
+        && request.resource.data.get('decidedBy', '') == request.auth.uid
+        && request.resource.data.get('decidedAt', null) == request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'decision', 'decisionReason', 'decidedBy', 'decidedAt']);
+      allow delete: if false;
+      match /history/{hid} {
+        allow read: if hasModule('bookings');
+        allow create: if hasModule('bookings') && hid == 'decision'
+          && request.resource.data.get('actorId', '') == request.auth.uid
+          && request.resource.data.get('createdAt', null) == request.time;
+        allow update, delete: if false;
+      }
+    }
 
     match /{document=**} { allow read, write: if false; }
   }

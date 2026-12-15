@@ -188,6 +188,7 @@ String statusLabel(Object? status) {
     'in_progress' => 'In progress',
     'no_show' => 'No show',
     'done_by_worker' => 'Done by worker',
+    'awaiting_acceptance' => 'Awaiting professional acceptance',
     _ => s
         .replaceAll('_', ' ')
         .split(' ')
@@ -208,8 +209,20 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
   return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 }
 
+/// True when [worker] offers [category]: the multi-category list
+/// (Phase 3, FR-PROF-002 / FR-CAT-004) contains it, or the legacy
+/// single `mainTrade` equals it. Legacy documents written before
+/// `categories[]` existed keep matching through `mainTrade`, and
+/// new documents always store `mainTrade` = first category, so
+/// both checks agree for them.
+bool workerOffersCategory(Map<String, dynamic> worker, String category) {
+  if (worker['mainTrade'] == category) return true;
+  final categories = worker['categories'];
+  return categories is List && categories.contains(category);
+}
+
 /// Workers a new request is shown to: approved + available, matching
-/// trade (or the one targeted worker), inside their service radius
+/// category (or the one targeted worker), inside their service radius
 /// when both points are known. A worker with no base point yet is
 /// still notified (their area label matched the trade search), so a
 /// missing map pin never silently hides a real worker. The customer
@@ -231,7 +244,7 @@ List<String> eligibleNotifiedWorkerIds({
     if (!workerVisibleToCustomers(w.data)) continue;
     if (targetWorkerId != null && targetWorkerId.isNotEmpty) {
       if (w.id != targetWorkerId) continue;
-    } else if (w.data['mainTrade'] != category) {
+    } else if (!workerOffersCategory(w.data, category)) {
       continue;
     }
     final base = w.data['base'];
@@ -308,9 +321,11 @@ Map<String, dynamic> offerDocShape({
       'createdAt': createdAt,
     };
 
-/// Booking document shape, created by the customer accepting an
-/// offer. Rules require: customerId == uid, status 'booked', and the
-/// request belongs to the customer.
+/// Booking document shape, created by the customer selecting the
+/// winning bid (FR-BOOK-001): exactly one booking, awaiting
+/// professional acceptance, agreed price frozen from the accepted
+/// bid/counter. [scheduledAt] is copied from the request so both
+/// parties see the same agreed schedule (FR-BOOK-004).
 Map<String, dynamic> bookingDocShape({
   required String requestId,
   required String customerId,
@@ -319,6 +334,8 @@ Map<String, dynamic> bookingDocShape({
   required String category,
   required num agreedPrice,
   required Object createdAt,
+  String? offerId,
+  Object? scheduledAt,
 }) =>
     {
       'requestId': requestId,
@@ -327,7 +344,9 @@ Map<String, dynamic> bookingDocShape({
       'workerName': workerName,
       'category': category,
       'agreedPrice': agreedPrice,
-      'status': 'booked',
+      if (offerId != null) 'offerId': offerId,
+      'scheduledAt': scheduledAt,
+      'status': 'awaiting_acceptance',
       'createdAt': createdAt,
     };
 
@@ -338,6 +357,11 @@ const notificationTypes = [
   'offer_accepted',
   'booking_update',
   'announcement',
+  'chat_message',
+  'dispute_update',
+  'wallet_update',
+  'support_update',
+  'verification_update',
 ];
 
 /// In-app notification written by the other party (no Cloud

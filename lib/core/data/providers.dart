@@ -4,7 +4,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
+import '../location/free_map.dart';
 import '../models/models.dart';
 
 bool get firebaseReady => Firebase.apps.isNotEmpty;
@@ -22,12 +24,12 @@ final selectedCategoryProvider = StateProvider<String>((ref) => 'All');
 // ---------------------------------------------------------------------------
 // Live connection status (v5.1.8)
 //
-// "Demo everywhere" was impossible to diagnose on the phone because empty
-// collections, query errors, rules refusals and plain offline all collapsed
-// into the same Demo banner. This probe separates them: it makes one small
-// server-only Firestore read (`categories`, readable signed-out) so the UI
-// can honestly say "Connected to live server" only when the server actually
-// answered, and "Offline — showing demo" when it did not.
+// Empty collections, query errors, rules refusals and plain offline must
+// never collapse into one another (and never into sample/demo content).
+// This probe makes one small server-only Firestore read (`categories`,
+// readable signed-out) so the UI can honestly say "Connected to live
+// server" only when the server actually answered, and show an
+// offline/error state with retry when it did not.
 
 enum ConnectionKind { connected, offline }
 
@@ -54,8 +56,9 @@ class ConnectionStatus {
 
   bool get isConnected => kind == ConnectionKind.connected;
 
-  String get headline =>
-      isConnected ? 'Connected to live server' : 'Offline — showing demo';
+  String get headline => isConnected
+      ? 'Connected to live server'
+      : 'Offline — live data unavailable';
 
   String get subtitle {
     if (isConnected) {
@@ -63,11 +66,8 @@ class ConnectionStatus {
           ? 'Live workers, requests and chats come from the server.'
           : 'The server is reachable. Sign in to send requests and chat.';
     }
-    return signedIn
-        ? 'The live server could not be reached, so sample demo '
-            'content is shown below your live section.'
-        : 'The live server could not be reached. Sign in and check '
-            'your internet connection, then retry.';
+    return 'The live server could not be reached, so live data cannot '
+        'be shown right now. Check your internet connection, then retry.';
   }
 }
 
@@ -126,7 +126,7 @@ final connectionStatusProvider = FutureProvider<ConnectionStatus>((ref) {
 ///
 /// Approved workers are listed even when their availability toggle is off
 /// (the card shows "Busy"): hiding them made a live server with real but
-/// busy workers look exactly like an empty demo backend, because a worker
+/// busy workers look exactly like an empty backend, because a worker
 /// document starts `available: false` and stays that way until the worker
 /// flips the toggle after approval. Available workers rank first, then
 /// nearest, then best rated. Category matching ignores case and stray
@@ -135,20 +135,60 @@ List<Worker> filterWorkers(
   List<Worker> all, {
   required String category,
   LocationPoint? loc,
+}) =>
+    searchWorkers(all, category: category, loc: loc);
+
+/// Phase 4 discovery search/filter (FR-CUST-004/005, FR-MAP-004).
+/// Pure and client-side over the bounded approved-workers stream: no
+/// extra Firestore reads per keystroke and no full-text claim — keyword
+/// matches name, categories, services, bio and coarse area. Only
+/// approved professionals are discoverable; filters combine (AND).
+List<Worker> searchWorkers(
+  List<Worker> all, {
+  String category = 'All',
+  String query = '',
+  bool availableOnly = false,
+  double? minRating,
+  int? maxFee,
+  LocationPoint? loc,
+  double? maxDistanceKm,
 }) {
   final wanted = category.trim().toLowerCase();
-  final list = all
-      .where((w) => wanted == 'all' || w.service.trim().toLowerCase() == wanted)
-      .toList();
+  final q = query.trim().toLowerCase();
+  final list = all.where((w) {
+    if (!w.isDiscoverable) return false;
+    if (wanted != 'all' &&
+        !w.allCategories.any((c) => c.trim().toLowerCase() == wanted)) {
+      return false;
+    }
+    if (availableOnly && !w.available) return false;
+    if (minRating != null && w.rating < minRating) return false;
+    if (maxFee != null && w.baseFee > maxFee) return false;
+    if (q.isNotEmpty) {
+      final haystack = [
+        w.name,
+        w.service,
+        w.areaLabel,
+        w.bio,
+        ...w.allCategories,
+        ...w.services,
+      ].join(' ').toLowerCase();
+      if (!haystack.contains(q)) return false;
+    }
+    return true;
+  }).toList();
   if (loc != null) {
     for (final w in list) {
       w.distanceKm = (w.lat == 0 && w.lng == 0)
           ? null
           : Geolocator.distanceBetween(loc.lat, loc.lng, w.lat, w.lng) / 1000;
     }
-    // SRS eligibility: the worker's service radius must contain the point.
-    // Workers without coordinates stay listed (distance unknown).
-    list.removeWhere((w) => w.distanceKm != null && w.distanceKm! > w.radiusKm);
+    // Worker's service radius must contain the point; optional customer
+    // distance cap applies on top. Unknown distance stays listed.
+    list.removeWhere((w) =>
+        w.distanceKm != null &&
+        (w.distanceKm! > w.radiusKm ||
+            (maxDistanceKm != null && w.distanceKm! > maxDistanceKm)));
   }
   list.sort((a, b) {
     if (a.available != b.available) return a.available ? -1 : 1;
@@ -157,6 +197,25 @@ List<Worker> filterWorkers(
     return b.rating.compareTo(a.rating);
   });
   return list;
+}
+
+/// Location-permission decision (FR-MAP-001), pure for tests. Location
+/// is always optional: every non-granted outcome keeps manual search.
+enum LocationAccess { granted, denied, deniedForever, serviceDisabled }
+
+LocationAccess locationAccess({
+  required bool serviceEnabled,
+  required LocationPermission permission,
+}) {
+  return switch (currentLocationOutcome(
+      serviceEnabled: serviceEnabled, permission: permission)) {
+    CurrentLocationOutcome.serviceDisabled => LocationAccess.serviceDisabled,
+    CurrentLocationOutcome.denied => LocationAccess.denied,
+    CurrentLocationOutcome.deniedForever => LocationAccess.deniedForever,
+    // Granted, and unable-to-determine (treated as failure by the map
+    // screens' message logic; discovery simply proceeds without a fix).
+    _ => LocationAccess.granted,
+  };
 }
 
 /// Live approved workers from Firestore (SRS FR-SRCH-01..03).
@@ -169,13 +228,19 @@ List<Worker> filterWorkers(
 /// query is permitted signed-in or signed-out.
 ///
 /// An empty first snapshot from the local cache is held briefly for the
-/// server snapshot, so a live list does not flash the demo section on every
+/// server snapshot, so a live list does not flash an empty state on every
 /// cold start; if the server never answers (genuinely offline) the empty
-/// list is emitted and the UI shows its offline state above the demo
-/// section. Cached real workers are emitted at once — they are real data.
+/// list is emitted and the UI shows its empty/offline state with retry.
+/// Cached real workers are emitted at once — they are real data. When
+/// Firebase never started this is an error, not an empty list, so the UI
+/// cannot mistake "not configured" for "no workers yet". No demo/seed
+/// workers are ever substituted.
 final workersProvider =
     StreamProvider.family<List<Worker>, String>((ref, category) {
-  if (!firebaseReady) return Stream.value(const []);
+  if (!firebaseReady) {
+    return Stream.error(
+        StateError('Live workers unavailable: Firebase is not started'));
+  }
   final loc = ref.watch(selectedLocationProvider);
   final controller = StreamController<List<Worker>>();
   var serverConfirmed = false;
@@ -215,10 +280,15 @@ final workersProvider =
 });
 
 /// Live category names from Firestore `categories` (admin editable, SRS
-/// FR-CAT-02); empty when none are seeded yet, callers fall back to the
-/// bundled list. Ordered by the admin `sortOrder` field when present.
+/// FR-CAT-001..004). Empty means none are configured yet and callers must
+/// show an empty state — there is no bundled fallback list. When Firebase
+/// never started this is an error, not an empty list. Ordered by the
+/// admin `sortOrder` field when present.
 final categoriesProvider = StreamProvider<List<String>>((ref) {
-  if (!firebaseReady) return Stream.value(const []);
+  if (!firebaseReady) {
+    return Stream.error(
+        StateError('Live categories unavailable: Firebase is not started'));
+  }
   return FirebaseFirestore.instance
       .collection('categories')
       .where('active', isEqualTo: true)
@@ -236,6 +306,35 @@ final categoriesProvider = StreamProvider<List<String>>((ref) {
         return byOrder != 0 ? byOrder : a.name.compareTo(b.name);
       });
     return rows.map((r) => r.name).toList();
+  });
+});
+
+/// Admin-configured popular areas (`settings/popularAreas`), live.
+/// Empty means none configured; no hardcoded areas are substituted.
+final popularAreasProvider = StreamProvider<Map<String, LatLng>>((ref) {
+  if (!firebaseReady) {
+    return Stream.error(
+        StateError('Live areas unavailable: Firebase is not started'));
+  }
+  return FirebaseFirestore.instance
+      .collection('settings')
+      .doc('popularAreas')
+      .snapshots()
+      .map((doc) {
+    final raw = doc.data()?['areas'];
+    final rows = raw is List
+        ? raw.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList()
+        : <Map<String, dynamic>>[];
+    rows.sort((a, b) => ((a['sortOrder'] as num?) ?? 999)
+        .compareTo((b['sortOrder'] as num?) ?? 999));
+    return {
+      for (final r in rows)
+        if ((r['name'] as String?)?.trim().isNotEmpty == true &&
+            r['lat'] is num &&
+            r['lng'] is num)
+          (r['name'] as String).trim():
+              LatLng((r['lat'] as num).toDouble(), (r['lng'] as num).toDouble()),
+    };
   });
 });
 

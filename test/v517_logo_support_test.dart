@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:hunar_near_me/core/app_config.dart';
 import 'package:hunar_near_me/features/profile/profile_screen.dart';
-import 'package:hunar_near_me/screens/scr_161_about_hunar_near_me.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -15,8 +14,8 @@ void main() {
       expect(AppConfig.supportPhoneDisplay, '0326 2630381');
       expect(AppConfig.supportPhoneIntl, '+923262630381');
       expect(AppConfig.supportWhatsAppUrl, 'https://wa.me/923262630381');
-      expect(AppConfig.appVersion, '5.1.10');
-      expect(AppConfig.versionLabel, 'Version 5.1.10');
+      expect(AppConfig.appVersion, '5.1.11');
+      expect(AppConfig.versionLabel, 'Version 5.1.11');
     });
 
     test('logo asset exists in the bundle', () async {
@@ -46,17 +45,19 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('About screen shows logo, version and support number',
+    testWidgets('Help screen shows logo, app name and support number',
         (tester) async {
       tester.view.physicalSize = const Size(360, 740);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      await tester
-          .pumpWidget(const MaterialApp(home: Scr161AboutHunarNearMe()));
+      await tester.pumpWidget(
+          const ProviderScope(child: MaterialApp(home: HelpScreen())));
       await tester.pumpAndSettle();
 
-      expect(find.byType(Image), findsOneWidget);
-      expect(find.text('Version 5.1.10'), findsOneWidget);
+      expect(find.byType(Image), findsWidgets);
+      // Live/default branding name with the support suffix; the
+      // version label lives on Profile/Settings, not Help.
+      expect(find.text('Hunar Near Me support'), findsOneWidget);
       expect(find.textContaining('0326 2630381'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

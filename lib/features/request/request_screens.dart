@@ -3,12 +3,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart';
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
@@ -59,23 +59,40 @@ class RequestRepository {
   Future<String> create(RequestDraft d, int minGuide) async {
     final u = FirebaseAuth.instance.currentUser!;
     final notified = await eligibleWorkerIds(d, u.uid);
+    // FR-BID-010/FR-CONFIG-001: admin presets, default 24h.
+    var hours = defaultBidDurationHours;
+    try {
+      final sys = await FirebaseFirestore.instance
+          .collection('settings')
+          .doc('system')
+          .get()
+          .timeout(const Duration(seconds: 5));
+      final presets =
+          bidDurationPresets(sys.data()?['bidDurationPresetsHours']);
+      hours = defaultBidHours(sys.data()?['defaultBidDurationHours'], presets);
+    } catch (_) {/* default 24h */}
+    final now = DateTime.now();
     final ref = await FirebaseFirestore.instance.collection('requests').add(
-          requestDocShape(
-            customerId: u.uid,
-            category: d.category,
-            subService: d.subService,
-            description: d.description,
-            location: d.location!.toMap(),
-            geo: GeoPoint(d.location!.lat, d.location!.lng),
-            proposedPrice: d.price,
-            notifiedWorkerIds: notified,
-            targetWorkerId: d.targetWorkerId,
-            scheduledAt: d.scheduledAt,
-            expiresAt: Timestamp.fromDate(
-                DateTime.now().add(const Duration(minutes: 15))),
-            createdAt: FieldValue.serverTimestamp(),
-          ),
-        );
+      {
+        ...requestDocShape(
+          customerId: u.uid,
+          category: d.category,
+          subService: d.subService,
+          description: d.description,
+          location: d.location!.toMap(),
+          geo: GeoPoint(d.location!.lat, d.location!.lng),
+          proposedPrice: d.price,
+          notifiedWorkerIds: notified,
+          targetWorkerId: d.targetWorkerId,
+          scheduledAt: d.scheduledAt,
+          expiresAt: Timestamp.fromDate(bidDeadline(now, hours)),
+          createdAt: FieldValue.serverTimestamp(),
+        ),
+        'bidDurationHours': hours,
+        'extensionUsed': false,
+        'publishedAt': FieldValue.serverTimestamp()
+      },
+    );
     await sendNotifications(
       notified,
       type: 'new_request',
@@ -90,8 +107,9 @@ class RequestRepository {
   /// after the request was posted (rules allow additions only) and
   /// notify just the newly added ones.
   Future<void> refreshNotifiedWorkers(String requestId) async {
+    if (!firebaseReady) return;
     final u = FirebaseAuth.instance.currentUser;
-    if (u == null || isDemoId(requestId)) return;
+    if (u == null) return;
     try {
       final db = FirebaseFirestore.instance;
       final ref = db.collection('requests').doc(requestId);
@@ -301,16 +319,7 @@ class _PriceState extends ConsumerState<PriceScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text(
-                'Could not connect to the server, so a demo request is running. '
-                'A real request will go through after setup.')));
-        final draft = ref.read(requestDraftProvider);
-        DemoStore.instance.addUserRequest(
-            category: draft.category,
-            description: draft.description,
-            price: _price,
-            areaLabel: draft.location?.areaLabel ?? '');
-        final id = DemoStore.instance.requests().first.id;
-        context.go('/request/waiting/$id');
+                'Request could not be published. Nothing was sent — check your connection and try again.')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -377,7 +386,7 @@ class _PriceState extends ConsumerState<PriceScreen> {
                         fontWeight: FontWeight.w600))),
           const SizedBox(height: 12),
           const Text(
-              'Workers can accept your price or send a counter-offer. The request expires in 15 minutes if nobody accepts.',
+              'Workers can accept your price or send a counter-offer. Bidding stays open for the admin-set duration (default 24 hours), extendable once by 24 hours.',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
         ]),
         bottomNavigationBar: BottomBarButton(
@@ -395,6 +404,7 @@ class WaitingScreen extends StatefulWidget {
 }
 
 class _WaitingState extends State<WaitingScreen> {
+  int _retry = 0;
   @override
   void initState() {
     super.initState();
@@ -409,113 +419,227 @@ class _WaitingState extends State<WaitingScreen> {
             leading: const AppBackButton(fallback: '/requests'),
             title: const Text('Request')),
         body: SafeArea(
-          child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance
-                .collection('requests')
-                .doc(widget.requestId)
-                .snapshots(),
-            builder: (context, snap) {
-              if (snap.hasError) logLoadError('waiting', snap.error!);
-              final isDemo = isDemoId(widget.requestId) || snap.hasError;
-              final demoReq = DemoStore.instance
-                  .requests()
-                  .where((r) => r.id == widget.requestId)
-                  .firstOrNull;
-              final m = isDemo
-                  ? <String, dynamic>{
-                      'category': demoReq?.category ?? 'Electrician',
-                      'proposedPrice': demoReq?.price ?? 500,
-                      'description': demoReq?.description ??
-                          'Ceiling fan repair and switch board check',
-                      'offerCount': demoReq?.offerCount ?? 3,
-                      'notifiedCount': 12,
+          child: !firebaseReady
+              ? FriendlyEmpty(
+                  icon: Icons.cloud_off_outlined,
+                  title: 'Request could not be loaded',
+                  subtitle:
+                      'The server is not available right now. Check your connection and try again.',
+                  actionLabel: 'Retry',
+                  onAction: () => setState(() => _retry++),
+                )
+              : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  key: ValueKey(_retry),
+                  stream: FirebaseFirestore.instance
+                      .collection('requests')
+                      .doc(widget.requestId)
+                      .snapshots(),
+                  builder: (context, snap) {
+                    if (snap.hasError) {
+                      logLoadError('waiting', snap.error!);
+                      return FriendlyEmpty(
+                        icon: Icons.cloud_off_outlined,
+                        title: 'Request could not be loaded',
+                        subtitle:
+                            'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+                        actionLabel: 'Retry',
+                        onAction: () => setState(() => _retry++),
+                      );
                     }
-                  : (snap.data?.data() ?? {});
-              final offers = ((m['offerCount'] as num?) ?? 0).toInt();
-              final notified = ((m['notifiedCount'] as num?) ?? 0).toInt();
-              final exp = (m['expiresAt'] as Timestamp?)?.toDate();
-              final left =
-                  exp == null ? Duration.zero : exp.difference(DateTime.now());
-              return Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(children: [
-                    const Spacer(),
-                    Container(
-                        width: 150,
-                        height: 150,
-                        decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AppColors.primary.withValues(alpha: .14)),
-                        child: Center(
-                            child: Container(
-                                width: 96,
-                                height: 96,
-                                decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: AppColors.primary),
-                                child: Center(
-                                    child: Text(
-                                        left.isNegative
-                                            ? '0:00'
-                                            : '${left.inMinutes}:${(left.inSeconds % 60).toString().padLeft(2, '0')}',
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 22,
-                                            fontWeight: FontWeight.w700)))))),
-                    const SizedBox(height: 20),
-                    if (isDemo) const DemoBadge(),
-                    const SizedBox(height: 8),
-                    const Text('Looking for workers',
-                        style: TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 6),
-                    Text(
-                        notified > 0
-                            ? '$notified ${notified == 1 ? 'worker' : 'workers'} near you ${notified == 1 ? 'was' : 'were'} notified. Offers appear here live.'
-                            : isDemo
-                                ? 'Notifying workers near you…'
-                                : 'No available workers for this trade yet. '
-                                    'Your request stays open and workers who '
-                                    'come online will be notified.',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppColors.textSecondary)),
-                    const SizedBox(height: 18),
-                    Card(
-                        child: ListTile(
-                            title: Text(m['category'] ?? '',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700)),
-                            subtitle: Text(
-                                '${pkr(m['proposedPrice'] ?? 0)} • ${m['description'] ?? ''}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis),
-                            trailing: Chip(
-                                label: Text('$offers offers'),
-                                backgroundColor: AppColors.tint))),
-                    const Spacer(),
-                    PrimaryButton(
-                        label: 'View offers',
-                        onPressed: () => context
-                            .push('/request/${widget.requestId}/offers')),
-                    const SizedBox(height: 10),
-                    OutlineButtonX(
-                        label: 'Cancel request',
-                        onPressed: () async {
-                          if (!isDemo) {
-                            try {
-                              await FirebaseFirestore.instance
-                                  .collection('requests')
-                                  .doc(widget.requestId)
-                                  .update({'status': 'cancelled'});
-                            } catch (e) {
-                              logLoadError('cancel request', e);
-                            }
-                          }
-                          if (context.mounted) context.go('/home');
-                        }),
-                  ]));
-            },
-          ),
+                    if (!snap.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (!snap.data!.exists) {
+                      return FriendlyEmpty(
+                        icon: Icons.inbox_outlined,
+                        title: 'Request not found',
+                        subtitle:
+                            'This request no longer exists or is not available to your account.',
+                        actionLabel: 'Back to my requests',
+                        onAction: () => context.go('/requests'),
+                      );
+                    }
+                    final m = snap.data!.data() ?? <String, dynamic>{};
+                    final offers = ((m['offerCount'] as num?) ?? 0).toInt();
+                    final notified =
+                        ((m['notifiedCount'] as num?) ?? 0).toInt();
+                    final exp = (m['expiresAt'] as Timestamp?)?.toDate();
+                    return Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(children: [
+                          const Spacer(),
+                          Container(
+                              width: 150,
+                              height: 150,
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color:
+                                      AppColors.primary.withValues(alpha: .14)),
+                              child: Center(
+                                  child: Container(
+                                      width: 96,
+                                      height: 96,
+                                      decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: AppColors.primary),
+                                      child: Center(
+                                          child: Text(
+                                              bidTimeRemaining(
+                                                  exp, DateTime.now()),
+                                              style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 17,
+                                                  fontWeight:
+                                                      FontWeight.w700)))))),
+                          const SizedBox(height: 20),
+                          const SizedBox(height: 8),
+                          const Text('Looking for workers',
+                              style: TextStyle(
+                                  fontSize: 17, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 6),
+                          Text(
+                              notified > 0
+                                  ? '$notified ${notified == 1 ? 'worker' : 'workers'} near you ${notified == 1 ? 'was' : 'were'} notified. Offers appear here live.'
+                                  : 'No available workers for this trade yet. '
+                                      'Your request stays open and workers who '
+                                      'come online will be notified.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  color: AppColors.textSecondary)),
+                          const SizedBox(height: 18),
+                          Card(
+                              child: ListTile(
+                                  title: Text(m['category'] ?? '',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                  subtitle: Text(
+                                      '${pkr(m['proposedPrice'] ?? 0)} • ${m['description'] ?? ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                  trailing: Chip(
+                                      label: Text('$offers offers'),
+                                      backgroundColor: AppColors.tint))),
+                          const Spacer(),
+                          if (canExtendRequest(m, DateTime.now())) ...[
+                            OutlineButtonX(
+                                label: 'Extend bidding by 24 hours (once)',
+                                onPressed: () async {
+                                  try {
+                                    await FirebaseFirestore.instance
+                                        .collection('requests')
+                                        .doc(widget.requestId)
+                                        .update({
+                                      'expiresAt': Timestamp.fromDate(
+                                          extendedDeadline(exp!)),
+                                      'extensionUsed': true,
+                                    });
+                                  } catch (e) {
+                                    logLoadError('extend request', e);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(const SnackBar(
+                                              content: Text(
+                                                  'Bidding could not be extended. Check your connection and try again.')));
+                                    }
+                                  }
+                                }),
+                            const SizedBox(height: 10),
+                          ],
+                          if (biddingOpen(m, DateTime.now())) ...[
+                            OutlineButtonX(
+                                label: 'Edit description',
+                                onPressed: () async {
+                                  final ctrl = TextEditingController(
+                                      text: m['description'] as String? ?? '');
+                                  final ok = await showDialog<bool>(
+                                    context: context,
+                                    builder: (_) => AlertDialog(
+                                      title: const Text('Edit description'),
+                                      content: TextField(
+                                          controller: ctrl,
+                                          maxLines: 4,
+                                          maxLength: 500),
+                                      actions: [
+                                        TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(context, false),
+                                            child: const Text('Cancel')),
+                                        FilledButton(
+                                            onPressed: () =>
+                                                Navigator.pop(context, true),
+                                            child: const Text('Save')),
+                                      ],
+                                    ),
+                                  );
+                                  if (ok == true &&
+                                      ctrl.text.trim().length >= 5) {
+                                    try {
+                                      await FirebaseFirestore.instance
+                                          .collection('requests')
+                                          .doc(widget.requestId)
+                                          .update({
+                                        'description': ctrl.text.trim(),
+                                        'updatedAt':
+                                            FieldValue.serverTimestamp(),
+                                      });
+                                    } catch (e) {
+                                      logLoadError('edit request', e);
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text(
+                                                    'Description could not be saved. Check your connection and try again.')));
+                                      }
+                                    }
+                                  }
+                                }),
+                            const SizedBox(height: 10),
+                          ],
+                          PrimaryButton(
+                              label: 'View offers',
+                              onPressed: () => context
+                                  .push('/request/${widget.requestId}/offers')),
+                          const SizedBox(height: 10),
+                          OutlineButtonX(
+                              label: 'Cancel request',
+                              onPressed: () async {
+                                {
+                                  try {
+                                    final db = FirebaseFirestore.instance;
+                                    final offers = await db
+                                        .collection('offers')
+                                        .where('requestId',
+                                            isEqualTo: widget.requestId)
+                                        .get();
+                                    final batch = db.batch();
+                                    batch.update(
+                                        db
+                                            .collection('requests')
+                                            .doc(widget.requestId),
+                                        {'status': 'cancelled'});
+                                    for (final o in offers.docs) {
+                                      if (bidActive(o.data())) {
+                                        batch.update(o.reference,
+                                            {'status': 'cancelled'});
+                                      }
+                                    }
+                                    await batch.commit();
+                                  } catch (e) {
+                                    logLoadError('cancel request', e);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(const SnackBar(
+                                              content: Text(
+                                                  'Request could not be cancelled. Check your connection and try again.')));
+                                    }
+                                    return;
+                                  }
+                                }
+                                if (context.mounted) context.go('/home');
+                              }),
+                        ]));
+                  },
+                ),
         ),
       );
 }
@@ -530,90 +654,13 @@ class MyRequestsScreen extends StatefulWidget {
 class _MyRequestsScreenState extends State<MyRequestsScreen> {
   static const _tabs = ['Open', 'Offers', 'Booked', 'Done'];
   int _selectedTab = 0;
-  bool _showDemo = false;
   int _retry = 0;
 
-  Widget _demoRequests({VoidCallback? onRetry}) => ListenableBuilder(
-        listenable: DemoStore.instance,
-        builder: (context, _) {
-          // Demo rows follow the same tabs as real ones, so a booked
-          // demo request leaves Open/Offers instead of reappearing.
-          final showRequests = _selectedTab == 0 || _selectedTab == 1;
-          final demoBookings = DemoStore.instance.bookings().where((b) =>
-              _selectedTab == 2
-                  ? const {'booked', 'on_the_way', 'in_progress'}
-                      .contains(b.status)
-                  : _selectedTab == 3
-                      ? const {'completed', 'cancelled'}.contains(b.status)
-                      : false);
-          final requests = showRequests
-              ? DemoStore.instance
-                  .requests()
-                  .where((r) => r.status == 'open')
-                  .toList()
-              : const <DemoRequest>[];
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 16),
-            children: [
-              DemoBanner(onRetry: onRetry),
-              const SizedBox(height: 8),
-              if (requests.isEmpty && demoBookings.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                      'No ${_tabs[_selectedTab].toLowerCase()} demo requests yet.',
-                      textAlign: TextAlign.center),
-                ),
-              for (final r in requests)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Card(
-                    child: ListTile(
-                      title: Row(children: [
-                        Flexible(
-                            child: Text(r.category,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700))),
-                        const Padding(
-                            padding: EdgeInsets.only(left: 6),
-                            child: DemoBadge()),
-                      ]),
-                      subtitle: Text(
-                          '${r.description}\n${pkr(r.price)} • ${r.offerCount} offers • ${r.areaLabel}'),
-                      isThreeLine: true,
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/request/${r.id}/offers'),
-                    ),
-                  ),
-                ),
-              for (final b in demoBookings)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Card(
-                    child: ListTile(
-                      title: Row(children: [
-                        Flexible(
-                            child: Text('${b.category} booking',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700))),
-                        const Padding(
-                            padding: EdgeInsets.only(left: 6),
-                            child: DemoBadge()),
-                      ]),
-                      subtitle: Text(
-                          '${b.workerName} • ${statusLabel(b.status)} • ${pkr(b.price)}'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/booking/${b.id}'),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      );
-
   bool _matchesTab(Map<String, dynamic> request) {
-    final status = (request['status'] as String? ?? 'open').toLowerCase();
+    final exp = request['expiresAt'];
+    final status = effectiveRequestStatus(
+        {...request, if (exp is Timestamp) 'expiresAt': exp.toDate()},
+        DateTime.now());
     final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
     switch (_selectedTab) {
       case 1:
@@ -623,11 +670,23 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                 .contains(status) &&
             (offers > 0 || status == 'offered' || status == 'offers');
       case 2:
-        return const {'booked', 'accepted', 'confirmed', 'in_progress'}
-            .contains(status);
+        return const {
+          'awaiting_acceptance',
+          'booked',
+          'accepted',
+          'confirmed',
+          'on_the_way',
+          'in_progress'
+        }.contains(status);
       case 3:
-        return const {'completed', 'done', 'cancelled', 'expired'}
-            .contains(status);
+        return const {
+          'completed',
+          'done',
+          'disputed',
+          'declined',
+          'cancelled',
+          'expired'
+        }.contains(status);
       default:
         return const {'open', 'pending', 'waiting'}.contains(status) &&
             offers == 0;
@@ -660,172 +719,159 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
             ),
           ),
           Expanded(
-            child: _showDemo
-                ? _demoRequests(
-                    onRetry: () => setState(() {
-                          _showDemo = false;
-                          _retry++;
-                        }))
-                : uid == null
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text('Sign in to view your requests.'),
-                            const SizedBox(height: 12),
-                            OutlinedButton(
-                              onPressed: () => context.go('/login'),
-                              child: const Text('Sign in'),
-                            ),
-                          ],
+            child: uid == null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Sign in to view your requests.'),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: () => context.go('/login'),
+                          child: const Text('Sign in'),
                         ),
-                      )
-                    : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                        key: ValueKey(_retry),
-                        stream: FirebaseFirestore.instance
-                            .collection('requests')
-                            .where('customerId', isEqualTo: uid)
-                            .snapshots(),
-                        builder: (context, snapshot) {
-                          if (snapshot.hasError) {
-                            logLoadError('my requests', snapshot.error!);
-                            return _demoRequests(
-                                onRetry: () => setState(() => _retry++));
+                      ],
+                    ),
+                  )
+                : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    key: ValueKey(_retry),
+                    stream: FirebaseFirestore.instance
+                        .collection('requests')
+                        .where('customerId', isEqualTo: uid)
+                        .snapshots(),
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        logLoadError('my requests', snapshot.error!);
+                        return FriendlyEmpty(
+                          icon: Icons.cloud_off_outlined,
+                          title: 'Requests could not be loaded',
+                          subtitle:
+                              'Check your internet connection and try again.\n${describeLoadError(snapshot.error!)}',
+                          actionLabel: 'Retry',
+                          onAction: () => setState(() => _retry++),
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+
+                      final requests = snapshot.data!.docs
+                          .where((doc) => _matchesTab(doc.data()))
+                          .toList()
+                        ..sort((a, b) {
+                          DateTime createdAt(
+                            QueryDocumentSnapshot<Map<String, dynamic>> doc,
+                          ) {
+                            final value = doc.data()['createdAt'];
+                            return value is Timestamp
+                                ? value.toDate()
+                                : DateTime.fromMillisecondsSinceEpoch(0);
                           }
-                          if (!snapshot.hasData) {
-                            return const Center(
-                                child: CircularProgressIndicator());
-                          }
 
-                          final requests = snapshot.data!.docs
-                              .where((doc) => _matchesTab(doc.data()))
-                              .toList()
-                            ..sort((a, b) {
-                              DateTime createdAt(
-                                QueryDocumentSnapshot<Map<String, dynamic>> doc,
-                              ) {
-                                final value = doc.data()['createdAt'];
-                                return value is Timestamp
-                                    ? value.toDate()
-                                    : DateTime.fromMillisecondsSinceEpoch(0);
-                              }
+                          return createdAt(b).compareTo(createdAt(a));
+                        });
 
-                              return createdAt(b).compareTo(createdAt(a));
-                            });
+                      if (requests.isEmpty) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.inbox_outlined,
+                                  size: 52,
+                                  color: AppColors.textSecondary,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'No ${_tabs[_selectedTab].toLowerCase()} requests yet.',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                if (_selectedTab == 0) ...[
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        context.push('/request/new'),
+                                    icon: const Icon(Icons.add),
+                                    label: const Text('Create a request'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }
 
-                          if (requests.isEmpty) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.inbox_outlined,
-                                      size: 52,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      'No ${_tabs[_selectedTab].toLowerCase()} requests yet.',
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    ),
-                                    if (_selectedTab == 0) ...[
-                                      const SizedBox(height: 12),
-                                      OutlinedButton.icon(
-                                        onPressed: () =>
-                                            context.push('/request/new'),
-                                        icon: const Icon(Icons.add),
-                                        label: const Text('Create a request'),
-                                      ),
-                                    ],
-                                    const SizedBox(height: 10),
-                                    OutlinedButton.icon(
-                                      onPressed: () =>
-                                          setState(() => _showDemo = true),
-                                      icon:
-                                          const Icon(Icons.play_circle_outline),
-                                      label: const Text('View demo requests'),
-                                    ),
-                                  ],
+                      return ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: requests.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final doc = requests[index];
+                          final request = doc.data();
+                          final category = request['category'] as String? ??
+                              request['subService'] as String? ??
+                              'Service request';
+                          final description =
+                              request['description'] as String? ?? '';
+                          final price =
+                              (request['proposedPrice'] as num?)?.toInt() ?? 0;
+                          final offers =
+                              (request['offerCount'] as num?)?.toInt() ?? 0;
+                          final bookingId = request['bookingId'] as String?;
+
+                          return Card(
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
+                              ),
+                              title: Text(
+                                category,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                            );
-                          }
-
-                          return ListView.separated(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: requests.length,
-                            separatorBuilder: (_, __) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (context, index) {
-                              final doc = requests[index];
-                              final request = doc.data();
-                              final category = request['category'] as String? ??
-                                  request['subService'] as String? ??
-                                  'Service request';
-                              final description =
-                                  request['description'] as String? ?? '';
-                              final price =
-                                  (request['proposedPrice'] as num?)?.toInt() ??
-                                      0;
-                              final offers =
-                                  (request['offerCount'] as num?)?.toInt() ?? 0;
-                              final bookingId = request['bookingId'] as String?;
-
-                              return Card(
-                                child: ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 8,
-                                  ),
-                                  title: Text(
-                                    category,
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (description.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      description,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
                                     style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textSecondary,
                                     ),
                                   ),
-                                  subtitle: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (description.isNotEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          description,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
-                                        style: const TextStyle(
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () {
-                                    if (bookingId != null) {
-                                      context.push('/booking/$bookingId');
-                                    } else if (offers > 0) {
-                                      context.push('/request/${doc.id}/offers');
-                                    } else {
-                                      context
-                                          .push('/request/waiting/${doc.id}');
-                                    }
-                                  },
-                                ),
-                              );
-                            },
+                                ],
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () {
+                                if (bookingId != null) {
+                                  context.push('/booking/$bookingId');
+                                } else if (offers > 0) {
+                                  context.push('/request/${doc.id}/offers');
+                                } else {
+                                  context.push('/request/waiting/${doc.id}');
+                                }
+                              },
+                            ),
                           );
                         },
-                      ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),

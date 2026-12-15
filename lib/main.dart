@@ -2,22 +2,19 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/app_check_bootstrap.dart';
 import 'core/app_config.dart';
 import 'core/branding.dart';
+import 'core/data/fcm_service.dart';
 import 'core/build_flags.dart';
-import 'core/demo/demo_store.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'firebase_options.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Restore on-phone demo state (accepted offers, chat messages) so demo
-  // actions survive an app restart (v5.1.1).
-  try {
-    await DemoStore.instance.ensureLoaded().timeout(const Duration(seconds: 3));
-  } catch (_) {
-    // Demo state is best-effort; never block app start on it.
-  }
+  // No on-device demo/seed state is loaded at startup: every screen
+  // shows live data, an honest empty state, or an error with retry.
   runApp(const ProviderScope(child: FirebaseBootstrap()));
 }
 
@@ -39,21 +36,12 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
 
   Future<void> _initializeFirebase() async {
     try {
-      await Firebase.initializeApp(
-        // Web has no google-services.json, so the public Firebase web
-        // config is passed explicitly (same project as Android).
-        options: kIsWeb
-            ? const FirebaseOptions(
-                apiKey: 'AIzaSyDw-dogb9zqOLBPzyCYBgzrihIk-kqDah8',
-                authDomain: 'hunar-near-me.firebaseapp.com',
-                projectId: 'hunar-near-me',
-                storageBucket: 'hunar-near-me.firebasestorage.app',
-                messagingSenderId: '392060917803',
-                appId: '1:392060917803:web:hunarnearmeweb',
-              )
-            : null,
-      ).timeout(const Duration(seconds: 15));
+      await Firebase.initializeApp(options: platformFirebaseOptions)
+          .timeout(const Duration(seconds: 15));
+      await activateAppCheck();
       AppConfig.firebaseReady = true;
+      FcmService.instance.onOpen = (route, _) => appRouter.push(route);
+      await FcmService.instance.init();
       // The splash already read the on-device branding; re-read it
       // now so the live logo/app name stream starts.
       ref.read(brandingRefreshProvider.notifier).state++;
@@ -120,9 +108,7 @@ class HunarApp extends ConsumerWidget {
         // private Admin APK keeps its own label. The web build ships
         // with Admin included but is still the public app, so it
         // keeps the public name in the browser tab.
-        title: (kAdminBuild && !kIsWeb)
-            ? appLabel
-            : ref.watch(appNameProvider),
+        title: (kAdminBuild && !kIsWeb) ? appLabel : ref.watch(appNameProvider),
         debugShowCheckedModeBanner: false,
         locale: const Locale('en'),
         supportedLocales: const [Locale('en')],
