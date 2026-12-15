@@ -9,6 +9,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
+import '../../core/widgets/pull_to_refresh.dart';
 
 /// Moderation, admin accounts, audit, system settings and analytics
 /// modules (v5.1.2). See admin_ops.dart for the shared pattern.
@@ -177,14 +178,12 @@ class _AdminReportsState extends State<AdminReportsScreen> {
     } on FirebaseException {
       if (mounted) {
         setState(() => _hidden.remove('${m['id']}'));
-        adminSnack(context,
-            'Could not resolve this report. Please try again.');
+        adminSnack(context, 'Could not resolve this report. Please try again.');
       }
     } catch (_) {
       if (mounted) {
         setState(() => _hidden.remove('${m['id']}'));
-        adminSnack(context,
-            'Could not resolve this report. Please try again.');
+        adminSnack(context, 'Could not resolve this report. Please try again.');
       }
     }
   }
@@ -441,9 +440,8 @@ class AdminAccountsScreen extends ConsumerWidget {
         superAdminOnly: true,
         builder: (context) {
           final claims = ref.watch(adminClaimsProvider).valueOrNull;
-          final user = adminBackendReady
-              ? FirebaseAuth.instance.currentUser
-              : null;
+          final user =
+              adminBackendReady ? FirebaseAuth.instance.currentUser : null;
           final role = claims?['adminRole'] as String? ?? AdminSession.role;
           final mods = claims?['adminModules'];
           final modules = role == 'superAdmin'
@@ -496,8 +494,8 @@ class AdminAccountsScreen extends ConsumerWidget {
                           const SizedBox(height: 6),
                           if (modules.isEmpty)
                             const Text('No modules in this account claims.',
-                                style: TextStyle(
-                                    color: AppColors.textSecondary))
+                                style:
+                                    TextStyle(color: AppColors.textSecondary))
                           else
                             Wrap(spacing: 6, runSpacing: 6, children: [
                               for (final m in modules) Chip(label: Text(m)),
@@ -1018,23 +1016,29 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                             'Disputes will appear here as soon as they are opened.',
                       );
                     }
-                    return ListView(children: [
-                      for (final d in docs)
-                        Card(
-                            child: ListTile(
-                          title: Text(
-                              'Booking ${d.data()['bookingId']} — ${d.data()['status']}'),
-                          subtitle: Text(
-                              '${d.data()['reason']}\nCommission: ${d.data()['commissionState'] ?? 'deducted_frozen'}'
-                              '${d.data()['decision'] != null ? '\nDecision: ${d.data()['decision']} — ${d.data()['decisionReason']}' : ''}'),
-                          isThreeLine: true,
-                          trailing: d.data()['status'] == 'open'
-                              ? FilledButton(
-                                  onPressed: () => _decide(context, d),
-                                  child: const Text('Decide'))
-                              : null,
-                        )),
-                    ]);
+                    return HunarPullToRefresh(
+                        onRefresh: () async {
+                          if (mounted) setState(() {});
+                        },
+                        child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              for (final d in docs)
+                                Card(
+                                    child: ListTile(
+                                  title: Text(
+                                      'Booking ${d.data()['bookingId']} — ${d.data()['status']}'),
+                                  subtitle: Text(
+                                      '${d.data()['reason']}\nCommission: ${d.data()['commissionState'] ?? 'deducted_frozen'}'
+                                      '${d.data()['decision'] != null ? '\nDecision: ${d.data()['decision']} — ${d.data()['decisionReason']}' : ''}'),
+                                  isThreeLine: true,
+                                  trailing: d.data()['status'] == 'open'
+                                      ? FilledButton(
+                                          onPressed: () => _decide(context, d),
+                                          child: const Text('Decide'))
+                                      : null,
+                                )),
+                            ]));
                   },
                 ),
         ),

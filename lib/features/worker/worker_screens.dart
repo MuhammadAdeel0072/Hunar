@@ -27,6 +27,7 @@ import '../auth/auth_screens.dart' show authRepoProvider;
 export '../../core/widgets/actor_nav.dart' show WorkerNav;
 import '../chat/chat_screens.dart' show openChat;
 import '../../core/profile_photo.dart' show PhotoAvatar;
+import '../../core/widgets/pull_to_refresh.dart';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 String? get _uid =>
@@ -104,117 +105,129 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                 }
                 final status = m['status'] as String? ?? 'draft';
                 final fee = feeStatusInfo(m);
-                return ListView(padding: const EdgeInsets.all(16), children: [
-                  Card(
-                      child: ListTile(
-                    leading: PhotoAvatar(
-                        name: m['displayName'] as String? ?? 'Worker',
-                        photoData: m['photoData'] as String?,
-                        photoUrl: m['photoUrl'] as String?,
-                        radius: 24),
-                    title: Text(m['displayName'] as String? ?? 'Worker',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 17)),
-                    subtitle: Text(
-                        'Worker • ${m['mainTrade'] ?? ''} • ${m['areaLabel'] ?? ''}\n'
-                        'Application: ${statusLabel(status)} • Fee: ${fee.label}'
-                        '${status == 'approved' && fee.needsOverride ? '\nApproved before fee verification — the fee is still ${fee.label.toLowerCase()}.' : ''}'),
-                    isThreeLine: true,
-                  )),
-                  const SizedBox(height: 10),
-                  Card(
-                      child: SwitchListTile(
-                    title: const Text('Available for work'),
-                    subtitle: Text(status == 'approved'
-                        ? 'Customers can see you in search when this is on.'
-                        : 'You appear in search after approval.'),
-                    value: m['available'] == true,
-                    onChanged: (v) async {
-                      if (v && status != 'approved') {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text(
-                                    'Admin approval comes first; then Available '
-                                    'can be turned on. Submit your profile.')));
-                        return;
-                      }
-                      try {
-                        await _db
-                            .collection('workers')
-                            .doc(me)
-                            .update({'available': v});
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                              content: Text('Could not change availability.'
-                                  '')));
-                        }
-                      }
+                return HunarPullToRefresh(
+                    onRefresh: () async {
+                      if (mounted) setState(() {});
                     },
-                  )),
-                  const SizedBox(height: 10),
-                  StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                    stream: _db
-                        .collection('bookings')
-                        .where('workerId', isEqualTo: me)
-                        .where('status', isEqualTo: 'completed')
-                        .snapshots(),
-                    builder: (context, bs) {
-                      if (bs.hasError) {
-                        logLoadError('earnings', bs.error!);
-                        return Card(
-                            child: ListTile(
-                          leading: const Icon(Icons.cloud_off_outlined,
-                              color: AppColors.primary),
-                          title: const Text('Earnings could not be loaded',
-                              style: TextStyle(fontWeight: FontWeight.w700)),
-                          subtitle: Text(describeLoadError(bs.error!)),
-                          trailing: TextButton(
-                            onPressed: () => setState(() => _retry++),
-                            child: const Text('Retry'),
+                    child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Card(
+                              child: ListTile(
+                            leading: PhotoAvatar(
+                                name: m['displayName'] as String? ?? 'Worker',
+                                photoData: m['photoData'] as String?,
+                                photoUrl: m['photoUrl'] as String?,
+                                radius: 24),
+                            title: Text(m['displayName'] as String? ?? 'Worker',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700, fontSize: 17)),
+                            subtitle: Text(
+                                'Worker • ${m['mainTrade'] ?? ''} • ${m['areaLabel'] ?? ''}\n'
+                                'Application: ${statusLabel(status)} • Fee: ${fee.label}'
+                                '${status == 'approved' && fee.needsOverride ? '\nApproved before fee verification — the fee is still ${fee.label.toLowerCase()}.' : ''}'),
+                            isThreeLine: true,
+                          )),
+                          const SizedBox(height: 10),
+                          Card(
+                              child: SwitchListTile(
+                            title: const Text('Available for work'),
+                            subtitle: Text(status == 'approved'
+                                ? 'Customers can see you in search when this is on.'
+                                : 'You appear in search after approval.'),
+                            value: m['available'] == true,
+                            onChanged: (v) async {
+                              if (v && status != 'approved') {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                        content: Text(
+                                            'Admin approval comes first; then Available '
+                                            'can be turned on. Submit your profile.')));
+                                return;
+                              }
+                              try {
+                                await _db
+                                    .collection('workers')
+                                    .doc(me)
+                                    .update({'available': v});
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content: Text(
+                                              'Could not change availability.'
+                                              '')));
+                                }
+                              }
+                            },
+                          )),
+                          const SizedBox(height: 10),
+                          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                            stream: _db
+                                .collection('bookings')
+                                .where('workerId', isEqualTo: me)
+                                .where('status', isEqualTo: 'completed')
+                                .snapshots(),
+                            builder: (context, bs) {
+                              if (bs.hasError) {
+                                logLoadError('earnings', bs.error!);
+                                return Card(
+                                    child: ListTile(
+                                  leading: const Icon(Icons.cloud_off_outlined,
+                                      color: AppColors.primary),
+                                  title: const Text(
+                                      'Earnings could not be loaded',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                  subtitle: Text(describeLoadError(bs.error!)),
+                                  trailing: TextButton(
+                                    onPressed: () => setState(() => _retry++),
+                                    child: const Text('Retry'),
+                                  ),
+                                ));
+                              }
+                              if (!bs.hasData) {
+                                return const Card(
+                                    child: ListTile(
+                                  leading: Icon(Icons.payments_outlined,
+                                      color: AppColors.primary),
+                                  title: Text('Loading earnings…'),
+                                ));
+                              }
+                              final docs = bs.data?.docs ?? [];
+                              final total = docs.fold<num>(
+                                  0,
+                                  (s, d) =>
+                                      s +
+                                      ((d.data()['agreedPrice'] as num?) ?? 0));
+                              return Card(
+                                  child: ListTile(
+                                leading: const Icon(Icons.payments_outlined,
+                                    color: AppColors.primary),
+                                title: Text('Earnings: ${pkr(total)}',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700)),
+                                subtitle: Text(
+                                    '${docs.length} completed ${docs.length == 1 ? 'job' : 'jobs'}'),
+                              ));
+                            },
                           ),
-                        ));
-                      }
-                      if (!bs.hasData) {
-                        return const Card(
-                            child: ListTile(
-                          leading: Icon(Icons.payments_outlined,
-                              color: AppColors.primary),
-                          title: Text('Loading earnings…'),
-                        ));
-                      }
-                      final docs = bs.data?.docs ?? [];
-                      final total = docs.fold<num>(
-                          0,
-                          (s, d) =>
-                              s + ((d.data()['agreedPrice'] as num?) ?? 0));
-                      return Card(
-                          child: ListTile(
-                        leading: const Icon(Icons.payments_outlined,
-                            color: AppColors.primary),
-                        title: Text('Earnings: ${pkr(total)}',
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(
-                            '${docs.length} completed ${docs.length == 1 ? 'job' : 'jobs'}'),
-                      ));
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  PrimaryButton(
-                      label: 'Edit profile, services and fee',
-                      onPressed: () => context.push('/worker/profile')),
-                  const SizedBox(height: 10),
-                  OutlineButtonX(
-                      label: 'New requests near me',
-                      icon: Icons.inbox_outlined,
-                      onPressed: () => context.go('/worker/requests')),
-                  const SizedBox(height: 10),
-                  OutlineButtonX(
-                      label: 'My jobs',
-                      icon: Icons.work_outline,
-                      onPressed: () => context.go('/worker/jobs')),
-                ]);
+                          const SizedBox(height: 14),
+                          PrimaryButton(
+                              label: 'Edit profile, services and fee',
+                              onPressed: () => context.push('/worker/profile')),
+                          const SizedBox(height: 10),
+                          OutlineButtonX(
+                              label: 'New requests near me',
+                              icon: Icons.inbox_outlined,
+                              onPressed: () => context.go('/worker/requests')),
+                          const SizedBox(height: 10),
+                          OutlineButtonX(
+                              label: 'My jobs',
+                              icon: Icons.work_outline,
+                              onPressed: () => context.go('/worker/jobs')),
+                        ]));
               },
             ),
       bottomNavigationBar: const WorkerNav(index: 0),
@@ -1308,59 +1321,71 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                             : () => context.push('/worker/profile'),
                       );
                     }
-                    return ListView.separated(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: docs.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (context, i) {
-                        final d = docs[i];
-                        final r = d.data();
-                        final loc = (r['location'] as Map?) ?? const {};
-                        return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(
-                                            child: Text(
-                                                '${r['category'] ?? ''} • ${r['subService'] ?? ''}',
+                    return HunarPullToRefresh(
+                        onRefresh: () async {
+                          if (mounted) setState(() {});
+                        },
+                        child: ListView.separated(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(16),
+                          itemCount: docs.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, i) {
+                            final d = docs[i];
+                            final r = d.data();
+                            final loc = (r['location'] as Map?) ?? const {};
+                            return Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Expanded(
+                                                child: Text(
+                                                    '${r['category'] ?? ''} • ${r['subService'] ?? ''}',
+                                                    style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700))),
+                                            Text(
+                                                pkr((r['proposedPrice']
+                                                        as num?) ??
+                                                    0),
                                                 style: const TextStyle(
-                                                    fontWeight:
-                                                        FontWeight.w700))),
-                                        Text(
-                                            pkr((r['proposedPrice'] as num?) ??
-                                                0),
-                                            style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                color: AppColors.primary)),
-                                      ]),
-                                  const SizedBox(height: 4),
-                                  Text(r['description'] as String? ?? ''),
-                                  Text(
-                                      '${loc['areaLabel'] ?? ''} • ${r['offerCount'] ?? 0} bids • ${bidTimeRemaining((r['expiresAt'] as Timestamp?)?.toDate(), DateTime.now())}',
-                                      style: const TextStyle(
-                                          color: AppColors.textSecondary,
-                                          fontSize: 12.5)),
-                                  const SizedBox(height: 10),
-                                  Wrap(spacing: 10, runSpacing: 8, children: [
-                                    FilledButton(
-                                        onPressed: () =>
-                                            _offer(context, d, myName),
-                                        child: const Text('Make offer')),
-                                    OutlinedButton(
-                                        onPressed: () => _decline(d),
-                                        child: const Text('Decline')),
-                                  ]),
-                                ]),
-                          ),
-                        );
-                      },
-                    );
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AppColors.primary)),
+                                          ]),
+                                      const SizedBox(height: 4),
+                                      Text(r['description'] as String? ?? ''),
+                                      Text(
+                                          '${loc['areaLabel'] ?? ''} • ${r['offerCount'] ?? 0} bids • ${bidTimeRemaining((r['expiresAt'] as Timestamp?)?.toDate(), DateTime.now())}',
+                                          style: const TextStyle(
+                                              color: AppColors.textSecondary,
+                                              fontSize: 12.5)),
+                                      const SizedBox(height: 10),
+                                      Wrap(
+                                          spacing: 10,
+                                          runSpacing: 8,
+                                          children: [
+                                            FilledButton(
+                                                onPressed: () =>
+                                                    _offer(context, d, myName),
+                                                child:
+                                                    const Text('Make offer')),
+                                            OutlinedButton(
+                                                onPressed: () => _decline(d),
+                                                child: const Text('Decline')),
+                                          ]),
+                                    ]),
+                              ),
+                            );
+                          },
+                        ));
                   },
                 );
               },
@@ -1454,57 +1479,62 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                     onAction: () => context.go('/worker/requests'),
                   );
                 }
-                return ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: docs.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, i) {
-                    final b = docs[i].data();
-                    String when(Object? v) {
-                      try {
-                        final d = (v as dynamic).toDate() as DateTime;
-                        return d
-                            .toLocal()
-                            .toIso8601String()
-                            .substring(0, 16)
-                            .replaceFirst('T', ' ');
-                      } catch (_) {
-                        return '';
-                      }
-                    }
+                return HunarPullToRefresh(
+                    onRefresh: () async {
+                      if (mounted) setState(() {});
+                    },
+                    child: ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: docs.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, i) {
+                        final b = docs[i].data();
+                        String when(Object? v) {
+                          try {
+                            final d = (v as dynamic).toDate() as DateTime;
+                            return d
+                                .toLocal()
+                                .toIso8601String()
+                                .substring(0, 16)
+                                .replaceFirst('T', ' ');
+                          } catch (_) {
+                            return '';
+                          }
+                        }
 
-                    final date = when(b['completedAt']).isNotEmpty
-                        ? when(b['completedAt'])
-                        : when(b['scheduledAt']).isNotEmpty
-                            ? when(b['scheduledAt'])
-                            : when(b['createdAt']);
-                    return Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.receipt_long_outlined,
-                            color: AppColors.primary),
-                        title: Text(b['category'] as String? ?? 'Job',
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(
-                            '${b['customerName'] ?? 'Customer'} • ${statusLabel(b['status'])}'
-                            '${date.isEmpty ? '' : '\n$date'}'
-                            '${b['areaLabel'] == null ? '' : ' • ${b['areaLabel']}'}'),
-                        isThreeLine: date.isNotEmpty,
-                        trailing: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(pkr((b['agreedPrice'] as num?) ?? 0),
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.primary)),
-                              const Icon(Icons.chevron_right, size: 18),
-                            ]),
-                        onTap: () => context.push('/booking/${docs[i].id}'),
-                      ),
-                    );
-                  },
-                );
+                        final date = when(b['completedAt']).isNotEmpty
+                            ? when(b['completedAt'])
+                            : when(b['scheduledAt']).isNotEmpty
+                                ? when(b['scheduledAt'])
+                                : when(b['createdAt']);
+                        return Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.receipt_long_outlined,
+                                color: AppColors.primary),
+                            title: Text(b['category'] as String? ?? 'Job',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                            subtitle: Text(
+                                '${b['customerName'] ?? 'Customer'} • ${statusLabel(b['status'])}'
+                                '${date.isEmpty ? '' : '\n$date'}'
+                                '${b['areaLabel'] == null ? '' : ' • ${b['areaLabel']}'}'),
+                            isThreeLine: date.isNotEmpty,
+                            trailing: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(pkr((b['agreedPrice'] as num?) ?? 0),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.primary)),
+                                  const Icon(Icons.chevron_right, size: 18),
+                                ]),
+                            onTap: () => context.push('/booking/${docs[i].id}'),
+                          ),
+                        );
+                      },
+                    ));
               },
             ),
       bottomNavigationBar: const WorkerNav(index: 2),
@@ -1551,6 +1581,7 @@ class _MyBidsState extends State<MyBidsScreen> {
       );
     } catch (_) {}
   }
+
   @override
   Widget build(BuildContext context) {
     final me = _uid;
@@ -1599,153 +1630,169 @@ class _MyBidsState extends State<MyBidsScreen> {
                       title: 'No bids yet',
                       subtitle: 'Bids you send will appear here.');
                 }
-                return ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: docs.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, i) {
-                    final d = docs[i];
-                    final o = d.data();
-                    final active = bidActive(o);
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                  '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)} • ${statusLabel(o['status'])}',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700)),
-                              if ('${o['message'] ?? ''}'.isNotEmpty)
-                                Text('${o['message']}'),
-                              if (o['status'] == 'countered')
-                                Text(
-                                    'Customer counter-offer: ${pkr((o['counterPrice'] as num?) ?? 0)}',
-                                    style: const TextStyle(
-                                        color: AppColors.primary,
-                                        fontWeight: FontWeight.w600)),
-                              const SizedBox(height: 8),
-                              Wrap(spacing: 8, runSpacing: 8, children: [
-                                if (chatAvailableForBid(o))
-                                  OutlinedButton.icon(
-                                      onPressed: () async {
-                                        final req = await _db
-                                            .collection('requests')
-                                            .doc('${o['requestId']}')
-                                            .get();
-                                        if (context.mounted) {
-                                          openChat(context,
-                                              '${req.data()?['customerId'] ?? ''}',
-                                              otherName: 'Customer',
-                                              requestId: '${o['requestId']}');
-                                        }
-                                      },
-                                      icon: const Icon(
-                                          Icons.chat_bubble_outline,
-                                          size: 18),
-                                      label: const Text('Chat')),
-                                if (o['status'] == 'countered') ...[
-                                  FilledButton(
-                                      onPressed: () async {
-                                        await d.reference.update({
-                                          'price': o['counterPrice'],
-                                          'counterAccepted': true,
-                                          'status': 'pending',
-                                        });
-                                        await _notifyCustomerPrice(
-                                            {...o, 'price': o['counterPrice']},
-                                            'Professional accepted your counter-offer',
-                                            '${o['category'] ?? ''} • ${pkr((o['counterPrice'] as num?) ?? 0)}');
-                                      },
-                                      child: const Text('Accept counter')),
-                                  OutlinedButton(
-                                      onPressed: () async {
-                                        await d.reference.update({
-                                          'counterPrice': null,
-                                          'counterAccepted': false,
-                                          'status': 'pending',
-                                        });
-                                        await _notifyCustomerPrice(
-                                            o,
-                                            'Professional kept their offer price',
-                                            '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)}');
-                                      },
-                                      child: const Text('Reject counter')),
-                                ],
-                                if (active) ...[
-                                  OutlinedButton(
-                                      onPressed: () async {
-                                        final ctrl = TextEditingController(
-                                            text: '${o['price'] ?? ''}');
-                                        final form = GlobalKey<FormState>();
-                                        final ok = await showDialog<bool>(
-                                          context: context,
-                                          builder: (dialogContext) =>
-                                              AlertDialog(
-                                            title: const Text('Edit bid'),
-                                            content: Form(
-                                                key: form,
-                                                child: PriceStepperField(
-                                                    controller: ctrl)),
-                                            actions: [
-                                              TextButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                          dialogContext, false),
-                                                  child: const Text('Cancel')),
-                                              FilledButton(
-                                                  onPressed: () {
-                                                    if (form.currentState!
-                                                        .validate()) {
-                                                      Navigator.pop(
-                                                          dialogContext, true);
-                                                    }
-                                                  },
-                                                  child: const Text('Save')),
-                                            ],
-                                          ),
-                                        );
-                                        final v =
-                                            PriceStepperField.parse(ctrl.text);
-                                        if (ok == true && v != null && v > 0) {
-                                          try {
-                                            final oldPrice =
-                                                (o['price'] as num?)?.toInt();
+                return HunarPullToRefresh(
+                    onRefresh: () async {
+                      if (mounted) setState(() {});
+                    },
+                    child: ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: docs.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, i) {
+                        final d = docs[i];
+                        final o = d.data();
+                        final active = bidActive(o);
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                      '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)} • ${statusLabel(o['status'])}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                  if ('${o['message'] ?? ''}'.isNotEmpty)
+                                    Text('${o['message']}'),
+                                  if (o['status'] == 'countered')
+                                    Text(
+                                        'Customer counter-offer: ${pkr((o['counterPrice'] as num?) ?? 0)}',
+                                        style: const TextStyle(
+                                            color: AppColors.primary,
+                                            fontWeight: FontWeight.w600)),
+                                  const SizedBox(height: 8),
+                                  Wrap(spacing: 8, runSpacing: 8, children: [
+                                    if (chatAvailableForBid(o))
+                                      OutlinedButton.icon(
+                                          onPressed: () async {
+                                            final req = await _db
+                                                .collection('requests')
+                                                .doc('${o['requestId']}')
+                                                .get();
+                                            if (context.mounted) {
+                                              openChat(context,
+                                                  '${req.data()?['customerId'] ?? ''}',
+                                                  otherName: 'Customer',
+                                                  requestId:
+                                                      '${o['requestId']}');
+                                            }
+                                          },
+                                          icon: const Icon(
+                                              Icons.chat_bubble_outline,
+                                              size: 18),
+                                          label: const Text('Chat')),
+                                    if (o['status'] == 'countered') ...[
+                                      FilledButton(
+                                          onPressed: () async {
                                             await d.reference.update({
-                                              'price': v,
+                                              'price': o['counterPrice'],
+                                              'counterAccepted': true,
+                                              'status': 'pending',
+                                            });
+                                            await _notifyCustomerPrice({
+                                              ...o,
+                                              'price': o['counterPrice']
+                                            }, 'Professional accepted your counter-offer',
+                                                '${o['category'] ?? ''} • ${pkr((o['counterPrice'] as num?) ?? 0)}');
+                                          },
+                                          child: const Text('Accept counter')),
+                                      OutlinedButton(
+                                          onPressed: () async {
+                                            await d.reference.update({
+                                              'counterPrice': null,
                                               'counterAccepted': false,
                                               'status': 'pending',
                                             });
-                                            if (oldPrice != v) {
-                                              await _notifyCustomerPrice(
-                                                  {...o, 'price': v},
-                                                  'Professional updated offer price',
-                                                  '${o['category'] ?? ''} • ${oldPrice == null ? '' : '${pkr(oldPrice)} → '}${pkr(v)}');
+                                            await _notifyCustomerPrice(
+                                                o,
+                                                'Professional kept their offer price',
+                                                '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)}');
+                                          },
+                                          child: const Text('Reject counter')),
+                                    ],
+                                    if (active) ...[
+                                      OutlinedButton(
+                                          onPressed: () async {
+                                            final ctrl = TextEditingController(
+                                                text: '${o['price'] ?? ''}');
+                                            final form = GlobalKey<FormState>();
+                                            final ok = await showDialog<bool>(
+                                              context: context,
+                                              builder: (dialogContext) =>
+                                                  AlertDialog(
+                                                title: const Text('Edit bid'),
+                                                content: Form(
+                                                    key: form,
+                                                    child: PriceStepperField(
+                                                        controller: ctrl)),
+                                                actions: [
+                                                  TextButton(
+                                                      onPressed: () =>
+                                                          Navigator.pop(
+                                                              dialogContext,
+                                                              false),
+                                                      child:
+                                                          const Text('Cancel')),
+                                                  FilledButton(
+                                                      onPressed: () {
+                                                        if (form.currentState!
+                                                            .validate()) {
+                                                          Navigator.pop(
+                                                              dialogContext,
+                                                              true);
+                                                        }
+                                                      },
+                                                      child:
+                                                          const Text('Save')),
+                                                ],
+                                              ),
+                                            );
+                                            final v = PriceStepperField.parse(
+                                                ctrl.text);
+                                            if (ok == true &&
+                                                v != null &&
+                                                v > 0) {
+                                              try {
+                                                final oldPrice =
+                                                    (o['price'] as num?)
+                                                        ?.toInt();
+                                                await d.reference.update({
+                                                  'price': v,
+                                                  'counterAccepted': false,
+                                                  'status': 'pending',
+                                                });
+                                                if (oldPrice != v) {
+                                                  await _notifyCustomerPrice({
+                                                    ...o,
+                                                    'price': v
+                                                  }, 'Professional updated offer price',
+                                                      '${o['category'] ?? ''} • ${oldPrice == null ? '' : '${pkr(oldPrice)} → '}${pkr(v)}');
+                                                }
+                                                if (context.mounted) {
+                                                  _snack(
+                                                      context, 'Bid updated.');
+                                                }
+                                              } catch (_) {
+                                                if (context.mounted) {
+                                                  _snack(context,
+                                                      'Could not update the bid. Please try again.');
+                                                }
+                                              }
                                             }
-                                            if (context.mounted) {
-                                              _snack(context, 'Bid updated.');
-                                            }
-                                          } catch (_) {
-                                            if (context.mounted) {
-                                              _snack(context,
-                                                  'Could not update the bid. Please try again.');
-                                            }
-                                          }
-                                        }
-                                      },
-                                      child: const Text('Edit')),
-                                  OutlinedButton(
-                                      onPressed: () => d.reference
-                                          .update({'status': 'withdrawn'}),
-                                      child: const Text('Withdraw')),
-                                ],
-                              ]),
-                            ]),
-                      ),
-                    );
-                  },
-                );
+                                          },
+                                          child: const Text('Edit')),
+                                      OutlinedButton(
+                                          onPressed: () => d.reference
+                                              .update({'status': 'withdrawn'}),
+                                          child: const Text('Withdraw')),
+                                    ],
+                                  ]),
+                                ]),
+                          ),
+                        );
+                      },
+                    ));
               },
             ),
     );

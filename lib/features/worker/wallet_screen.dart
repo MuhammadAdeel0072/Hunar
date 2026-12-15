@@ -9,6 +9,7 @@ import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/worker_section_badge.dart';
+import '../../core/widgets/pull_to_refresh.dart';
 
 /// Professional wallet: balances, ledger, bank-transfer funding
 /// requests, Safepay request (fail-closed pending verification).
@@ -32,6 +33,7 @@ class _WalletState extends State<WalletScreen> {
     // Opening Wallet clears its badge.
     markWorkerSectionSeen('wallet');
   }
+
   FirebaseFirestore get _db => FirebaseFirestore.instance;
   String? get _uid => FirebaseAuth.instance.currentUser?.uid;
   void _snack(String m) =>
@@ -48,8 +50,7 @@ class _WalletState extends State<WalletScreen> {
     if (method == 'safepay' && _backendUrl.isNotEmpty) {
       setState(() => _busy = true);
       try {
-        final token =
-            await FirebaseAuth.instance.currentUser?.getIdToken();
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
         final r = await http.post(
             Uri.parse('$_backendUrl/v1/wallet/topup/safepay/session'),
             headers: {
@@ -60,8 +61,7 @@ class _WalletState extends State<WalletScreen> {
         final data = jsonDecode(r.body) as Map<String, dynamic>;
         final url = data['checkoutUrl'] as String?;
         if (r.statusCode >= 200 && r.statusCode < 300 && url != null) {
-          await launchUrl(Uri.parse(url),
-              mode: LaunchMode.externalApplication);
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
           _snack(
               'Safepay Sandbox checkout opened. Balance credits only after verified webhook.');
         } else {
@@ -89,9 +89,7 @@ class _WalletState extends State<WalletScreen> {
         'currency': 'PKR',
         'reference': ref,
         'senderName': _sender.text.trim(),
-        'status': method == 'safepay'
-            ? 'pending_verification'
-            : 'pending',
+        'status': method == 'safepay' ? 'pending_verification' : 'pending',
         'createdAt': FieldValue.serverTimestamp(),
       });
       _snack(method == 'safepay'
@@ -114,91 +112,106 @@ class _WalletState extends State<WalletScreen> {
       bottomNavigationBar: const WorkerNav(index: 4),
       body: uid == null
           ? const Center(child: Text('Sign in as a professional.'))
-          : ListView(padding: const EdgeInsets.all(16), children: [
-              StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                stream: _db.collection('wallets').doc(uid).snapshots(),
-                builder: (_, snap) {
-                  if (snap.hasError) {
-                    return const Text('Wallet could not be loaded.');
-                  }
-                  if (!snap.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final b = WalletBalances.from(snap.data!.data());
-                  String rs(int p) => 'Rs. ${(p / 100).toStringAsFixed(2)}';
-                  return Card(
-                      child: ListTile(
-                    title: Text('Available: ${rs(b.availablePaisa)}'),
-                    subtitle: Text(
-                        '${b.availablePaisa < 0 ? 'Due: ${rs(-b.availablePaisa)} — top-up covers this first.\n' : ''}Reserved: ${rs(b.reservedPaisa)} • Total: ${rs(b.totalPaisa)}'),
-                  ));
-                },
-              ),
-              const SizedBox(height: 20),
-              const Text('Top up wallet',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              const Text(
-                  'Registration fee (one-time) and commission are paid from here. '
-                  'Send payment, submit reference — Admin approves, balance updates.',
-                  style: TextStyle(color: AppColors.textSecondary, height: 1.35)),
-              const SizedBox(height: 16),
-              AppField(
-                  controller: _amount,
-                  hint: 'Amount (PKR)',
-                  icon: Icons.payments_outlined,
-                  keyboard: TextInputType.number),
-              const SizedBox(height: 12),
-              AppField(
-                  controller: _reference,
-                  hint: 'Bank transfer reference',
-                  icon: Icons.receipt_long_outlined),
-              const SizedBox(height: 12),
-              AppField(
-                  controller: _sender,
-                  hint: 'Sender name',
-                  icon: Icons.person_outline),
-              const SizedBox(height: 16),
-              PrimaryButton(
-                  label: 'Submit bank-transfer request',
-                  onPressed: _busy ? () {} : () => _submit('bank_transfer')),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                  onPressed: _busy ? null : () => _submit('safepay'),
-                  child: const Text('Request Safepay card top-up')),
-              const SizedBox(height: 8),
-              const Text(safepayBlockedReason,
-                  style: TextStyle(color: AppColors.textSecondary, height: 1.35)),
-              const SizedBox(height: 20),
-              const Text('Transactions',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
-              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                stream: _db
-                    .collection('walletTransactions')
-                    .where('workerId', isEqualTo: uid)
-                    .orderBy('createdAt', descending: true)
-                    .limit(50)
-                    .snapshots(),
-                builder: (_, snap) {
-                  if (snap.hasError) return const Text('Ledger unavailable.');
-                  if (!snap.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (snap.data!.docs.isEmpty) {
-                    return const Text('No transactions yet.');
-                  }
-                  return Column(
-                      children: snap.data!.docs.map((d) {
-                    final m = d.data();
-                    return ListTile(
-                      title: Text('${m['type']} • ${m['status']}'),
-                      subtitle: Text(
-                          'Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(2)} • ${m['reference'] ?? ''}'),
-                    );
-                  }).toList());
-                },
-              ),
-            ]),
+          : HunarPullToRefresh(
+              onRefresh: () async {
+                if (mounted) setState(() {});
+              },
+              child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                      stream: _db.collection('wallets').doc(uid).snapshots(),
+                      builder: (_, snap) {
+                        if (snap.hasError) {
+                          return const Text('Wallet could not be loaded.');
+                        }
+                        if (!snap.hasData) {
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        }
+                        final b = WalletBalances.from(snap.data!.data());
+                        String rs(int p) =>
+                            'Rs. ${(p / 100).toStringAsFixed(2)}';
+                        return Card(
+                            child: ListTile(
+                          title: Text('Available: ${rs(b.availablePaisa)}'),
+                          subtitle: Text(
+                              '${b.availablePaisa < 0 ? 'Due: ${rs(-b.availablePaisa)} — top-up covers this first.\n' : ''}Reserved: ${rs(b.reservedPaisa)} • Total: ${rs(b.totalPaisa)}'),
+                        ));
+                      },
+                    ),
+                    const SizedBox(height: 20),
+                    const Text('Top up wallet',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    const Text(
+                        'Registration fee (one-time) and commission are paid from here. '
+                        'Send payment, submit reference — Admin approves, balance updates.',
+                        style: TextStyle(
+                            color: AppColors.textSecondary, height: 1.35)),
+                    const SizedBox(height: 16),
+                    AppField(
+                        controller: _amount,
+                        hint: 'Amount (PKR)',
+                        icon: Icons.payments_outlined,
+                        keyboard: TextInputType.number),
+                    const SizedBox(height: 12),
+                    AppField(
+                        controller: _reference,
+                        hint: 'Bank transfer reference',
+                        icon: Icons.receipt_long_outlined),
+                    const SizedBox(height: 12),
+                    AppField(
+                        controller: _sender,
+                        hint: 'Sender name',
+                        icon: Icons.person_outline),
+                    const SizedBox(height: 16),
+                    PrimaryButton(
+                        label: 'Submit bank-transfer request',
+                        onPressed:
+                            _busy ? () {} : () => _submit('bank_transfer')),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                        onPressed: _busy ? null : () => _submit('safepay'),
+                        child: const Text('Request Safepay card top-up')),
+                    const SizedBox(height: 8),
+                    const Text(safepayBlockedReason,
+                        style: TextStyle(
+                            color: AppColors.textSecondary, height: 1.35)),
+                    const SizedBox(height: 20),
+                    const Text('Transactions',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                      stream: _db
+                          .collection('walletTransactions')
+                          .where('workerId', isEqualTo: uid)
+                          .orderBy('createdAt', descending: true)
+                          .limit(50)
+                          .snapshots(),
+                      builder: (_, snap) {
+                        if (snap.hasError)
+                          return const Text('Ledger unavailable.');
+                        if (!snap.hasData) {
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        }
+                        if (snap.data!.docs.isEmpty) {
+                          return const Text('No transactions yet.');
+                        }
+                        return Column(
+                            children: snap.data!.docs.map((d) {
+                          final m = d.data();
+                          return ListTile(
+                            title: Text('${m['type']} • ${m['status']}'),
+                            subtitle: Text(
+                                'Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(2)} • ${m['reference'] ?? ''}'),
+                          );
+                        }).toList());
+                      },
+                    ),
+                  ])),
     );
   }
 }

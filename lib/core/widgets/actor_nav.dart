@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../actor_navigation.dart';
 import '../theme/app_colors.dart';
+import 'chat_badge.dart';
 
 /// Customer bottom navigation. Every destination is a Customer
 /// route; see [customerDestinations].
@@ -24,7 +25,10 @@ class CustomerNav extends StatelessWidget {
           NavigationDestination(
               icon: Icon(Icons.inbox_outlined), label: 'Requests'),
           NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
+              icon: ChatBadgeIcon(),
+              selectedIcon: ChatBadgeIcon(
+                  icon: Icons.chat_bubble, color: AppColors.primary),
+              label: 'Chats'),
           NavigationDestination(
               icon: Icon(Icons.person_outline), label: 'Profile'),
         ],
@@ -51,7 +55,10 @@ class WorkerNav extends StatelessWidget {
               icon: Icon(Icons.inbox_outlined), label: 'Requests'),
           NavigationDestination(icon: Icon(Icons.work_outline), label: 'Jobs'),
           NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
+              icon: ChatBadgeIcon(),
+              selectedIcon: ChatBadgeIcon(
+                  icon: Icons.chat_bubble, color: AppColors.primary),
+              label: 'Chats'),
           NavigationDestination(
               icon: Icon(Icons.person_outline), label: 'Profile'),
         ],

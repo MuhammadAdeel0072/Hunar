@@ -19,6 +19,7 @@ import '../auth/verify_email_screen.dart'
     show VerifyEmailArgs, emailServiceProvider;
 import '../home/home_screens.dart' show CustomerNav;
 import 'profile_extras.dart';
+import '../../core/widgets/pull_to_refresh.dart';
 
 /// SCR-069/070/071/073 Profile, edit name, role switch, settings links.
 /// Admin mode entry appears only when the account carries an admin custom
@@ -117,234 +118,258 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
         isPrivilegedAccount: isAdmin,
         privilegedLabel: kAdminBuild ? 'Admin' : null,
       );
-      return ListView(padding: const EdgeInsets.all(16), children: [
-        if (loadFailed) ...[
-          // The signed-in account below is real, say plainly
-          // that the live profile document could not be loaded (v5.1.8).
-          InfoBanner(
-            margin: EdgeInsets.zero,
-            icon: Icons.cloud_off_outlined,
-            message: 'Your live profile could not be loaded from the '
-                'server. Your signed-in account details are shown below.',
-            onRetry: () {
-              ref.invalidate(connectionStatusProvider);
-              ref.invalidate(myProfileProvider);
-            },
-          ),
-          const SizedBox(height: 12),
-        ],
-        // Header: the user's OWN name/photo (v5.1.5), from the account.
-        ListenableBuilder(
-          listenable: LocalProfile.instance,
-          builder: (_, __) {
-            final displayName = LocalProfile.instance.name.isNotEmpty
-                ? LocalProfile.instance.name
-                : (m?['name'] as String? ?? user.displayName ?? 'My profile');
-            final contact = (m?['mobile'] as String?)?.isNotEmpty == true
-                ? m!['mobile'] as String
-                : (user.phoneNumber ?? m?['email'] ?? user.email ?? '');
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
-              decoration: BoxDecoration(
-                  color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(20)),
-              child: Column(children: [
-                ProfileAvatar(name: displayName, radius: 38, onDark: true),
+      return HunarPullToRefresh(
+          onRefresh: () async {
+            if (mounted) setState(() {});
+          },
+          child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (loadFailed) ...[
+                  // The signed-in account below is real, say plainly
+                  // that the live profile document could not be loaded (v5.1.8).
+                  InfoBanner(
+                    margin: EdgeInsets.zero,
+                    icon: Icons.cloud_off_outlined,
+                    message: 'Your live profile could not be loaded from the '
+                        'server. Your signed-in account details are shown below.',
+                    onRetry: () {
+                      ref.invalidate(connectionStatusProvider);
+                      ref.invalidate(myProfileProvider);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Header: the user's OWN name/photo (v5.1.5), from the account.
+                ListenableBuilder(
+                  listenable: LocalProfile.instance,
+                  builder: (_, __) {
+                    final displayName = LocalProfile.instance.name.isNotEmpty
+                        ? LocalProfile.instance.name
+                        : (m?['name'] as String? ??
+                            user.displayName ??
+                            'My profile');
+                    final contact = (m?['mobile'] as String?)?.isNotEmpty ==
+                            true
+                        ? m!['mobile'] as String
+                        : (user.phoneNumber ?? m?['email'] ?? user.email ?? '');
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 22),
+                      decoration: BoxDecoration(
+                          color: AppColors.primary,
+                          borderRadius: BorderRadius.circular(20)),
+                      child: Column(children: [
+                        ProfileAvatar(
+                            name: displayName, radius: 38, onDark: true),
+                        const SizedBox(height: 10),
+                        Text(displayName,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 3),
+                        if (contact.isNotEmpty)
+                          Text(contact,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70)),
+                        const SizedBox(height: 8),
+                        ProfileRoleChip(
+                            label: rolePending ? 'Account' : roleLabel),
+                      ]),
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
+                const ConnectionStatusCard(),
                 const SizedBox(height: 10),
-                Text(displayName,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700)),
-                const SizedBox(height: 3),
-                if (contact.isNotEmpty)
-                  Text(contact,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white70)),
+                Card(
+                    child: ListTile(
+                  leading:
+                      const Icon(Icons.edit_outlined, color: AppColors.primary),
+                  title: const Text('Edit profile'),
+                  subtitle: const Text('Change your photo, name, bio and city'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/edit-profile'),
+                )),
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading: const Icon(Icons.place_outlined,
+                      color: AppColors.primary),
+                  title: const Text('Saved addresses'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/saved-addresses'),
+                )),
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading: const Icon(Icons.favorite_border,
+                      color: AppColors.primary),
+                  title: const Text('Favourite workers'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/favourites'),
+                )),
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading:
+                      const Icon(Icons.swap_horiz, color: AppColors.primary),
+                  title: Text(roles.contains('worker')
+                      ? 'Switch to worker'
+                      : 'Become a worker'),
+                  subtitle: const Text('Dashboard, requests and jobs'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    final router = GoRouter.of(context);
+                    if (!roles.contains('worker')) {
+                      try {
+                        await FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(user.uid)
+                            .set({
+                          'roles': FieldValue.arrayUnion(['worker'])
+                        }, SetOptions(merge: true));
+                      } catch (e) {
+                        logLoadError('become worker', e);
+                      }
+                      router.push('/worker/profile');
+                    } else {
+                      context.go('/worker');
+                    }
+                  },
+                )),
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading: const Icon(Icons.settings_outlined,
+                      color: AppColors.primary),
+                  title: const Text('Settings'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/settings'),
+                )),
+                const SizedBox(height: 18),
+                const Text('Verified contacts',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                const SizedBox(height: 4),
+                const Text(
+                    'Verify by e-mail or mobile number — both can be '
+                    'linked to this account.',
+                    style: TextStyle(
+                        color: AppColors.textSecondary, fontSize: 12.5)),
+                const SizedBox(height: 10),
+                Builder(builder: (context) {
+                  final service = ref.read(emailServiceProvider);
+                  final email =
+                      (m?['email'] as String?) ?? service.realAccountEmail;
+                  final emailVerified = m?['emailVerified'] == true ||
+                      (service.realAccountEmail != null &&
+                          service.accountEmailVerified);
+                  if (!_emailSynced) {
+                    _emailSynced = true;
+                    // Link may have been tapped outside the app.
+                    service.syncProfileFromAccount(
+                        profileEmail: m?['email'] as String?,
+                        profileVerified: m?['emailVerified'] == true);
+                  }
+                  return Column(children: [
+                    Card(
+                        child: ListTile(
+                      leading: const Icon(Icons.email_outlined,
+                          color: AppColors.primary),
+                      title: Text(email ?? 'Add e-mail'),
+                      subtitle: Text(email == null
+                          ? 'Verify with a link sent to your e-mail'
+                          : 'E-mail'),
+                      trailing: email == null
+                          ? const Icon(Icons.chevron_right)
+                          : _badge(emailVerified),
+                      onTap: () => context.push('/verify-email',
+                          extra: VerifyEmailArgs(
+                              email: email, verified: emailVerified)),
+                    )),
+                  ]);
+                }),
                 const SizedBox(height: 8),
-                ProfileRoleChip(label: rolePending ? 'Account' : roleLabel),
-              ]),
-            );
-          },
-        ),
-        const SizedBox(height: 14),
-        const ConnectionStatusCard(),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading: const Icon(Icons.edit_outlined, color: AppColors.primary),
-          title: const Text('Edit profile'),
-          subtitle: const Text('Change your photo, name, bio and city'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/edit-profile'),
-        )),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading: const Icon(Icons.place_outlined, color: AppColors.primary),
-          title: const Text('Saved addresses'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/saved-addresses'),
-        )),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading: const Icon(Icons.favorite_border, color: AppColors.primary),
-          title: const Text('Favourite workers'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/favourites'),
-        )),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading: const Icon(Icons.swap_horiz, color: AppColors.primary),
-          title: Text(roles.contains('worker')
-              ? 'Switch to worker'
-              : 'Become a worker'),
-          subtitle: const Text('Dashboard, requests and jobs'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () async {
-            final router = GoRouter.of(context);
-            if (!roles.contains('worker')) {
-              try {
-                await FirebaseFirestore.instance
-                    .collection('users')
-                    .doc(user.uid)
-                    .set({
-                  'roles': FieldValue.arrayUnion(['worker'])
-                }, SetOptions(merge: true));
-              } catch (e) {
-                logLoadError('become worker', e);
-              }
-              router.push('/worker/profile');
-            } else {
-              context.go('/worker');
-            }
-          },
-        )),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading:
-              const Icon(Icons.settings_outlined, color: AppColors.primary),
-          title: const Text('Settings'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/settings'),
-        )),
-        const SizedBox(height: 18),
-        const Text('Verified contacts',
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-        const SizedBox(height: 4),
-        const Text(
-            'Verify by e-mail or mobile number — both can be '
-            'linked to this account.',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
-        const SizedBox(height: 10),
-        Builder(builder: (context) {
-          final service = ref.read(emailServiceProvider);
-          final email = (m?['email'] as String?) ?? service.realAccountEmail;
-          final emailVerified = m?['emailVerified'] == true ||
-              (service.realAccountEmail != null &&
-                  service.accountEmailVerified);
-          if (!_emailSynced) {
-            _emailSynced = true;
-            // Link may have been tapped outside the app.
-            service.syncProfileFromAccount(
-                profileEmail: m?['email'] as String?,
-                profileVerified: m?['emailVerified'] == true);
-          }
-          return Column(children: [
-            Card(
-                child: ListTile(
-              leading:
-                  const Icon(Icons.email_outlined, color: AppColors.primary),
-              title: Text(email ?? 'Add e-mail'),
-              subtitle: Text(email == null
-                  ? 'Verify with a link sent to your e-mail'
-                  : 'E-mail'),
-              trailing: email == null
-                  ? const Icon(Icons.chevron_right)
-                  : _badge(emailVerified),
-              onTap: () => context.push('/verify-email',
-                  extra:
-                      VerifyEmailArgs(email: email, verified: emailVerified)),
-            )),
-          ]);
-        }),
-        const SizedBox(height: 8),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading: const Icon(Icons.place_outlined, color: AppColors.primary),
-          title: const Text('My location'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/location-picker?returnTo=/profile'),
-        )),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading:
-              const Icon(Icons.notifications_none, color: AppColors.primary),
-          title: const Text('Notifications'),
-          trailing: const Row(mainAxisSize: MainAxisSize.min, children: [
-            NotificationCountPill(),
-            SizedBox(width: 6),
-            Icon(Icons.chevron_right),
-          ]),
-          onTap: () => context.push('/notifications'),
-        )),
-        // Admin mode: hidden from normal users (FR-ADM-M1).
-        if (kAdminBuild && isAdmin)
-          Card(
-              child: ListTile(
-            leading: const Icon(Icons.admin_panel_settings_outlined,
-                color: AppColors.primary),
-            title: const Text('Admin mode'),
-            subtitle: const Text('Role: Admin'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/admin'),
-          )),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading: const Icon(Icons.help_outline, color: AppColors.primary),
-          title: const Text('Help and support'),
-          subtitle:
-              const Text('Call or WhatsApp ${AppConfig.supportPhoneDisplay}'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/help'),
-        )),
-        const SizedBox(height: 10),
-        Card(
-            child: ListTile(
-          leading:
-              const Icon(Icons.description_outlined, color: AppColors.primary),
-          title: const Text('Terms and privacy'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.push('/terms'),
-        )),
-        const SizedBox(height: 14),
-        OutlineButtonX(
-            label: 'Logout',
-            icon: Icons.logout,
-            onPressed: () async {
-              final router = GoRouter.of(context);
-              await ref.read(authRepoProvider).logout();
-              ref.invalidate(adminClaimsProvider);
-              router.go('/');
-            }),
-        const SizedBox(height: 14),
-        const Center(
-            child: BrandingAppName(
-                suffix: ' · ${AppConfig.versionLabel}',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textSecondary))),
-      ]);
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading: const Icon(Icons.place_outlined,
+                      color: AppColors.primary),
+                  title: const Text('My location'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () =>
+                      context.push('/location-picker?returnTo=/profile'),
+                )),
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading: const Icon(Icons.notifications_none,
+                      color: AppColors.primary),
+                  title: const Text('Notifications'),
+                  trailing:
+                      const Row(mainAxisSize: MainAxisSize.min, children: [
+                    NotificationCountPill(),
+                    SizedBox(width: 6),
+                    Icon(Icons.chevron_right),
+                  ]),
+                  onTap: () => context.push('/notifications'),
+                )),
+                // Admin mode: hidden from normal users (FR-ADM-M1).
+                if (kAdminBuild && isAdmin)
+                  Card(
+                      child: ListTile(
+                    leading: const Icon(Icons.admin_panel_settings_outlined,
+                        color: AppColors.primary),
+                    title: const Text('Admin mode'),
+                    subtitle: const Text('Role: Admin'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/admin'),
+                  )),
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading:
+                      const Icon(Icons.help_outline, color: AppColors.primary),
+                  title: const Text('Help and support'),
+                  subtitle: const Text(
+                      'Call or WhatsApp ${AppConfig.supportPhoneDisplay}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/help'),
+                )),
+                const SizedBox(height: 10),
+                Card(
+                    child: ListTile(
+                  leading: const Icon(Icons.description_outlined,
+                      color: AppColors.primary),
+                  title: const Text('Terms and privacy'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/terms'),
+                )),
+                const SizedBox(height: 14),
+                OutlineButtonX(
+                    label: 'Logout',
+                    icon: Icons.logout,
+                    onPressed: () async {
+                      final router = GoRouter.of(context);
+                      await ref.read(authRepoProvider).logout();
+                      ref.invalidate(adminClaimsProvider);
+                      router.go('/');
+                    }),
+                const SizedBox(height: 14),
+                const Center(
+                    child: BrandingAppName(
+                        suffix: ' · ${AppConfig.versionLabel}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.textSecondary))),
+              ]));
     }
   }
 }

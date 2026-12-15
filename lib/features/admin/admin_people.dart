@@ -6,6 +6,7 @@ import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import 'admin_core.dart';
+import '../../core/widgets/pull_to_refresh.dart';
 
 /// Users/Customers and all-workers admin modules (v5.1.2).
 /// Real Firestore streams only: friendly empty state when there is
@@ -166,26 +167,32 @@ class _AdminUsersState extends State<AdminUsersScreen> {
                             'Customers and workers will appear here as soon as they register.',
                       );
                     }
-                    return ListView(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                            child: AdminSearchField(
-                                hint: 'Search by name, email or mobile',
-                                onChanged: (v) => setState(() => _q = v)),
-                          ),
-                          if (rows.isEmpty)
-                            const Padding(
-                                padding: EdgeInsets.all(24),
-                                child: Text('No user matches this search.',
-                                    textAlign: TextAlign.center)),
-                          for (final m in rows)
-                            Padding(
+                    return HunarPullToRefresh(
+                        onRefresh: () async {
+                          if (mounted) setState(() {});
+                        },
+                        child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.only(bottom: 16),
+                            children: [
+                              Padding(
                                 padding:
-                                    const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                                child: _userCard(m)),
-                        ]);
+                                    const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                                child: AdminSearchField(
+                                    hint: 'Search by name, email or mobile',
+                                    onChanged: (v) => setState(() => _q = v)),
+                              ),
+                              if (rows.isEmpty)
+                                const Padding(
+                                    padding: EdgeInsets.all(24),
+                                    child: Text('No user matches this search.',
+                                        textAlign: TextAlign.center)),
+                              for (final m in rows)
+                                Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                    child: _userCard(m)),
+                            ]));
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 4),
@@ -364,21 +371,27 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
                         .map((d) => {...d.data(), 'id': d.id})
                         .where(_matches)
                         .toList();
-                    return ListView(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        children: [
-                          _header(),
-                          if (rows.isEmpty)
-                            const Padding(
-                                padding: EdgeInsets.all(24),
-                                child: Text('No worker matches this filter.',
-                                    textAlign: TextAlign.center)),
-                          for (final m in rows)
-                            Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                                child: _workerCard(m)),
-                        ]);
+                    return HunarPullToRefresh(
+                        onRefresh: () async {
+                          if (mounted) setState(() {});
+                        },
+                        child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.only(bottom: 16),
+                            children: [
+                              _header(),
+                              if (rows.isEmpty)
+                                const Padding(
+                                    padding: EdgeInsets.all(24),
+                                    child: Text(
+                                        'No worker matches this filter.',
+                                        textAlign: TextAlign.center)),
+                              for (final m in rows)
+                                Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                    child: _workerCard(m)),
+                            ]));
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 4),
