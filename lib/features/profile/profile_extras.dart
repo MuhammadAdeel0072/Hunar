@@ -90,12 +90,12 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
           content: Text(ok
               ? 'Profile photo added. Tap Save to sync it to your account.'
               : 'That file is not a readable photo. Please choose '
-                  'another image.\nCode: invalid-image')));
+                  'another image.')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(
-                'Could not add the photo. Please check permission.\nCode: $e')));
+                'Could not add the photo. Please check permission and try again.')));
       }
     }
   }
@@ -591,7 +591,7 @@ class SettingsScreen extends ConsumerWidget {
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                         content:
                             Text('Could not delete your account. Please log in '
-                                'again and try once more.\nCode: $e')));
+                                'again and try once more.')));
                   }
                 }
               },

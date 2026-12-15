@@ -392,7 +392,7 @@ class _SignupState extends State<SignupScreen> {
         }
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content:
-                Text('${mapEmailError(e.code, e.message)}\nCode: ${e.code}')));
+                Text('${mapEmailError(e.code, e.message)}')));
       } catch (e) {
         if (!mounted) return;
         setState(() => _loading = false);
@@ -698,7 +698,7 @@ class _OtpState extends ConsumerState<OtpScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content:
-                Text('${mapAuthError(e.code, e.message)}\nCode: ${e.code}')));
+                Text('${mapAuthError(e.code, e.message)}')));
       }
     } catch (e) {
       if (mounted) {
