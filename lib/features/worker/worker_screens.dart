@@ -7,6 +7,7 @@ import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart'
     show feeStatusInfo, offerDocShape, statusLabel, workerOffersCategory;
 import '../../core/data/notifications.dart';
+import '../../core/data/wallet_logic.dart' show offerBlockedReason;
 import '../../core/data/providers.dart'
     show adminClaimsProvider, categoriesProvider, firebaseReady;
 import 'profile_completeness.dart';
@@ -237,14 +238,12 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   final _radius = TextEditingController();
   final _experience = TextEditingController();
   final _services = TextEditingController();
-  final _payRef = TextEditingController();
 
   /// Selected categories in selection order; the first is the
   /// primary trade mirrored into `mainTrade` on save (Phase 3,
   /// FR-PROF-002). Loaded from `categories[]`, falling back to the
   /// legacy single `mainTrade` for older documents.
   List<String> _selectedCategories = [];
-  String _payMethod = 'EasyPaisa';
   String _status = 'draft';
   String _feeStatus = 'unpaid';
   String _rejectReason = '';
@@ -285,8 +284,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       _fee,
       _radius,
       _experience,
-      _services,
-      _payRef
+      _services
     ]) {
       c.dispose();
     }
@@ -504,64 +502,6 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       if (mounted) {
         _snack(context,
             'Could not save your profile. Check your connection and try again.');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _submitFee() async {
-    final me = _uid;
-    if (_feeStatus == 'verified') {
-      _snack(context, 'Your registration fee is already paid.');
-      return;
-    }
-    if (_feeStatus == 'pending') {
-      _snack(context,
-          'Your fee payment is already sent and waiting for verification.');
-      return;
-    }
-    if (me == null || _payRef.text.trim().isEmpty) {
-      _snack(context, 'Enter the payment reference from your transfer.');
-      return;
-    }
-    // The fee write merges into the worker document; without a saved
-    // profile first it would create a broken partial document (and
-    // the rules refuse it), so ask for the profile first.
-    final profileExists =
-        (await _db.collection('workers').doc(me).get()).exists;
-    if (!profileExists) {
-      if (mounted) {
-        _snack(context,
-            'Save your worker profile first, then send the fee payment.');
-      }
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      final settings = await _db.collection('settings').doc('fees').get();
-      final amount = (settings.data()?['registrationFee'] as num?) ?? 500;
-      await _db.collection('feePayments').add({
-        'workerId': me,
-        'workerName': _name.text.trim(),
-        'method': _payMethod,
-        'reference': _payRef.text.trim(),
-        'amount': amount,
-        'status': 'pending',
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      await _db
-          .collection('workers')
-          .doc(me)
-          .set({'feeStatus': 'pending'}, SetOptions(merge: true));
-      if (mounted) {
-        setState(() => _feeStatus = 'pending');
-        _snack(context, 'Fee payment sent for admin verification.');
-      }
-    } catch (e) {
-      if (mounted) {
-        _snack(context,
-            'Could not send the fee payment. Check your connection and try again.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -872,30 +812,19 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               const Text('Registration fee',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
               const SizedBox(height: 6),
-              const Text(
-                  'Pay the registration fee to the merchant account shown by admin, then send the transfer reference here. The admin sees your fee status (Paid, Pending or Unpaid) and verifies it against the statement. Approval is the admin decision and is not blocked by the fee: submit your profile, send the fee, and once approved you can switch Available on.',
-                  style:
-                      TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                isExpanded: true,
-                initialValue: _payMethod,
-                decoration: const InputDecoration(labelText: 'Paid by'),
-                items: const [
-                  DropdownMenuItem(
-                      value: 'EasyPaisa', child: Text('EasyPaisa')),
-                  DropdownMenuItem(value: 'JazzCash', child: Text('JazzCash')),
-                  DropdownMenuItem(value: 'Bank', child: Text('Bank transfer')),
-                ],
-                onChanged: (v) => setState(() => _payMethod = v ?? 'EasyPaisa'),
-              ),
-              const SizedBox(height: 10),
-              AppField(controller: _payRef, hint: 'Transfer reference / TID'),
-              const SizedBox(height: 10),
-              PrimaryButton(
-                  label: 'Send fee payment for verification',
-                  loading: _busy,
-                  onPressed: _submitFee),
+              Text(
+                  _feeStatus == 'verified'
+                      ? 'Paid. One-time only.'
+                      : 'One-time only, paid through your wallet.',
+                  style: const TextStyle(
+                      color: AppColors.textSecondary, fontSize: 13)),
+              if (_feeStatus != 'verified') ...[
+                const SizedBox(height: 10),
+                OutlineButtonX(
+                    label: 'Pay through wallet',
+                    icon: Icons.account_balance_wallet_outlined,
+                    onPressed: () => context.push('/worker/wallet')),
+              ],
               const SizedBox(height: 24),
               // Log out is always the very last item on the profile.
               OutlineButtonX(
@@ -912,6 +841,22 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
     );
   }
 }
+
+/// Plain reason an offer write failed — always shown to the worker.
+String offerFailureReason(String code) => switch (code) {
+      'permission-denied' =>
+        'Offer not sent: your profile is not approved for this request, '
+            'or the request just closed. Check your profile status.',
+      'unavailable' || 'deadline-exceeded' =>
+        'Offer not sent: network problem. Check your connection and try again.',
+      'already-exists' =>
+        'Offer not sent: you already have a bid on this request.',
+      'failed-precondition' =>
+        'Offer not sent: this request is no longer open.',
+      'unauthenticated' =>
+        'Offer not sent: your session expired. Sign in again.',
+      _ => 'Offer not sent ($code). Please try again.',
+    };
 
 /// SCR-114/115 Open requests matching my trade; make an offer.
 class WorkerRequestsScreen extends StatefulWidget {
@@ -981,6 +926,25 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     );
     final p = int.tryParse(price.text.trim());
     if (ok != true || p == null || p <= 0 || _uid == null) return;
+    // Wallet credit gate with a clear reason (never silent bounce):
+    // 0 balance may offer; at -Rs. 250 offers stop until top-up.
+    try {
+      final wallet =
+          await _db.collection('wallets').doc(_uid).get();
+      final available =
+          ((wallet.data()?['availablePaisa'] as num?) ?? 0).toInt();
+      final blocked = offerBlockedReason(available);
+      if (blocked != null) {
+        if (context.mounted) _snack(context, blocked);
+        return;
+      }
+    } catch (_) {
+      if (context.mounted) {
+        _snack(context,
+            'Offer not sent: wallet could not be checked. Check your connection and try again.');
+      }
+      return;
+    }
     // Disappear immediately; come back only if the write fails.
     if (mounted) setState(() => _hidden.add(request.id));
     try {
@@ -1027,15 +991,14 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         requestId: request.id,
       );
       if (context.mounted) _snack(context, 'Offer sent.');
-    } on FirebaseException catch (_) {
+    } on FirebaseException catch (e) {
       if (mounted) setState(() => _hidden.remove(request.id));
-      if (context.mounted) {
-        _snack(context, 'Could not send the offer. Please try again.');
-      }
+      if (context.mounted) _snack(context, offerFailureReason(e.code));
     } catch (_) {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
-        _snack(context, 'Could not send the offer. Please try again.');
+        _snack(context,
+            'Offer not sent: unexpected error. Check your connection and try again.');
       }
     }
   }
@@ -1087,9 +1050,9 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
               actionLabel: 'Login',
               onAction: () => context.go('/login'),
             )
-          : FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               key: ValueKey(_retry),
-              future: _db.collection('workers').doc(me).get(),
+              stream: _db.collection('workers').doc(me).snapshots(),
               builder: (context, ws) {
                 if (ws.hasError) {
                   logLoadError('worker profile for requests', ws.error!);

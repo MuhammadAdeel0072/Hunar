@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
+import 'admin_wallet.dart' show WalletFundingList;
 
 export 'admin_core.dart'
     show AdminGate, AdminNav, AdminSession, SecureScreen, stepUp;
@@ -132,8 +134,11 @@ Future<AdminDashboardData> _loadDashboard() async {
         .collection('auditLog')
         .orderBy('createdAt', descending: true)
         .limit(5)),
+    count(db
+        .collection('walletFundingRequests')
+        .where('status', isEqualTo: 'pending')),
   ]);
-  const totalQueries = 13;
+  const totalQueries = 14;
   if (failures >= totalQueries) {
     // Firestore unreachable / rules refusing everything: surface a
     // real error with retry, never silent zeros.
@@ -196,7 +201,7 @@ Future<AdminDashboardData> _loadDashboard() async {
     customers: results[1] as int,
     workers: results[2] as int,
     pendingApprovals: results[3] as int,
-    pendingPayments: results[4] as int,
+    pendingPayments: (results[4] as int) + (results[13] as int),
     openRequests: results[5] as int,
     activeBookings: results[6] as int,
     completedJobs: results[7] as int,
@@ -406,6 +411,43 @@ class AdminDashboardScreen extends StatefulWidget {
 
 class _AdminDashboardState extends State<AdminDashboardScreen> {
   int _retry = 0;
+  final _subs = <StreamSubscription<dynamic>>[];
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    // Realtime: any change in these collections reloads the
+    // dashboard figures without a manual refresh, on any device.
+    if (adminBackendReady) {
+      final db = FirebaseFirestore.instance;
+      for (final c in [
+        'feePayments',
+        'walletFundingRequests',
+        'workers',
+        'requests',
+        'bookings',
+        'disputes',
+        'supportTickets',
+      ]) {
+        _subs.add(db.collection(c).snapshots().listen((_) {
+          _debounce?.cancel();
+          _debounce = Timer(const Duration(milliseconds: 600), () {
+            if (mounted) setState(() => _retry++);
+          });
+        }, onError: (_) {}));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    for (final sub in _subs) {
+      sub.cancel();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => AdminGate(
@@ -906,8 +948,14 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> rows) =>
-      ListView(padding: const EdgeInsets.only(bottom: 16), children: [
+  Widget _list(List<Map<String, dynamic>> rows,
+          {bool shrinkWrap = false}) =>
+      ListView(
+          shrinkWrap: shrinkWrap,
+          physics:
+              shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+          padding: const EdgeInsets.only(bottom: 16),
+          children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(children: [
@@ -961,14 +1009,6 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    if (snap.data!.docs.isEmpty) {
-                      return const FriendlyEmpty(
-                        icon: Icons.payments_outlined,
-                        title: 'No payments to review',
-                        subtitle:
-                            'Worker fee payments will appear here as soon as they arrive.',
-                      );
-                    }
                     final rows = snap.data!.docs
                         .map((d) => {...d.data(), 'id': d.id})
                         .where((m) =>
@@ -976,7 +1016,30 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                             !_hidden.contains('${m['id']}'))
                         .where(_matches)
                         .toList();
-                    return _list(rows);
+                    // Unified realtime queue: fee payments AND wallet
+                    // top-ups (registration fee is paid via wallet),
+                    // so worker-sent money always shows here.
+                    return ListView(children: [
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                        child: Text('Wallet top-ups',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                      const WalletFundingList(shrinkWrap: true),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                        child: Text('Fee payments',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                      if (rows.isEmpty)
+                        const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('No fee payments waiting.'))
+                      else
+                        _list(rows, shrinkWrap: true),
+                    ]);
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 2),
