@@ -42,7 +42,7 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
     final me = _uid;
     return Scaffold(
       appBar: AppBar(
-          leading: const AppBackButton(fallback: '/worker'),
+          automaticallyImplyLeading: false,
           title: const Text('Worker dashboard'),
           actions: [
             IconButton(
@@ -521,7 +521,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
     return Scaffold(
       bottomNavigationBar: const WorkerNav(index: 4),
       appBar: AppBar(
-          leading: const AppBackButton(fallback: '/worker'),
+          automaticallyImplyLeading: false,
           title: const Text('Worker profile')),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
@@ -945,14 +945,41 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
       }
       return;
     }
+    // Preflight mirroring firestore.rules offer gates, so an
+    // ineligible offer shows the exact reason (approved? category?
+    // notified? expired? maintenance?) instead of a generic
+    // permission-denied guess.
+    try {
+      final workerSnap = await _db.collection('workers').doc(_uid).get();
+      final requestSnap = await request.reference.get();
+      var maintenance = false;
+      try {
+        final sys = await _db.collection('settings').doc('system').get();
+        maintenance = sys.data()?['maintenanceMode'] == true;
+      } catch (_) {}
+      final reqData = {...?requestSnap.data()};
+      if (reqData['expiresAt'] is Timestamp) {
+        reqData['expiresAt'] = (reqData['expiresAt'] as Timestamp).toDate();
+      }
+      final reason = offerEligibilityReason(
+        worker: workerSnap.data() ?? const {},
+        request: reqData,
+        workerId: _uid!,
+        now: DateTime.now(),
+        emailVerified:
+            FirebaseAuth.instance.currentUser?.emailVerified ?? false,
+        maintenanceMode: maintenance,
+      );
+      if (reason != null) {
+        if (context.mounted) _snack(context, reason);
+        return;
+      }
+    } catch (_) {
+      // Preflight read failed; let the write itself decide below.
+    }
     // Disappear immediately; come back only if the write fails.
     if (mounted) setState(() => _hidden.add(request.id));
     try {
-      // One batch: the offer, the request counter and my decided
-      // list move together, so a failure cannot leave a half-sent
-      // offer or a request that reappears (v5.1.7/v5.1.8).
-      // Deterministic id: one bid document per professional per
-      // request (FR-BID-002); a second active bid cannot be created.
       final offerRef =
           _db.collection('offers').doc(offerDocId(request.id, _uid!));
       final existing = await offerRef.get();
@@ -964,25 +991,74 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         }
         return;
       }
-      final batch = _db.batch();
-      batch.set(
-        offerRef,
-        offerDocShape(
-          requestId: request.id,
-          workerId: _uid!,
-          workerName: myName,
-          category: request.data()['category'] as String? ?? '',
-          price: p,
-          etaMinutes: int.tryParse(eta.text.trim()),
-          message: message.text.trim(),
-          createdAt: FieldValue.serverTimestamp(),
-        ),
+      final shape = offerDocShape(
+        requestId: request.id,
+        workerId: _uid!,
+        workerName: myName,
+        category: request.data()['category'] as String? ?? '',
+        price: p,
+        etaMinutes: int.tryParse(eta.text.trim()),
+        message: message.text.trim(),
+        createdAt: FieldValue.serverTimestamp(),
       );
-      batch.update(request.reference, {'offerCount': FieldValue.increment(1)});
-      batch.update(_db.collection('workers').doc(_uid), {
-        'offeredRequestIds': FieldValue.arrayUnion([request.id])
-      });
-      await batch.commit();
+      Future<void> writeOffer() async {
+        if (existing.exists) {
+          // Re-offer after withdraw/decline: update in place.
+          // A full set() would rewrite createdAt, which rules
+          // forbid (unchanged createdAt) -> permission-denied.
+          await offerRef.update({
+            'workerName': myName,
+            'category': shape['category'],
+            'price': p,
+            'etaMinutes': shape['etaMinutes'],
+            'message': shape['message'],
+            'status': 'pending',
+          });
+        } else {
+          await offerRef.set(shape);
+        }
+      }
+
+      try {
+        final batch = _db.batch();
+        if (existing.exists) {
+          batch.update(offerRef, {
+            'workerName': myName,
+            'category': shape['category'],
+            'price': p,
+            'etaMinutes': shape['etaMinutes'],
+            'message': shape['message'],
+            'status': 'pending',
+          });
+        } else {
+          batch.set(offerRef, shape);
+        }
+        if (!existing.exists) {
+          batch.update(
+              request.reference, {'offerCount': FieldValue.increment(1)});
+        }
+        batch.update(_db.collection('workers').doc(_uid), {
+          'offeredRequestIds': FieldValue.arrayUnion([request.id])
+        });
+        await batch.commit();
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        // A companion update (counter / offered list) must never
+        // kill an otherwise-eligible offer: write the offer alone,
+        // then best-effort the companions.
+        await writeOffer();
+        try {
+          if (!existing.exists) {
+            await request.reference
+                .update({'offerCount': FieldValue.increment(1)});
+          }
+        } catch (_) {}
+        try {
+          await _db.collection('workers').doc(_uid).update({
+            'offeredRequestIds': FieldValue.arrayUnion([request.id])
+          });
+        } catch (_) {}
+      }
       await sendNotification(
         userId: request.data()['customerId'] as String? ?? '',
         type: 'new_offer',
@@ -1032,7 +1108,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     final me = _uid;
     return Scaffold(
       appBar: AppBar(
-          leading: const AppBackButton(fallback: '/worker'),
+          automaticallyImplyLeading: false,
           title: const Text('New requests'),
           actions: [
             TextButton(
@@ -1238,7 +1314,10 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
     final me = _uid;
     return Scaffold(
       appBar: AppBar(
-          leading: const AppBackButton(fallback: '/worker'),
+          automaticallyImplyLeading: false,
+          leading: widget.historyOnly
+              ? const AppBackButton(fallback: '/worker/profile')
+              : null,
           title: Text(widget.historyOnly ? 'Order history' : 'My jobs')),
       body: me == null
           ? FriendlyEmpty(

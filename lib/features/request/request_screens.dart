@@ -639,13 +639,18 @@ class _WaitingState extends State<WaitingScreen> {
                                                               .w700)))))))),
                           const SizedBox(height: 20),
                           const SizedBox(height: 8),
-                          const Text('Looking for workers',
+                          Text(
+                              promptDue
+                                  ? 'No one accepted this request'
+                                  : 'Looking for workers',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 17, fontWeight: FontWeight.w700)),
                           Center(
                               child: Text(
-                                  'Requested ${waitingAgeLabel(createdAt, DateTime.now())}',
+                                  promptDue
+                                      ? 'No one accepted this request yet'
+                                      : 'Requested ${waitingAgeLabel(createdAt, DateTime.now())}',
                                   style: const TextStyle(
                                       color: AppColors.textSecondary,
                                       fontSize: 12.5))),
@@ -875,8 +880,15 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
     final uid = firebaseReady ? FirebaseAuth.instance.currentUser?.uid : null;
     return Scaffold(
       appBar: AppBar(
-          leading: const AppBackButton(fallback: '/requests'),
+          automaticallyImplyLeading: false,
           title: const Text('My requests')),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        onPressed: () => context.push('/request/new'),
+        icon: const Icon(Icons.add),
+        label: const Text('New Request'),
+      ),
       body: Column(
         children: [
           SingleChildScrollView(
