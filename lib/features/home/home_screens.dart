@@ -1,18 +1,16 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../core/branding.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/category_icons.dart';
-import '../../core/data/notification_logic.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
+import '../../core/widgets/notification_badge.dart';
 
 export '../../core/widgets/actor_nav.dart' show CustomerNav;
 import '../../core/profile_photo.dart';
@@ -259,37 +257,10 @@ class HomeScreen extends ConsumerWidget {
                     padding: EdgeInsets.zero,
                     tooltip: 'Notifications',
                     onPressed: () => context.push('/notifications'),
-                    icon: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: !firebaseReady ||
-                              FirebaseAuth.instance.currentUser == null
-                          ? const Stream.empty()
-                          : FirebaseFirestore.instance
-                              .collection('notifications')
-                              .where('userId',
-                                  isEqualTo:
-                                      FirebaseAuth.instance.currentUser!.uid)
-                              .where('read', isEqualTo: false)
-                              .limit(99)
-                              .snapshots(),
-                      builder: (_, snap) {
-                        final count = snap.hasData
-                            ? unreadNotificationCount(
-                                snap.data!.docs.map((d) => d.data()), {
-                                'notifyOffers':
-                                    LocalProfile.instance.notifyOffers,
-                                'notifyChat': LocalProfile.instance.notifyChat,
-                                'notifyBookings':
-                                    LocalProfile.instance.notifyBookings,
-                              })
-                            : 0;
-                        return Badge(
-                          isLabelVisible: count > 0,
-                          label: Text('$count'),
-                          child: const Icon(Icons.notifications_none,
-                              color: Colors.white, size: 22),
-                        );
-                      },
-                    ),
+                    icon: const NotificationBadgeIcon(
+                        icon: Icons.notifications_none,
+                        color: Colors.white,
+                        size: 22),
                   ),
                 ),
               ]),

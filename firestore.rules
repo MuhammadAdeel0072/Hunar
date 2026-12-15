@@ -446,6 +446,29 @@ service cloud.firestore {
              .hasOnly(request.resource.data.get('notifiedWorkerIds', []))
         && request.resource.data.get('notifiedCount', 0)
              == request.resource.data.get('notifiedWorkerIds', []).size();
+      // Approved, category-matching worker self-joins a stale
+      // notified list (approved/available after posting): may add
+      // ONLY themselves, count moves by exactly one. Without this
+      // a legit worker is permanently blocked from offering.
+      allow update: if isApprovedWorker() && contactVerified()
+        && resource.data.status == 'open'
+        && resource.data.get('expiresAt', request.time) > request.time
+        && resource.data.customerId != request.auth.uid
+        && !(request.auth.uid in resource.data.get('notifiedWorkerIds', []))
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['notifiedWorkerIds', 'notifiedCount'])
+        && request.resource.data.get('notifiedWorkerIds', []).size()
+             == resource.data.get('notifiedWorkerIds', []).size() + 1
+        && request.resource.data.get('notifiedWorkerIds', []).size() <= 50
+        && resource.data.get('notifiedWorkerIds', [])
+             .hasOnly(request.resource.data.get('notifiedWorkerIds', []))
+        && request.auth.uid in request.resource.data.get('notifiedWorkerIds', [])
+        && request.resource.data.get('notifiedCount', 0)
+             == request.resource.data.get('notifiedWorkerIds', []).size()
+        && (get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('mainTrade', '')
+              == resource.data.category
+            || resource.data.category
+              in get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('categories', []));
       // Approved worker sends an offer: only the counter may move, by one.
       allow update: if isApprovedWorker()
         && resource.data.status == 'open'
@@ -483,6 +506,11 @@ service cloud.firestore {
     // Visible to the requesting customer, the offering worker, bookings
     // admins. Only approved workers offer, only on open requests.
     match /offers/{id} {
+      // get() on a not-yet-existing offer must not deny: resource is
+      // null for a missing document, so resource.data.* errors and
+      // every first offer died with permission-denied before writing.
+      allow get: if signedIn()
+        && !exists(/databases/$(db)/documents/offers/$(id));
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid
         || get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
         || hasModule('bookings'));

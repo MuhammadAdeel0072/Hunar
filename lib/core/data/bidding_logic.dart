@@ -173,6 +173,7 @@ String? offerEligibilityReason({
   required DateTime now,
   bool emailVerified = true,
   bool maintenanceMode = false,
+  bool ignoreNotified = false,
 }) {
   if (maintenanceMode) {
     return 'Offer not sent: Hunar is under maintenance right now. Try again later.';
@@ -200,7 +201,7 @@ String? offerEligibilityReason({
         'Add $category in Worker Profile.';
   }
   final notified = request['notifiedWorkerIds'];
-  if (notified is! List || !notified.contains(workerId)) {
+  if (!ignoreNotified && (notified is! List || !notified.contains(workerId))) {
     return 'Offer not sent: you were not in this request\'s notified '
         'worker list (approved/available after it was posted, or outside '
         'the service area). Ask the customer to repost, or wait for new requests.';
