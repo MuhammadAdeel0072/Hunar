@@ -1295,7 +1295,11 @@ class _ReviewState extends State<ReviewScreen> {
 
 /// SCR-088 Notification centre.
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key});
+  const NotificationsScreen({super.key, this.workerMode = false});
+
+  /// True when mounted under `/worker/notifications`: back
+  /// fallback returns to Worker Home, never Customer Home.
+  final bool workerMode;
   @override
   State<NotificationsScreen> createState() => _NotificationsState();
 }
@@ -1309,7 +1313,7 @@ class _NotificationsState extends State<NotificationsScreen> {
     final me = _uid;
     return Scaffold(
       appBar: AppBar(
-          leading: const AppBackButton(fallback: '/home'),
+          leading: AppBackButton(fallback: widget.workerMode ? '/worker' : '/home'),
           title: const Text('Notifications'),
           actions: [
             if (me != null)

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/widgets/widgets.dart';
+import '../../core/widgets/actor_nav.dart';
 
 /// Professional wallet: balances, ledger, bank-transfer funding
 /// requests, Safepay request (fail-closed pending verification).
@@ -98,7 +99,10 @@ class _WalletState extends State<WalletScreen> {
   Widget build(BuildContext context) {
     final uid = _uid;
     return Scaffold(
-      appBar: AppBar(title: const Text('Wallet')),
+      appBar: AppBar(
+          leading: const AppBackButton(fallback: '/worker'),
+          title: const Text('Wallet')),
+      bottomNavigationBar: const WorkerNav(index: 4),
       body: uid == null
           ? const Center(child: Text('Sign in as a professional.'))
           : ListView(padding: const EdgeInsets.all(16), children: [
