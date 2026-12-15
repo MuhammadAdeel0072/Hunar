@@ -28,7 +28,12 @@ class NotificationBannerHost extends StatefulWidget {
 class _NotificationBannerHostState extends State<NotificationBannerHost> {
   StreamSubscription<User?>? _authSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _notifSub;
-  final _seen = <String>{};
+  /// docId -> createdAt signature last bannered/seen. Deterministic
+  /// notification ids are reused on re-events (merge overwrite), so
+  /// the same id with a newer createdAt must banner again.
+  final _seen = <String, String>{};
+  String? _uid;
+  Timer? _retry;
   bool _baselineDone = false;
   Map<String, dynamic>? _banner;
   String? _bannerDocId;
@@ -42,38 +47,61 @@ class _NotificationBannerHostState extends State<NotificationBannerHost> {
   }
 
   void _watch(User? user) {
+    // authStateChanges can re-emit the same user (token refresh);
+    // resetting baseline then would swallow a booking notification
+    // arriving right after. Only a real account change resets.
+    if (user?.uid == _uid && _notifSub != null) return;
+    _uid = user?.uid;
     _notifSub?.cancel();
+    _notifSub = null;
+    _retry?.cancel();
     _seen.clear();
     _baselineDone = false;
     if (user == null) return;
+    _subscribe(user.uid);
+  }
+
+  void _subscribe(String uid) {
+    _notifSub?.cancel();
     _notifSub = FirebaseFirestore.instance
         .collection('notifications')
-        .where('userId', isEqualTo: user.uid)
+        .where('userId', isEqualTo: uid)
         .orderBy('createdAt', descending: true)
         .limit(5)
         .snapshots()
         .listen((snap) {
       for (final doc in snap.docs) {
         final n = doc.data();
+        final created = n['createdAt'];
+        final signature =
+            '${created is Timestamp ? created.millisecondsSinceEpoch : created}';
         final show = shouldShowNotificationBanner(
           isInitialSnapshot: !_baselineDone,
-          alreadySeen: _seen.contains(doc.id),
+          alreadySeen: _seen[doc.id] == signature,
           notification: n,
         );
-        _seen.add(doc.id);
+        _seen[doc.id] = signature;
         if (show && mounted) {
           _dismiss?.cancel();
           setState(() {
             _banner = n;
             _bannerDocId = doc.id;
           });
-          _dismiss = Timer(const Duration(seconds: 6), () {
+          _dismiss = Timer(const Duration(seconds: 8), () {
             if (mounted) setState(() => _banner = null);
           });
         }
       }
       _baselineDone = true;
-    }, onError: (_) {});
+    }, onError: (_) {
+      // A terminated stream never recovers alone: resubscribe so a
+      // single error cannot silence booking banners for the session.
+      _notifSub = null;
+      _retry?.cancel();
+      _retry = Timer(const Duration(seconds: 3), () {
+        if (mounted && _uid == uid) _subscribe(uid);
+      });
+    });
   }
 
   Future<void> _tap() async {
@@ -99,6 +127,7 @@ class _NotificationBannerHostState extends State<NotificationBannerHost> {
   void dispose() {
     _authSub?.cancel();
     _notifSub?.cancel();
+    _retry?.cancel();
     _dismiss?.cancel();
     super.dispose();
   }
