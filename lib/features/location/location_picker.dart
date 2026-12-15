@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geocoding/geocoding.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../../core/data/providers.dart';
@@ -147,20 +146,13 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
     }
 
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      var perm = await Geolocator.checkPermission();
-      if (serviceEnabled && perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      final outcome = currentLocationOutcome(
-          serviceEnabled: serviceEnabled, permission: perm);
-      if (outcome != CurrentLocationOutcome.granted) {
-        show(outcome);
+      final result = await fetchCurrentPosition();
+      if (result.outcome != CurrentLocationOutcome.granted ||
+          result.position == null) {
+        show(result.outcome);
         return;
       }
-      final pos = await Geolocator.getCurrentPosition(
-          locationSettings:
-              const LocationSettings(accuracy: LocationAccuracy.high));
+      final pos = result.position!;
       _accuracy = pos.accuracy;
       final ll = LatLng(pos.latitude, pos.longitude);
       if (mounted) setState(() => _myPosition = ll);

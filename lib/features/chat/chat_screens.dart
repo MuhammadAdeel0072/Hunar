@@ -14,7 +14,6 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
@@ -901,22 +900,15 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     double lat, lng;
     String label;
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      var perm = await Geolocator.checkPermission();
-      if (serviceEnabled && perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      final outcome = currentLocationOutcome(
-          serviceEnabled: serviceEnabled, permission: perm);
-      if (outcome != CurrentLocationOutcome.granted) {
-        final message = currentLocationMessage(outcome,
+      final result = await fetchCurrentPosition();
+      if (result.outcome != CurrentLocationOutcome.granted ||
+          result.position == null) {
+        final message = currentLocationMessage(result.outcome,
             manualFallback: 'Location is needed to share a pin.');
         if (mounted && message != null) _snack(context, message);
         return;
       }
-      final pos = await Geolocator.getCurrentPosition(
-          locationSettings:
-              const LocationSettings(accuracy: LocationAccuracy.high));
+      final pos = result.position!;
       lat = pos.latitude;
       lng = pos.longitude;
       label = live ? 'Live location' : 'My location';

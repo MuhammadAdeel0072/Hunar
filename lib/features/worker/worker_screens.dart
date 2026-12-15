@@ -5,7 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart'
-    show feeStatusInfo, offerDocShape, statusLabel, workerCategorySpellingDiffers, workerOffersCategory;
+    show
+        feeStatusInfo,
+        offerDocShape,
+        statusLabel,
+        workerCategorySpellingDiffers,
+        workerOffersCategory;
 import '../../core/data/notifications.dart';
 import '../../core/data/wallet_logic.dart' show offerBlockedReason;
 import '../../core/data/providers.dart'
@@ -75,8 +80,7 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                   return FriendlyEmpty(
                     icon: Icons.cloud_off_outlined,
                     title: 'Dashboard could not be loaded',
-                    subtitle:
-                        'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+                    subtitle: 'Check your internet connection and try again.',
                     actionLabel: 'Retry',
                     onAction: () => setState(() => _retry++),
                   );
@@ -852,7 +856,8 @@ String offerFailureReason(String code) => switch (code) {
       'permission-denied' =>
         'Offer not sent: your profile is not approved for this request, '
             'or the request just closed. Check your profile status.',
-      'unavailable' || 'deadline-exceeded' =>
+      'unavailable' ||
+      'deadline-exceeded' =>
         'Offer not sent: network problem. Check your connection and try again.',
       'already-exists' =>
         'Offer not sent: you already have a bid on this request.',
@@ -934,8 +939,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     // Wallet credit gate with a clear reason (never silent bounce):
     // 0 balance may offer; at -Rs. 250 offers stop until top-up.
     try {
-      final wallet =
-          await _db.collection('wallets').doc(_uid).get();
+      final wallet = await _db.collection('wallets').doc(_uid).get();
       final available =
           ((wallet.data()?['availablePaisa'] as num?) ?? 0).toInt();
       final blocked = offerBlockedReason(available);
@@ -1401,8 +1405,7 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                   return FriendlyEmpty(
                     icon: Icons.cloud_off_outlined,
                     title: 'Jobs could not be loaded',
-                    subtitle:
-                        'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+                    subtitle: 'Check your internet connection and try again.',
                     actionLabel: 'Retry',
                     onAction: () => setState(() => _retry++),
                   );
@@ -1522,8 +1525,7 @@ class _MyBidsState extends State<MyBidsScreen> {
                   return FriendlyEmpty(
                     icon: Icons.cloud_off_outlined,
                     title: 'Bids could not be loaded',
-                    subtitle:
-                        'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+                    subtitle: 'Check your internet connection and try again.',
                     actionLabel: 'Retry',
                     onAction: () => setState(() => _retry++),
                   );

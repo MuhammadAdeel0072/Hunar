@@ -103,6 +103,11 @@ void main() {
       expect(forever, contains('blocked'));
       expect(forever, contains('Settings'));
       expect(failure, contains('not found'));
+      final timedOut = currentLocationMessage(
+          CurrentLocationOutcome.timedOut,
+          manualFallback: fallback)!;
+      expect(timedOut, contains('timed out'));
+      expect(timedOut, endsWith(fallback));
       for (final m in [disabled, denied, failure]) {
         expect(m, endsWith(fallback));
       }
@@ -120,7 +125,7 @@ void main() {
     test('one-shot only: no stream/background/upload APIs in map screens', () {
       for (final f in _mapFiles.take(2)) {
         final s = File(f).readAsStringSync();
-        expect(s, contains('getCurrentPosition'), reason: f);
+        expect(s, contains('fetchCurrentPosition'), reason: f);
         expect(s, isNot(contains('getPositionStream')), reason: f);
         expect(s, isNot(contains('getLastKnownPosition')), reason: f);
         expect(s, contains('showCurrentLocationMarker(_myPosition)'),
@@ -200,6 +205,90 @@ void main() {
       expect(find.text('Search here — find a place'), findsOneWidget);
       expect(find.text('Confirm location'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('fetchCurrentPosition (timeout regression)', () {
+    Position pos() => Position(
+        latitude: 31.47,
+        longitude: 74.27,
+        timestamp: DateTime(2026),
+        accuracy: 10,
+        altitude: 0,
+        altitudeAccuracy: 0,
+        heading: 0,
+        headingAccuracy: 0,
+        speed: 0,
+        speedAccuracy: 0);
+
+    test('granted fix returns position', () async {
+      final r = await fetchCurrentPosition(
+        isServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getPosition: (_) async => pos(),
+      );
+      expect(r.outcome, CurrentLocationOutcome.granted);
+      expect(r.position!.latitude, 31.47);
+    });
+
+    test('hanging high-accuracy fix retries medium, then succeeds',
+        () async {
+      final accuracies = <LocationAccuracy>[];
+      final r = await fetchCurrentPosition(
+        isServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        fixTimeout: const Duration(milliseconds: 50),
+        getPosition: (a) {
+          accuracies.add(a);
+          return a == LocationAccuracy.high
+              ? Future<Position>.delayed(const Duration(seconds: 5), pos)
+              : Future.value(pos());
+        },
+      );
+      expect(accuracies,
+          [LocationAccuracy.high, LocationAccuracy.medium]);
+      expect(r.outcome, CurrentLocationOutcome.granted);
+    });
+
+    test('fix never arriving times out instead of hanging forever',
+        () async {
+      final r = await fetchCurrentPosition(
+        isServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.whileInUse,
+        fixTimeout: const Duration(milliseconds: 30),
+        getPosition: (_) =>
+            Future<Position>.delayed(const Duration(seconds: 5), pos),
+      );
+      expect(r.outcome, CurrentLocationOutcome.timedOut);
+      expect(r.position, isNull);
+    });
+
+    test('permission prompt ignored times out; deniedForever mapped',
+        () async {
+      final ignored = await fetchCurrentPosition(
+        isServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.denied,
+        requestPermission: () => Future<LocationPermission>.delayed(
+            const Duration(seconds: 5),
+            () => LocationPermission.whileInUse),
+        permissionTimeout: const Duration(milliseconds: 30),
+        getPosition: (_) async => pos(),
+      );
+      expect(ignored.outcome, CurrentLocationOutcome.timedOut);
+
+      final blocked = await fetchCurrentPosition(
+        isServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.deniedForever,
+        getPosition: (_) async => pos(),
+      );
+      expect(blocked.outcome, CurrentLocationOutcome.deniedForever);
+
+      final off = await fetchCurrentPosition(
+        isServiceEnabled: () async => false,
+        checkPermission: () async => LocationPermission.whileInUse,
+        getPosition: (_) async => pos(),
+      );
+      expect(off.outcome, CurrentLocationOutcome.serviceDisabled);
     });
   });
 }

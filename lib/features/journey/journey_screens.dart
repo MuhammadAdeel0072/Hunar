@@ -309,8 +309,8 @@ class _RealProfileActions extends ConsumerWidget {
                   child: OutlineButtonX(
                       label: 'Chat',
                       icon: Icons.chat_bubble_outline,
-                      onPressed: () =>
-                          openChatWithWorker(context, workerId, otherName: name))),
+                      onPressed: () => openChatWithWorker(context, workerId,
+                          otherName: name))),
               const SizedBox(width: 10),
               Expanded(
                   flex: 2,
@@ -383,13 +383,16 @@ Widget _offerCard({
                     icon: const Icon(Icons.chat_bubble_outline)),
                 const SizedBox(width: 8),
               ],
-              Expanded(
-                  child: OutlinedButton(
-                      onPressed: onCounter, child: const Text('Counter'))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: FilledButton(
-                      onPressed: onAccept, child: const Text('Accept'))),
+              if (onCounter != null) ...[
+                Expanded(
+                    child: OutlinedButton(
+                        onPressed: onCounter, child: const Text('Counter'))),
+                const SizedBox(width: 10),
+              ],
+              if (onAccept != null)
+                Expanded(
+                    child: FilledButton(
+                        onPressed: onAccept, child: const Text('Accept'))),
             ]),
             if (onDecline != null)
               Align(
@@ -540,21 +543,32 @@ class _OffersState extends State<OffersScreen> {
     }
   }
 
-  Widget _realOffers() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+  // Rules are not filters: a worker querying every offer on the
+  // request is denied wholesale because other workers' offers are
+  // not readable. The customer (request owner) sees all offers; a
+  // worker sees only their own offer on this request.
+  Widget _realOffers({required bool isCustomer, required String customerId}) =>
+      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         key: ValueKey(_retry),
-        stream: _db
-            .collection('offers')
-            .where('requestId', isEqualTo: widget.requestId)
-            .limit(_limit)
-            .snapshots(),
+        stream: isCustomer
+            ? _db
+                .collection('offers')
+                .where('requestId', isEqualTo: widget.requestId)
+                .limit(_limit)
+                .snapshots()
+            : _db
+                .collection('offers')
+                .where('requestId', isEqualTo: widget.requestId)
+                .where('workerId', isEqualTo: _uid)
+                .limit(_limit)
+                .snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
             logLoadError('offers', snap.error!);
             return FriendlyEmpty(
               icon: Icons.cloud_off_outlined,
               title: 'Offers could not be loaded',
-              subtitle:
-                  'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+              subtitle: 'Check your internet connection and try again.',
               actionLabel: 'Retry',
               onAction: () => setState(() => _retry++),
             );
@@ -568,8 +582,10 @@ class _OffersState extends State<OffersScreen> {
           final docs = _accepted
               ? <QueryDocumentSnapshot<Map<String, dynamic>>>[]
               : (snap.data!.docs
-                  .where((d) => const {'pending', 'countered'}
-                      .contains(d.data()['status'] ?? 'pending'))
+                  .where((d) =>
+                      !isCustomer ||
+                      const {'pending', 'countered'}
+                          .contains(d.data()['status'] ?? 'pending'))
                   .toList()
                 ..sort((a, b) => ((a.data()['price'] as num?) ?? 0)
                     .compareTo((b.data()['price'] as num?) ?? 0)));
@@ -584,12 +600,20 @@ class _OffersState extends State<OffersScreen> {
             );
           }
           if (docs.isEmpty) {
-            return const FriendlyEmpty(
-              icon: Icons.handshake_outlined,
-              title: 'No offers yet',
-              subtitle:
-                  'Workers near you were notified. Offers will appear here live as soon as they arrive.',
-            );
+            return isCustomer
+                ? const FriendlyEmpty(
+                    icon: Icons.handshake_outlined,
+                    title: 'No offers yet',
+                    subtitle:
+                        'Workers near you were notified. Offers will appear here live as soon as they arrive.',
+                  )
+                : FriendlyEmpty(
+                    icon: Icons.handshake_outlined,
+                    title: 'No offer sent yet',
+                    subtitle: 'You have not sent an offer on this request yet.',
+                    actionLabel: 'Go to new requests',
+                    onAction: () => context.go('/worker/requests'),
+                  );
           }
           return ListView.separated(
             padding: const EdgeInsets.all(16),
@@ -611,43 +635,53 @@ class _OffersState extends State<OffersScreen> {
                 etaMinutes: (o['etaMinutes'] as num?)?.toInt(),
                 status: o['status'] as String? ?? 'pending',
                 counterPrice: (o['counterPrice'] as num?)?.toInt(),
-                onChat: () => openChat(context, o['workerId'] as String? ?? '',
-                    otherName: o['workerName'] as String? ?? '',
+                onChat: () => openChat(context,
+                    isCustomer ? o['workerId'] as String? ?? '' : customerId,
+                    otherName: isCustomer
+                        ? o['workerName'] as String? ?? ''
+                        : 'Customer',
                     requestId: widget.requestId),
-                onCounter: () async {
-                  final price = await _counterDialog(context,
-                      initialPrice: ((o['price'] as num?) ?? 0).toInt());
-                  if (price == null) return;
-                  try {
-                    await d.reference
-                        .update({'counterPrice': price, 'status': 'countered'});
-                    await sendNotification(
-                      userId: o['workerId'] as String? ?? '',
-                      type: 'offer_countered',
-                      title: 'Customer sent a counter-offer',
-                      body: '${o['category'] ?? ''} • ${pkr(price)}',
-                      requestId: widget.requestId,
-                    );
-                    if (context.mounted) _snack(context, 'Counter-offer sent.');
-                  } catch (e) {
-                    logLoadError('counter offer', e);
-                    if (context.mounted) {
-                      _snack(context, 'Could not send the counter-offer.');
-                    }
-                  }
-                },
-                onAccept: () => _acceptReal(d),
-                onDecline: () async {
-                  try {
-                    await d.reference.update({'status': 'declined'});
-                    if (context.mounted) _snack(context, 'Offer declined.');
-                  } catch (e) {
-                    logLoadError('decline offer', e);
-                    if (context.mounted) {
-                      _snack(context, 'Could not decline this offer.');
-                    }
-                  }
-                },
+                onCounter: !isCustomer
+                    ? null
+                    : () async {
+                        final price = await _counterDialog(context,
+                            initialPrice: ((o['price'] as num?) ?? 0).toInt());
+                        if (price == null) return;
+                        try {
+                          await d.reference.update(
+                              {'counterPrice': price, 'status': 'countered'});
+                          await sendNotification(
+                            userId: o['workerId'] as String? ?? '',
+                            type: 'offer_countered',
+                            title: 'Customer sent a counter-offer',
+                            body: '${o['category'] ?? ''} • ${pkr(price)}',
+                            requestId: widget.requestId,
+                          );
+                          if (context.mounted)
+                            _snack(context, 'Counter-offer sent.');
+                        } catch (e) {
+                          logLoadError('counter offer', e);
+                          if (context.mounted) {
+                            _snack(
+                                context, 'Could not send the counter-offer.');
+                          }
+                        }
+                      },
+                onAccept: isCustomer ? () => _acceptReal(d) : null,
+                onDecline: !isCustomer
+                    ? null
+                    : () async {
+                        try {
+                          await d.reference.update({'status': 'declined'});
+                          if (context.mounted)
+                            _snack(context, 'Offer declined.');
+                        } catch (e) {
+                          logLoadError('decline offer', e);
+                          if (context.mounted) {
+                            _snack(context, 'Could not decline this offer.');
+                          }
+                        }
+                      },
               );
             },
           );
@@ -678,13 +712,21 @@ class _OffersState extends State<OffersScreen> {
                 builder: (context, reqSnap) {
                   if (reqSnap.hasError) {
                     logLoadError('offers request', reqSnap.error!);
+                    final denied = reqSnap.error is FirebaseException &&
+                        (reqSnap.error as FirebaseException).code ==
+                            'permission-denied';
                     return FriendlyEmpty(
                       icon: Icons.cloud_off_outlined,
-                      title: 'Offers could not be loaded',
-                      subtitle:
-                          'Check your internet connection and try again.\n${describeLoadError(reqSnap.error!)}',
-                      actionLabel: 'Retry',
-                      onAction: () => setState(() => _retry++),
+                      title: denied
+                          ? 'Request not available'
+                          : 'Offers could not be loaded',
+                      subtitle: denied
+                          ? 'This request is not available to your account.'
+                          : 'Check your internet connection and try again.',
+                      actionLabel: denied ? 'Back' : 'Retry',
+                      onAction: denied
+                          ? () => context.go('/home')
+                          : () => setState(() => _retry++),
                     );
                   }
                   if (!reqSnap.hasData) {
@@ -706,9 +748,13 @@ class _OffersState extends State<OffersScreen> {
                   // Firestore rules do not let the customer mark other
                   // workers' offers declined, so the request status is
                   // the persisted decision here.
-                  final reqStatus = reqSnap.data?.data()?['status'] as String?;
-                  if (const {'booked', 'cancelled', 'completed', 'expired'}
-                      .contains(reqStatus)) {
+                  final reqData = reqSnap.data?.data() ?? {};
+                  final reqStatus = reqData['status'] as String?;
+                  final customerId = reqData['customerId'] as String? ?? '';
+                  final isCustomer = customerId == _uid;
+                  if (isCustomer &&
+                      const {'booked', 'cancelled', 'completed', 'expired'}
+                          .contains(reqStatus)) {
                     return const FriendlyEmpty(
                       icon: Icons.handshake_outlined,
                       title: 'No pending offers',
@@ -716,7 +762,8 @@ class _OffersState extends State<OffersScreen> {
                           'This request is already decided. Accepted and declined offers do not come back.',
                     );
                   }
-                  return _realOffers();
+                  return _realOffers(
+                      isCustomer: isCustomer, customerId: customerId);
                 },
               ));
   }
@@ -1161,18 +1208,15 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       'Customer': '${m['customerName'] ?? 'Customer'}',
                       'Professional': '${m['workerName'] ?? 'Worker'}',
                       'Status': statusLabel(status),
-                      'Agreed price':
-                          pkr(((m['agreedPrice'] as num?) ?? 0)),
+                      'Agreed price': pkr(((m['agreedPrice'] as num?) ?? 0)),
                       if (m['commissionPaisa'] != null)
                         'Commission':
                             'Rs. ${(((m['commissionPaisa'] as num) / 100)).toStringAsFixed(2)}',
                       if (m['description'] != null &&
                           '${m['description']}'.isNotEmpty)
                         'Description': '${m['description']}',
-                      if (m['areaLabel'] != null)
-                        'Area': '${m['areaLabel']}',
-                      if (m['address'] != null &&
-                          '${m['address']}'.isNotEmpty)
+                      if (m['areaLabel'] != null) 'Area': '${m['areaLabel']}',
+                      if (m['address'] != null && '${m['address']}'.isNotEmpty)
                         'Address': '${m['address']}',
                       if (_scheduledAt != null)
                         'Scheduled': '${_scheduledAt!.toLocal()}',
