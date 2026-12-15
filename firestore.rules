@@ -1017,8 +1017,8 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Server-only collections: TOTP secrets/backup-code hashes, step-up
-    // sessions and the owner-claim record. No client may read or write
+    // Server-only legacy collections and the owner-claim record.
+    // No client may read or write
     // these under any role; only Cloud Functions (Admin SDK, which bypasses
     // rules) touch them.
     match /adminSecrets/{uid} { allow read, write: if false; }

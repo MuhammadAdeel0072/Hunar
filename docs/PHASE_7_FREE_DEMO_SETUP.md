@@ -59,7 +59,7 @@ idempotent credit, sandbox session creation.
 Pending/unverified: live sandbox end-to-end (needs owner .env + tunnel +
 dashboard webhook change), card enablement confirmation, exact Safepay
 checkout URL parameters vs current account, rules tightening publish
-(owner manual), Admin password/TOTP (deferred to end).
+(owner manual), Admin claims assignment/password.
 Fallback: without backend URL, Safepay request stays
 `pending_verification`, no credit — never simulated as success.
 

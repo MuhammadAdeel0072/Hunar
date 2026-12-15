@@ -63,17 +63,18 @@ String? appRedirect({
   bool adminBuild = kAdminBuild,
   @Deprecated('Prototype gallery removed; ignored') bool showGallery = false,
 }) {
-  // Public build: admin does not exist. Admin build: the login /
-  // setup / TOTP screens are reachable signed-out; the dashboard
-  // itself is role-gated inside AdminGate.
+  // Public build: admin does not exist. Admin build: the login and
+  // setup screens are reachable signed-out; the dashboard itself is
+  // custom-claim-gated inside AdminGate.
   if (path == '/admin' ||
       path.startsWith('/admin/') ||
       path.startsWith('/admin-')) {
     if (!adminBuild) return '/';
-    final isAuthScreen = path == '/admin-login' ||
-        path == '/admin-setup' ||
-        path == '/admin-totp' ||
-        path == '/admin-totp-enroll';
+    // Legacy authenticator routes no longer exist.
+    if (path == '/admin-totp' || path == '/admin-totp-enroll') {
+      return '/admin-login';
+    }
+    final isAuthScreen = path == '/admin-login' || path == '/admin-setup';
     if (!isAuthScreen && firebaseReady && !signedIn) return '/admin-login';
     return null;
   }
@@ -106,11 +107,8 @@ List<RouteBase> adminRoutes() => [
       GoRoute(
           path: '/admin-setup', builder: (_, __) => const OwnerSetupScreen()),
       GoRoute(
-          path: '/admin-totp-enroll',
-          builder: (_, __) => const TotpEnrollScreen()),
-      GoRoute(
-          path: '/admin-totp',
-          builder: (_, s) => TotpVerifyScreen(justEnrolled: s.extra == true)),
+          path: '/admin/change-password',
+          builder: (_, __) => const AdminChangePasswordScreen()),
       GoRoute(path: '/admin', builder: (_, __) => const AdminDashboardScreen()),
       GoRoute(
           path: '/admin/approvals',

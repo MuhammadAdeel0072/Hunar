@@ -1060,7 +1060,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
 
 // ------------------------------------------------------------ fee settings
 
-/// SCR-136 Fee settings. SuperAdmin only, step-up on save.
+/// SCR-136 Fee settings. SuperAdmin only; password reauthentication on save.
 class AdminSettingsScreen extends StatefulWidget {
   const AdminSettingsScreen({super.key});
   @override
@@ -1187,6 +1187,12 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
                           const SizedBox(height: 16),
                           PrimaryButton(
                               label: 'Save fee settings', onPressed: _save),
+                          const SizedBox(height: 12),
+                          OutlineButtonX(
+                              label: 'Change Admin password',
+                              icon: Icons.lock_reset_outlined,
+                              onPressed: () =>
+                                  context.go('/admin/change-password')),
                           const SizedBox(height: 12),
                           const Text(
                               'Provider keys and admin passwords stay on the server; '
@@ -1502,6 +1508,11 @@ class AdminMoreScreen extends StatelessWidget {
                   route: '/admin/audit',
                   superOnly: true),
             ],
+            const AdminSectionTitle('Account'),
+            const AdminModuleTile(
+                icon: Icons.lock_reset_outlined,
+                title: 'Change Admin password',
+                route: '/admin/change-password'),
             const SizedBox(height: 18),
             OutlineButtonX(
                 label: 'Lock Admin mode',

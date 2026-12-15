@@ -33,15 +33,13 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.onRequestCreated = exports.adminModerateReview = exports.adminSendAnnouncement = exports.adminBookingAction = exports.adminSetUserStatus = exports.adminListAccounts = exports.adminCreateAccount = exports.adminTotpReset = exports.adminTotpVerify = exports.adminTotpEnrollConfirm = exports.adminTotpEnrollStart = exports.adminTotpStatus = exports.claimSuperAdmin = exports.setAdminRole = exports.rejectPayment = exports.verifyPayment = exports.rejectWorker = exports.approveWorker = void 0;
-const crypto = __importStar(require("crypto"));
+exports.onRequestCreated = exports.adminModerateReview = exports.adminSendAnnouncement = exports.adminBookingAction = exports.adminSetUserStatus = exports.adminListAccounts = exports.adminCreateAccount = exports.claimSuperAdmin = exports.setAdminRole = exports.rejectPayment = exports.verifyPayment = exports.rejectWorker = exports.approveWorker = void 0;
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const auth_1 = require("firebase-admin/auth");
 const messaging_1 = require("firebase-admin/messaging");
 const https_1 = require("firebase-functions/v2/https");
 const firestore_2 = require("firebase-functions/v2/firestore");
-const totp_1 = require("./totp");
 const setupCode_1 = require("./setupCode");
 (0, app_1.initializeApp)();
 const db = (0, firestore_1.getFirestore)();
@@ -87,68 +85,9 @@ function validateModules(modules) {
     }
     return modules;
 }
-// ---------------------------------------------------------------------------
-// TOTP step-up (private Admin build). An admin who has enrolled TOTP must
-// present a short-lived stepUpToken (from adminTotpVerify) on sensitive
-// calls. An admin who has NOT enrolled yet is allowed through so first-time
-// setup is never locked out; the Admin app forces enrollment on first login,
-// after which this check applies. Secrets live in adminSecrets/{uid}, which
-// Firestore rules deny to every client; only these functions (Admin SDK)
-// can read them. If TOTP_ENC_KEY (base64, 32 bytes) is configured the secret
-// is additionally AES-256-GCM encrypted at rest; without it the secret is
-// stored as-is inside that rules-locked collection. Setting the key is
-// strongly recommended (see functions/.env.example) but not required, so a
-// missing env step cannot block the owner from securing the account.
-// ---------------------------------------------------------------------------
-function totpEncKey() {
-    const raw = process.env.TOTP_ENC_KEY;
-    if (!raw)
-        return null;
-    const key = Buffer.from(raw, "base64");
-    if (key.length !== 32) {
-        throw new https_1.HttpsError("failed-precondition", "TOTP_ENC_KEY is configured but is not base64 for 32 bytes");
-    }
-    return key;
-}
-/** Fields to store a secret under `prefix` ("secret" / "pendingSecret"). */
-function secretFields(prefix, secret) {
-    const key = totpEncKey();
-    return key
-        ? { [`${prefix}Enc`]: (0, totp_1.encryptSecret)(secret, key), [`${prefix}Plain`]: firestore_1.FieldValue.delete() }
-        : { [`${prefix}Plain`]: secret, [`${prefix}Enc`]: firestore_1.FieldValue.delete() };
-}
-function readSecret(data, prefix) {
-    if (typeof data[`${prefix}Enc`] === "string") {
-        const key = totpEncKey();
-        if (!key)
-            throw new https_1.HttpsError("failed-precondition", "TOTP_ENC_KEY not configured but an encrypted TOTP secret exists");
-        return (0, totp_1.decryptSecret)(data[`${prefix}Enc`], key);
-    }
-    return typeof data[`${prefix}Plain`] === "string" ? data[`${prefix}Plain`] : null;
-}
-const STEP_UP_MS = 10 * 60 * 1000;
-async function requireStepUp(req) {
-    const uid = req.auth.uid;
-    const secretDoc = await db.collection("adminSecrets").doc(uid).get();
-    if (!secretDoc.exists || secretDoc.data()?.enrolled !== true)
-        return; // not enrolled yet
-    const token = req.data?.stepUpToken;
-    if (typeof token !== "string" || token === "") {
-        throw new https_1.HttpsError("permission-denied", "Step-up verification required: enter your authenticator code");
-    }
-    const ref = db.collection("adminSessions").doc((0, totp_1.sha256Hex)(token));
-    const session = (await ref.get()).data();
-    const expiresAt = session?.expiresAt;
-    if (!session || session.uid !== uid || !expiresAt || expiresAt.toMillis() <= Date.now()) {
-        if (session && expiresAt && expiresAt.toMillis() <= Date.now())
-            await ref.delete().catch(() => undefined);
-        throw new https_1.HttpsError("permission-denied", "Step-up verification expired: enter your authenticator code again");
-    }
-}
 exports.approveWorker = (0, https_1.onCall)(async (req) => {
     await requireModule(req, "approvals");
-    await requireStepUp(req);
-    const id = reqString(req, "workerId");
+      const id = reqString(req, "workerId");
     const ref = db.collection("workers").doc(id);
     const w = (await ref.get()).data();
     if (!w)
@@ -175,8 +114,7 @@ exports.approveWorker = (0, https_1.onCall)(async (req) => {
 });
 exports.rejectWorker = (0, https_1.onCall)(async (req) => {
     await requireModule(req, "approvals");
-    await requireStepUp(req);
-    const id = reqString(req, "workerId");
+      const id = reqString(req, "workerId");
     const reason = reqString(req, "reason"); // FR-ADM-02: rejection carries a reason
     const ref = db.collection("workers").doc(id);
     const w = (await ref.get()).data();
@@ -191,8 +129,7 @@ exports.rejectWorker = (0, https_1.onCall)(async (req) => {
 });
 exports.verifyPayment = (0, https_1.onCall)(async (req) => {
     await requireModule(req, "payments");
-    await requireStepUp(req);
-    const ref = db.collection("feePayments").doc(reqString(req, "paymentId"));
+      const ref = db.collection("feePayments").doc(reqString(req, "paymentId"));
     const p = (await ref.get()).data();
     if (!p)
         throw new https_1.HttpsError("not-found", "Payment not found");
@@ -214,8 +151,7 @@ exports.verifyPayment = (0, https_1.onCall)(async (req) => {
 });
 exports.rejectPayment = (0, https_1.onCall)(async (req) => {
     await requireModule(req, "payments");
-    await requireStepUp(req);
-    const reason = reqString(req, "reason"); // FR-FEE-04: rejection carries a reason
+      const reason = reqString(req, "reason"); // FR-FEE-04: rejection carries a reason
     const ref = db.collection("feePayments").doc(reqString(req, "paymentId"));
     const p = (await ref.get()).data();
     if (!p)
@@ -238,8 +174,7 @@ exports.rejectPayment = (0, https_1.onCall)(async (req) => {
  */
 exports.setAdminRole = (0, https_1.onCall)(async (req) => {
     requireSuper(req);
-    await requireStepUp(req);
-    const uid = reqString(req, "uid");
+      const uid = reqString(req, "uid");
     const role = (req.data?.role ?? null);
     if (role !== null && !ADMIN_ROLES.includes(role)) {
         throw new https_1.HttpsError("invalid-argument", `Unknown admin role: ${role}`);
@@ -341,159 +276,11 @@ exports.claimSuperAdmin = (0, https_1.onCall)(async (req) => {
     return { ok: true, role: "superAdmin" };
 });
 // ---------------------------------------------------------------------------
-// TOTP enrollment / verification (authenticator app, RFC 6238).
-// ---------------------------------------------------------------------------
-exports.adminTotpStatus = (0, https_1.onCall)(async (req) => {
-    requireAdmin(req);
-    const doc = (await db.collection("adminSecrets").doc(req.auth.uid).get()).data();
-    const backup = (doc?.backupCodes ?? []);
-    return {
-        enrolled: doc?.enrolled === true,
-        backupCodesRemaining: backup.filter((b) => !b.used).length,
-    };
-});
-exports.adminTotpEnrollStart = (0, https_1.onCall)(async (req) => {
-    requireAdmin(req);
-    const uid = req.auth.uid;
-    const ref = db.collection("adminSecrets").doc(uid);
-    const existing = (await ref.get()).data();
-    if (existing?.enrolled === true) {
-        throw new https_1.HttpsError("failed-precondition", "TOTP already enrolled. A SuperAdmin must reset it before re-enrolling.");
-    }
-    const secret = (0, totp_1.generateTotpSecret)();
-    const expiresAt = firestore_1.Timestamp.fromMillis(Date.now() + 10 * 60 * 1000);
-    await ref.set({
-        enrolled: false,
-        ...secretFields("pendingSecret", secret),
-        pendingExpiresAt: expiresAt,
-        updatedAt: firestore_1.FieldValue.serverTimestamp(),
-    }, { merge: true });
-    const account = req.auth.token.email ?? uid;
-    const otpauthUri = `otpauth://totp/Hunar%20Near%20Me:${encodeURIComponent(account)}` +
-        `?secret=${secret}&issuer=Hunar%20Near%20Me&algorithm=SHA1&digits=6&period=30`;
-    await audit(req, "totp.enrollStart", {});
-    return { secret, otpauthUri, expiresAt: expiresAt.toDate().toISOString() };
-});
-exports.adminTotpEnrollConfirm = (0, https_1.onCall)(async (req) => {
-    requireAdmin(req);
-    const code = reqString(req, "code");
-    const ref = db.collection("adminSecrets").doc(req.auth.uid);
-    const doc = (await ref.get()).data();
-    if (!doc || doc.enrolled === true) {
-        throw new https_1.HttpsError("failed-precondition", "No pending TOTP enrollment. Start enrollment first.");
-    }
-    const pendingExpiresAt = doc.pendingExpiresAt;
-    if (!pendingExpiresAt || pendingExpiresAt.toMillis() <= Date.now()) {
-        throw new https_1.HttpsError("failed-precondition", "Enrollment expired. Start enrollment again.");
-    }
-    const secret = readSecret(doc, "pendingSecret");
-    if (!secret)
-        throw new https_1.HttpsError("failed-precondition", "No pending TOTP enrollment. Start enrollment first.");
-    const step = (0, totp_1.verifyTotp)(secret, code, Date.now(), -1);
-    if (step === null)
-        throw new https_1.HttpsError("permission-denied", "Invalid authenticator code");
-    const backupCodes = (0, totp_1.generateBackupCodes)(8);
-    await ref.set({
-        enrolled: true,
-        ...secretFields("secret", secret),
-        pendingSecretEnc: firestore_1.FieldValue.delete(),
-        pendingSecretPlain: firestore_1.FieldValue.delete(),
-        pendingExpiresAt: firestore_1.FieldValue.delete(),
-        backupCodes: backupCodes.map((c) => ({ hash: (0, totp_1.hashBackupCode)(c), used: false })),
-        // The confirming code is consumed: it cannot be replayed for step-up,
-        // so the next step-up needs the following 30-second code.
-        lastUsedStep: step,
-        verifyCount: 0,
-        enrolledAt: firestore_1.FieldValue.serverTimestamp(),
-        updatedAt: firestore_1.FieldValue.serverTimestamp(),
-    }, { merge: true });
-    await audit(req, "totp.enroll", {});
-    // Plaintext backup codes are returned exactly once, here; only hashes are stored.
-    return { ok: true, backupCodes };
-});
-exports.adminTotpVerify = (0, https_1.onCall)(async (req) => {
-    requireAdmin(req);
-    const code = reqString(req, "code");
-    const uid = req.auth.uid;
-    const ref = db.collection("adminSecrets").doc(uid);
-    const now = Date.now();
-    // Rate limit (5 attempts / 10 min), replay check and backup-code
-    // consumption happen in one transaction. The outcome is returned rather
-    // than thrown inside the transaction, so a failed attempt still commits
-    // its counter increment.
-    const outcome = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const doc = snap.data();
-        if (!doc || doc.enrolled !== true)
-            return { ok: false, reason: "not_enrolled" };
-        const windowStart = Number(doc.verifyWindowStart ?? 0);
-        const inWindow = now - windowStart < STEP_UP_MS;
-        const count = (inWindow ? Number(doc.verifyCount ?? 0) : 0) + 1;
-        const update = {
-            verifyWindowStart: inWindow ? windowStart : now,
-            verifyCount: count,
-            updatedAt: firestore_1.FieldValue.serverTimestamp(),
-        };
-        if (count > 5) {
-            tx.set(ref, update, { merge: true });
-            return { ok: false, reason: "rate_limited" };
-        }
-        const secret = readSecret(doc, "secret");
-        const step = secret ? (0, totp_1.verifyTotp)(secret, code, now, Number(doc.lastUsedStep ?? -1)) : null;
-        if (step !== null) {
-            update.lastUsedStep = step;
-            tx.set(ref, update, { merge: true });
-            return { ok: true, method: "totp" };
-        }
-        const backup = (doc.backupCodes ?? []).map((b) => ({ ...b }));
-        const idx = (0, totp_1.matchBackupCode)(backup, code);
-        if (idx >= 0) {
-            backup[idx].used = true;
-            update.backupCodes = backup;
-            tx.set(ref, update, { merge: true });
-            return { ok: true, method: "backup" };
-        }
-        tx.set(ref, update, { merge: true });
-        return { ok: false, reason: "bad_code" };
-    });
-    if (!outcome.ok) {
-        await audit(req, "totp.verifyFailed", { reason: outcome.reason });
-        if (outcome.reason === "not_enrolled") {
-            throw new https_1.HttpsError("failed-precondition", "TOTP is not enrolled for this account");
-        }
-        if (outcome.reason === "rate_limited") {
-            throw new https_1.HttpsError("resource-exhausted", "Too many code attempts. Wait 10 minutes and try again.");
-        }
-        throw new https_1.HttpsError("permission-denied", "Invalid authenticator code");
-    }
-    const stepUpToken = crypto.randomBytes(32).toString("base64url");
-    const expiresAt = firestore_1.Timestamp.fromMillis(now + STEP_UP_MS);
-    await db.collection("adminSessions").doc((0, totp_1.sha256Hex)(stepUpToken)).set({
-        uid, createdAt: firestore_1.FieldValue.serverTimestamp(), expiresAt,
-    });
-    await audit(req, "totp.verify", { method: outcome.method });
-    return { ok: true, stepUpToken, expiresAt: expiresAt.toDate().toISOString() };
-});
-/** SuperAdmin resets an admin's TOTP (lost phone). Own step-up required if enrolled. */
-exports.adminTotpReset = (0, https_1.onCall)(async (req) => {
-    requireSuper(req);
-    await requireStepUp(req);
-    const uid = reqString(req, "uid");
-    await db.collection("adminSecrets").doc(uid).delete();
-    const sessions = await db.collection("adminSessions").where("uid", "==", uid).get();
-    const batch = db.batch();
-    sessions.docs.forEach((d) => batch.delete(d.ref));
-    await batch.commit();
-    await audit(req, "totp.reset", { uid });
-    return { ok: true };
-});
-// ---------------------------------------------------------------------------
-// Admin account management (SuperAdmin only, step-up for creation).
+// Admin account management (SuperAdmin only).
 // ---------------------------------------------------------------------------
 exports.adminCreateAccount = (0, https_1.onCall)(async (req) => {
     requireSuper(req);
-    await requireStepUp(req);
-    const email = reqString(req, "email").trim().toLowerCase();
+      const email = reqString(req, "email").trim().toLowerCase();
     const password = reqString(req, "password");
     const role = reqString(req, "role");
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
@@ -564,8 +351,7 @@ exports.adminSetUserStatus = (0, https_1.onCall)(async (req) => {
         catch { /* refusal still stands */ }
         throw new https_1.HttpsError("permission-denied", "You do not have this module");
     }
-    await requireStepUp(req);
-    const uid = reqString(req, "uid");
+      const uid = reqString(req, "uid");
     const status = reqString(req, "status");
     if (status !== "active" && status !== "suspended") {
         throw new https_1.HttpsError("invalid-argument", "status must be 'active' or 'suspended'");
@@ -614,8 +400,7 @@ exports.adminSetUserStatus = (0, https_1.onCall)(async (req) => {
 /** Admin cancels or force-completes a booking (bookings module). */
 exports.adminBookingAction = (0, https_1.onCall)(async (req) => {
     await requireModule(req, "bookings");
-    await requireStepUp(req);
-    const bookingId = reqString(req, "bookingId");
+      const bookingId = reqString(req, "bookingId");
     const action = reqString(req, "action");
     const reason = reqString(req, "reason");
     if (action !== "cancel" && action !== "forceComplete") {

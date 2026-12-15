@@ -7,14 +7,14 @@ Branch `fix/hunar-lib-test-stabilization`, remote `5eac8d4` (Phase 12). Preparat
 | Phase | Status | Evidence / gap |
 |---|---|---|
 | 1 Firebase foundation | PASS | `hunar-near-me-2026` Spark, Android/iOS/Web apps, indexes enabled |
-| 2 Auth/email verification | PASS | Email-only, fail-closed admin; admin password/TOTP owner-deferred |
+| 2 Auth/email verification | PASS | Email-only; Admin e-mail/password + custom claims (owner decision 2026-12-15); claims assignment owner-local |
 | 3 Profiles/onboarding | PASS | Manual vetting; CNIC deferred (Spark) |
 | 4 Discovery/location | PASS | Exact-location field visibility residual |
 | 5 Requests/bidding | PASS | Atomic one-winner; photos deferred |
 | 6 Booking/scheduling/chat | PASS | 12h dispute window |
 | 7 Wallet/commission | BLOCKED (live) | Logic + bank workflow done; Safepay crediting needs trusted backend running + webhook |
 | 8 Completion/disputes/reviews | PASS | Financial dispute consequences owner decision pending |
-| 9 Admin/support | PASS | Dashboard TOTP fail-closed |
+| 9 Admin/support | PASS | Dashboard custom-claim gated |
 | 10 Notifications | PASS (in-app/receiving) | Push sending deferred; APNs/VAPID manual |
 | 11 Security hardening | PASS | Rules prepared, NOT published latest; App Check enforcement OFF |
 | 12 QA | PASS | 370/1 flaky golden; device/UAT not executed |
@@ -26,7 +26,7 @@ Branch `fix/hunar-lib-test-stabilization`, remote `5eac8d4` (Phase 12). Preparat
 - Firebase: **PASS config / BLOCKED live rules** — Spark, Email/Password only, indexes enabled; latest `firestore.rules` (1106 lines) not published by owner; App Check providers configured, enforcement OFF.
 - Backend: **NOT VERIFIED live** — `backend-demo/` NestJS sandbox-only; deps absent in VM, Jest previously 3/3; local+tunnel demo only.
 - Safepay Sandbox: **BLOCKED live** — merchant Hunar TEST MODE, keys present; webhook still localhost/no events; no end-to-end verified credit.
-- Security: **PASS code / BLOCKED operations** — deny-default rules, claim-only admin, fail-closed TOTP/Safepay; residual Spark risks in KNOWN_LIMITATIONS.
+- Security: **PASS code / BLOCKED operations** — deny-default rules, claim-only admin, fail-closed Safepay; residual Spark risks in KNOWN_LIMITATIONS.
 
 ## Final testing (this phase)
 
@@ -37,6 +37,6 @@ Branch `fix/hunar-lib-test-stabilization`, remote `5eac8d4` (Phase 12). Preparat
 
 ## GO / NO-GO
 
-**NO-GO for pilot launch today.** Implementation is complete for Spark pilot scope, but launch blockers remain: publish latest rules, admin password/TOTP path, release signing + Android build/device test, iOS APNs/build (if iOS pilot), App Check registration/enforcement decision, Safepay sandbox end-to-end (if wallet funding in pilot), live Chrome/device UAT.
+**NO-GO for pilot launch today.** Implementation is complete for Spark pilot scope, but launch blockers remain: publish latest rules, admin claims assignment/password, release signing + Android build/device test, iOS APNs/build (if iOS pilot), App Check registration/enforcement decision, Safepay sandbox end-to-end (if wallet funding in pilot), live Chrome/device UAT.
 
 **GO for owner review** and for completing the checklist in PILOT_LAUNCH_CHECKLIST.md. Pilot launch requires explicit owner approval after blockers close.

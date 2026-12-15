@@ -12,11 +12,9 @@ import 'package:hunar_near_me/features/auth/auth_screens.dart';
 void main() {
   group('router verification gating', () {
     test('signed-out protected route goes to login', () {
-      expect(
-          appRedirect(path: '/home', signedIn: false, firebaseReady: true),
+      expect(appRedirect(path: '/home', signedIn: false, firebaseReady: true),
           '/login');
-      expect(
-          appRedirect(path: '/worker', signedIn: false, firebaseReady: true),
+      expect(appRedirect(path: '/worker', signedIn: false, firebaseReady: true),
           '/login');
     });
 
@@ -70,8 +68,7 @@ void main() {
 
   group('email-only UI', () {
     Future<void> pump(WidgetTester tester, Widget child) async {
-      await tester.pumpWidget(
-          ProviderScope(child: MaterialApp(home: child)));
+      await tester.pumpWidget(ProviderScope(child: MaterialApp(home: child)));
       await tester.pump();
     }
 
@@ -98,17 +95,23 @@ void main() {
     });
   });
 
-  group('admin fail-closed and rules (source guards)', () {
-    test('admin never opens password-only when TOTP unavailable', () {
+  group('admin password+claims and rules (source guards)', () {
+    test('admin login is password + claims with no authenticator step', () {
       final core =
           File('lib/features/admin/admin_core.dart').readAsStringSync();
       final screens =
-          File('lib/features/admin/admin_auth_screens.dart')
-              .readAsStringSync();
-      expect(core, isNot(contains('opening with your password only')));
-      expect(screens, isNot(contains('opening with your password only')));
-      expect(screens, contains('never opens with password only'));
-      expect(screens, contains('Authenticator verification is unavailable'));
+          File('lib/features/admin/admin_auth_screens.dart').readAsStringSync();
+      final router = File('lib/core/router/app_router.dart').readAsStringSync();
+      for (final source in [core, screens]) {
+        expect(source, isNot(contains('adminTotpStatus')));
+        expect(source, isNot(contains('adminTotpVerify')));
+        expect(source, isNot(contains('TotpEnrollScreen')));
+        expect(source, isNot(contains('TotpVerifyScreen')));
+      }
+      expect(screens, contains('reauthenticateWithCredential'));
+      expect(screens, contains('updatePassword(newPassword)'));
+      expect(router, contains("path: '/admin/change-password'"));
+      expect(router, isNot(contains("path: '/admin-totp'")));
     });
 
     test('firestore rules: contactVerified is email-only', () {

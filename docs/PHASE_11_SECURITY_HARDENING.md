@@ -2,7 +2,7 @@
 
 Branch `fix/hunar-lib-test-stabilization`, remote base `0c74ada` (Phase 10).
 Spark only. Rules prepared for owner manual publication; not deployed.
-Admin password/TOTP untouched (fail-closed).
+Admin authentication later changed by owner decision 2026-12-15 to e-mail/password + custom claims only (see PHASE_2_AUTHENTICATION.md).
 
 ## Audit scope
 SRS NFR-SEC-001..010, SDA security sections, Phase 1–10 docs,
@@ -52,7 +52,7 @@ blocks startup. **Enforcement OFF** — Console setting, owner action.
 
 ## Residual Spark risks (honest, not claimed fixed)
 1. No trusted server: client transactions + rules cannot verify external
-   truth (Safepay webhook, TOTP, push sending, scheduled expiry).
+   truth (Safepay webhook, push sending, scheduled expiry).
    Financial production processing requires the approved external
    backend (Phase 7 Option B demo) or Blaze.
 2. Rules cannot hide fields: approved worker doc exact `base` location

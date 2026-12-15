@@ -81,30 +81,35 @@ locally — free, no Blaze, no deployed Functions:
    in the ID token. Firestore rules enforce claims independently of
    UI visibility; no client can self-assign admin.
 
-## TOTP limitation under Spark — fail-closed
+## Admin authentication — owner decision 2026-12-15
 
-The existing admin TOTP check calls Cloud Functions
-(`adminTotpStatus`/`adminTotpVerify`), which cannot deploy on
-Spark. Previously, when those functions were unavailable, the
-dashboard opened password-only (fail-open). Phase 2 removes that:
-if the authenticator check is unavailable or enrollment is
-incomplete, Admin access is blocked with a clear error — the
-dashboard never opens password-only.
+The owner removed authenticator-app verification completely. Admin
+login is Firebase e-mail/password plus custom claims
+(`adminRole`/`adminModules`) only:
 
-Consequence: until an owner-approved TOTP verification path exists
-within Spark constraints, the Admin dashboard stays locked even
-with correct claims + password. This is deliberate: security is
-not weakened for the free tier. Options for a later owner decision
-include approving a Blaze exception for TOTP functions (currently
-prohibited), or a redesigned second factor verifiable without
-deployed Functions. No insecure client-side TOTP workaround is
-implemented.
+- No 6-digit code screen, enrollment, recovery/reset, or
+  `adminTotpStatus`/`adminTotpVerify` callable dependency.
+- Login works on Firebase Spark without deployed Cloud Functions.
+- Ordinary accounts without an `adminRole` claim are denied;
+  module access still follows `adminModules`, and Firestore rules
+  enforce claims independently of the UI.
+- Session lock/background lock remains; unlocking and sensitive
+  actions reauthenticate with the Admin password.
+- Admin Settings includes Change Password: current password
+  reauthentication, strong new password (at least 10 characters
+  with letters and numbers), confirmation, then Firebase Auth
+  `updatePassword`. Passwords are never stored in Firestore or
+  logged.
+- Claims assignment for the owner's account remains an owner-local
+  Admin SDK step (see provisioning above); the app cannot
+  self-assign claims.
 
 ## Verification
 
-Focused tests added in `test/phase2_auth_test.dart` (router
-unverified/unauthorized redirects, email-only UI, admin fail-closed
-source guards). Flutter toolchain was not available in the VM
+Focused tests in `test/phase2_auth_test.dart` and
+`test/admin_v512_test.dart` cover router redirects, e-mail-only UI,
+password+claims Admin login, unauthorized denial, logout/session
+lock, and Admin password change. Flutter toolchain was not available in the VM
 session, so `flutter analyze`/`flutter test` were not run there;
 owner Windows run pending. No APK/iOS builds performed (deferred
 to after all phases). Golden files not regenerated.

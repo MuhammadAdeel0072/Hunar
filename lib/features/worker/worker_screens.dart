@@ -14,7 +14,6 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat;
 import '../../core/profile_photo.dart' show PhotoAvatar;
-import '../profile/local_profile.dart';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 String? get _uid =>

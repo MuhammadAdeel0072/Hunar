@@ -29,6 +29,6 @@ information. CNIC/identity verification is **deferred** under Spark pilot
 
 ## Limitations
 - Rules not emulator-tested or published; owner publishes manually.
-- Admin dashboard locked until TOTP path approved (unchanged, fail-closed).
+- Admin login is e-mail/password + custom claims (owner decision 2026-12-15; no authenticator step). Claims assignment remains owner-local.
 - Ticket attachments deferred (Spark private storage).
 - Counts use Firestore count queries; partial failures show existing note.

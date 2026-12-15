@@ -4,7 +4,7 @@ Owner approval required before any launch step. Firebase Spark; Safepay Sandbox 
 
 ## Blockers (must close)
 - [ ] Publish latest `firestore.rules` manually in Firebase Console; verify no compile errors
-- [ ] Resolve admin login password locally; decide Spark-compatible TOTP path (do not bypass)
+- [ ] Assign SuperAdmin claims to the owner's account locally (Admin SDK script); verify Admin e-mail/password login
 - [ ] Create Android release keystore (owner-held, outside repo), configure signing, build APK/AAB, device test
 - [ ] Live Chrome + Android device UAT: customer, professional, admin journeys
 - [ ] Decide pilot scope: wallet funding via bank-transfer only, or Safepay sandbox demo backend running

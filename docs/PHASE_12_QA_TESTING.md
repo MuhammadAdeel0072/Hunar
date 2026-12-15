@@ -29,4 +29,4 @@ Phase 11 guards re-run in suite; secret scan clean (only doc mention). Backend-d
 None required — no genuine functional defect found. Added QA chain/config tests only.
 
 ## Blockers / limitations
-CI, rules emulator, device/UAT, iOS APNs/Podfile, release signing, App Check enforcement, rules publication, Safepay live sandbox, admin TOTP/password — owner/manual items documented in Phase 11/7 docs.
+CI, rules emulator, device/UAT, iOS APNs/Podfile, release signing, App Check enforcement, rules publication, Safepay live sandbox, admin claims assignment/password — owner/manual items documented in Phase 11/7 docs.

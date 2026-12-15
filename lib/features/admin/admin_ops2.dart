@@ -625,21 +625,6 @@ class _AdminAccountsState extends State<AdminAccountsScreen> {
     if (done) await _load();
   }
 
-  Future<void> _resetTotp(AdminRow a) async {
-    if (!await confirmAdminAction(context,
-            title: 'Reset authenticator?',
-            body:
-                '${adminStr(a, 'email')} will need to set up a new authenticator at the next sign-in.',
-            confirmLabel: 'Reset TOTP',
-            danger: true) ||
-        !mounted) {
-      return;
-    }
-    if (!await ensureStepUp(context) || !mounted) return;
-    await adminCall(context, 'adminTotpReset', {'uid': a['uid']},
-        doneMessage: 'Authenticator reset.');
-  }
-
   @override
   Widget build(BuildContext context) => AdminGate(
         module: 'settings',
@@ -710,11 +695,6 @@ class _AdminAccountsState extends State<AdminAccountsScreen> {
                                                   onPressed: () => _editRole(a),
                                                   child: const Text(
                                                       'Role / modules')),
-                                              OutlinedButton(
-                                                  onPressed: () =>
-                                                      _resetTotp(a),
-                                                  child:
-                                                      const Text('Reset TOTP')),
                                               OutlinedButton(
                                                   style:
                                                       OutlinedButton.styleFrom(

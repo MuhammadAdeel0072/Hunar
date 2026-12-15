@@ -21,9 +21,9 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 
-/// Shared admin plumbing (v5.1.2): session lock, role gate, step-up
-/// (password + TOTP), callable wrapper and the small shared widgets
-/// every admin module uses.
+/// Shared admin plumbing: session lock, role gate, password
+/// reauthentication for sensitive actions, callable wrapper and the
+/// small shared widgets every admin module uses.
 ///
 /// This file is only reachable from the private Admin build
 /// (`--dart-define=ADMIN_BUILD=true`); in the public build every
@@ -34,21 +34,12 @@ bool get adminBackendReady => Firebase.apps.isNotEmpty;
 
 /// Admin session state (SRS FR-ADM-M7): locks after 30 minutes of
 /// inactivity and whenever the app goes to the background. Unlocking
-/// needs the admin password again, plus a TOTP code when the account
-/// has an authenticator enrolled. The step-up token issued by
-/// `adminTotpVerify` lives only in memory and is attached to
-/// sensitive callable payloads while it is valid.
+/// and sensitive actions require the Admin password again.
+/// Authorization itself comes from Firebase custom claims
+/// (`adminRole`/`adminModules`), enforced again by Firestore rules.
 class AdminSession {
   static DateTime? _lastActivity;
   static bool locked = true;
-
-  /// Step-up token from adminTotpVerify (memory only, never stored).
-  static String? stepUpToken;
-  static DateTime? stepUpExpiresAt;
-
-  /// Null = not checked yet this session.
-  static bool? totpEnrolled;
-  static int? backupCodesRemaining;
 
   /// Cached from the ID-token claims by AdminGate / admin login.
   static String? role;
@@ -61,17 +52,6 @@ class AdminSession {
       _lastActivity == null ||
       DateTime.now().difference(_lastActivity!) > const Duration(minutes: 30);
 
-  static bool get hasStepUp =>
-      stepUpToken != null &&
-      (stepUpExpiresAt == null || DateTime.now().isBefore(stepUpExpiresAt!));
-
-  static void storeStepUp(String? token, Object? expiresAt) {
-    if (token == null || token.isEmpty) return;
-    stepUpToken = token;
-    stepUpExpiresAt = parseAdminDate(expiresAt) ??
-        DateTime.now().add(const Duration(minutes: 10));
-  }
-
   static void markUnlocked() {
     locked = false;
     touch();
@@ -79,28 +59,15 @@ class AdminSession {
 
   static void lock() {
     locked = true;
-    stepUpToken = null;
-    stepUpExpiresAt = null;
   }
 
   static void signOutReset() {
     lock();
-    totpEnrolled = null;
-    backupCodesRemaining = null;
     role = null;
     modules = const [];
     email = null;
     _lastActivity = null;
   }
-
-  /// Adds the step-up token to a callable payload when we hold a
-  /// valid one. The server only requires it from TOTP-enrolled
-  /// admins, so sending it whenever available is always safe.
-  static Map<String, dynamic> withStepUp(Map<String, dynamic> data) => {
-        ...data,
-        if (hasStepUp && !data.containsKey('stepUpToken'))
-          'stepUpToken': stepUpToken,
-      };
 }
 
 DateTime? parseAdminDate(Object? v) {
@@ -226,8 +193,9 @@ Object? _deepConvert(Object? v) {
   return v;
 }
 
-/// Calls a Cloud Function with the step-up token attached when held.
-/// Throws [AdminCallException] with a plain message on failure.
+/// Calls a Cloud Function. Admin authorization is carried by the
+/// Firebase ID token custom claims. Throws [AdminCallException]
+/// with a plain message on failure.
 Future<Map<String, dynamic>> adminCallable(
     String name, Map<String, dynamic> data) async {
   if (!adminBackendReady) {
@@ -235,9 +203,8 @@ Future<Map<String, dynamic>> adminCallable(
         'unavailable', plainCallableError('unavailable', null));
   }
   try {
-    final result = await FirebaseFunctions.instance
-        .httpsCallable(name)
-        .call(AdminSession.withStepUp(data));
+    final result =
+        await FirebaseFunctions.instance.httpsCallable(name).call(data);
     return _asStringMap(result.data);
   } on FirebaseFunctionsException catch (e) {
     throw AdminCallException(e.code, plainCallableError(e.code, e.message));
@@ -267,8 +234,8 @@ const adminDirectActions = {
 /// direct path cannot do everything the function would (for example
 /// disabling an Auth sign-in). Throws [AdminCallException] with a
 /// plain message on refusal. Only call this when the callable is
-/// missing/unreachable — never to bypass a permission or step-up
-/// refusal from a deployed function.
+/// missing/unreachable — never to bypass a permission refusal from
+/// a deployed function.
 Future<Map<String, dynamic>> adminDirectAction(
     String fn, Map<String, dynamic> data) async {
   final db = FirebaseFirestore.instance;
@@ -552,8 +519,7 @@ Future<Map<String, dynamic>> adminDirectAction(
 
 /// Callable first; when the function is not deployed (Spark plan)
 /// the same action runs as a direct rules-gated Firestore write.
-/// A permission/step-up refusal from a deployed function is never
-/// bypassed.
+/// A permission refusal from a deployed function is never bypassed.
 Future<Map<String, dynamic>> adminCallableOrDirect(
     String fn, Map<String, dynamic> data) async {
   try {
@@ -643,136 +609,23 @@ Future<bool> stepUp(BuildContext context) async {
   }
 }
 
-/// Asks for a 6-digit authenticator code (or a backup code).
-Future<String?> promptTotpCode(BuildContext context,
-    {String title = 'Authenticator code'}) async {
-  final c = TextEditingController();
-  final remaining = AdminSession.backupCodesRemaining;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text(
-            'Enter the 6-digit code from your authenticator app. A backup code also works.',
-            style: TextStyle(fontSize: 13)),
-        const SizedBox(height: 12),
-        TextField(
-          controller: c,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-              labelText: '6-digit code', hintText: '123456'),
-        ),
-        if (remaining != null) ...[
-          const SizedBox(height: 8),
-          Text('Backup codes remaining: $remaining',
-              style: const TextStyle(
-                  fontSize: 12, color: AppColors.textSecondary)),
-        ],
-      ]),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel')),
-        FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Verify')),
-      ],
-    ),
-  );
-  if (ok != true) return null;
-  final code = c.text.trim().replaceAll(' ', '');
-  return code.isEmpty ? null : code;
-}
+/// Sensitive actions always reauthenticate with the Admin password.
+/// This is Spark-compatible and never depends on deployed Cloud
+/// Functions. Firestore rules/custom claims remain the authority.
+Future<bool> ensureStepUp(BuildContext context) => stepUp(context);
 
-/// Verifies a TOTP code with the server and stores the step-up token.
-Future<bool> verifyTotpCode(BuildContext context, String code) async {
-  try {
-    final res = await adminCallable('adminTotpVerify', {'code': code});
-    if (res['ok'] == true) {
-      AdminSession.storeStepUp(res['stepUpToken'] as String?, res['expiresAt']);
-      AdminSession.totpEnrolled = true;
-      return true;
-    }
-    if (context.mounted) {
-      adminSnack(context, 'Incorrect code. Wait for a new code and try again.');
-    }
-    return false;
-  } on AdminCallException catch (e) {
-    if (context.mounted) adminSnack(context, e.message);
-    return false;
-  }
-}
-
-/// Makes sure a sensitive action is allowed right now: a live step-up
-/// token passes silently; otherwise TOTP (when enrolled) or the admin
-/// password is asked again.
-Future<bool> ensureStepUp(BuildContext context) async {
-  if (!adminBackendReady) {
-    adminSnack(context,
-        'Admin backend is not configured. Sign-in verification is unavailable.');
-    return false;
-  }
-  if (AdminSession.hasStepUp) {
-    AdminSession.touch();
-    return true;
-  }
-  if (AdminSession.totpEnrolled == true) {
-    final code = await promptTotpCode(context, title: 'Confirm with code');
-    if (code == null || !context.mounted) return false;
-    return verifyTotpCode(context, code);
-  }
-  return stepUp(context);
-}
-
-/// Full unlock: admin password, then TOTP when enrolled. Phase 2
-/// fail-closed: when the TOTP check is unavailable (not-found /
-/// unavailable) the lock stays on — the dashboard never opens
-/// password-only. See docs/PHASE_2_AUTHENTICATION.md.
+/// Unlocks Admin mode after password reauthentication. The account
+/// must already have passed AdminGate custom-claim authorization.
 Future<bool> unlockAdmin(BuildContext context) async {
   if (!adminBackendReady) {
     adminSnack(context,
-        'Admin backend is not configured, so Admin mode cannot be unlocked.');
+        'Firebase is not configured, so Admin mode cannot be unlocked.');
     return false;
   }
   if (!await stepUp(context) || !context.mounted) return false;
-  try {
-    final status = await adminCallable('adminTotpStatus', const {});
-    AdminSession.totpEnrolled = status['enrolled'] == true;
-    AdminSession.backupCodesRemaining =
-        (status['backupCodesRemaining'] as num?)?.toInt();
-    if (AdminSession.totpEnrolled != true) {
-      // Fail-closed: enrollment must finish via Admin login first;
-      // password alone never unlocks the dashboard.
-      if (context.mounted) {
-        adminSnack(
-            context,
-            'Authenticator enrollment is not complete. Sign in via '
-            'Admin login to finish enrollment before opening Admin mode.');
-      }
-      return false;
-    }
-    if (!context.mounted) return false;
-    final code = await promptTotpCode(context);
-    if (code == null || !context.mounted) return false;
-    if (!await verifyTotpCode(context, code)) return false;
-    AdminSession.markUnlocked();
-    await auditAdmin('admin_mode_open');
-    return true;
-  } on AdminCallException catch (e) {
-    if (e.code == 'not-found' || e.code == 'unavailable') {
-      if (context.mounted) {
-        adminSnack(
-            context,
-            'Authenticator verification is unavailable, so Admin access '
-            'is blocked. The dashboard never opens with password only.');
-      }
-      return false;
-    }
-    if (context.mounted) adminSnack(context, e.message);
-    return false;
-  }
+  AdminSession.markUnlocked();
+  await auditAdmin('admin_mode_open');
+  return true;
 }
 
 Future<String?> promptReason(BuildContext context,
@@ -843,6 +696,9 @@ bool adminAccessAllowed(
     Map<String, dynamic>? claims, String module, bool superAdminOnly) {
   final role = claims?['adminRole'] as String?;
   if (role == null) return false;
+  // Every authenticated Admin may manage their own account password;
+  // this grants no module/data access by itself.
+  if (module == 'account') return true;
   if (role == 'superAdmin') return true;
   if (superAdminOnly) return false;
   final mods = claims?['adminModules'];
@@ -986,7 +842,7 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
               const SizedBox(height: 6),
               const Text(
                   'Confirm it is you to open Admin mode. '
-                  'You will need your password and, if an authenticator is set up, a code as well.',
+                  'You will need your Admin password.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),
