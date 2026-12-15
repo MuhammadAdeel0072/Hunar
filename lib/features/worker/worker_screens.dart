@@ -311,6 +311,11 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         _email = FirebaseAuth.instance.currentUser?.email ??
             (um['email'] as String? ?? '');
         _bio.text = m['bio'] as String? ?? '';
+        // Rescue: a bio typed via the photo/edit screen used to be
+        // saved to users/{uid}.bio, which completeness never reads.
+        // Prefill the longer text so saving writes it to workers/.
+        final userBio = (um['bio'] as String? ?? '').trim();
+        if (userBio.length > _bio.text.trim().length) _bio.text = userBio;
         _area.text = m['areaLabel'] as String? ?? '';
         _fee.text = '${(m['baseFee'] as num?) ?? ''}';
         _radius.text = '${(m['radiusKm'] as num?) ?? 10}';
@@ -484,8 +489,16 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
           _selectedCategories = categories;
           if (submit && _status != 'approved') _status = 'under_review';
         });
-        _snack(context,
-            submit ? 'Sent for admin review.' : 'Worker profile saved.');
+        final remaining = _missing;
+        _snack(
+            context,
+            submit
+                ? 'Sent for admin review.'
+                : remaining.isEmpty
+                    ? 'Worker profile saved. Profile complete — ready '
+                        'to submit for admin review.'
+                    : 'Worker profile saved. Still missing:\n'
+                        '${remaining.map((m) => '• $m').join('\n')}');
       }
     } catch (e) {
       if (mounted) {
@@ -641,7 +654,12 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               OutlineButtonX(
                   label: 'Add / change profile photo',
                   icon: Icons.photo_camera_outlined,
-                  onPressed: () => context.push('/edit-profile')),
+                  onPressed: () async {
+                    await context.push('/edit-profile?actor=worker');
+                    // Name/bio/photo may have changed there; reload so
+                    // the completeness card reflects the saved values.
+                    if (mounted) await _load();
+                  }),
               const SizedBox(height: 10),
               AppField(
                   controller: _name,

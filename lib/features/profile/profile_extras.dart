@@ -47,8 +47,16 @@ class FavouriteButton extends StatelessWidget {
 }
 
 /// Edit profile: photo (gallery/camera), name, bio, city.
+///
+/// With [worker] true (opened from Worker Profile) name/bio/photo
+/// load from and save to `workers/{uid}` — the document profile
+/// completeness and Admin approval read. Without it they belong to
+/// the customer profile in `users/{uid}`. Mixing the two was the
+/// bug where a 20+ character worker bio never cleared
+/// "Profile incomplete".
 class EditProfileScreen extends ConsumerStatefulWidget {
-  const EditProfileScreen({super.key});
+  const EditProfileScreen({super.key, this.worker = false});
+  final bool worker;
   @override
   ConsumerState<EditProfileScreen> createState() => _EditProfileState();
 }
@@ -65,14 +73,39 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
     final lp = LocalProfile.instance;
     // Pull the account photo/profile from the server (other device).
     lp.syncWithFirestore();
-    lp.ensureLoaded().then((_) {
+    lp.ensureLoaded().then((_) async {
       if (!mounted) return;
       final profile = ref.read(myProfileProvider).valueOrNull;
       _name.text =
           lp.name.isNotEmpty ? lp.name : (profile?['name'] as String? ?? '');
       _bio.text = lp.bio;
       _city.text = lp.city;
-      setState(() {});
+      if (widget.worker && firebaseReady) {
+        final uid = FirebaseAuth.instance.currentUser?.uid;
+        if (uid != null) {
+          try {
+            final doc = await FirebaseFirestore.instance
+                .collection('workers')
+                .doc(uid)
+                .get();
+            final m = doc.data() ?? const <String, dynamic>{};
+            final workerBio = (m['bio'] as String? ?? '').trim();
+            // Rescue: a bio typed earlier through this screen was
+            // saved to users/{uid}; if it is longer, show it here so
+            // saving now writes it to the worker document.
+            if (workerBio.length >= _bio.text.trim().length) {
+              _bio.text = workerBio;
+            }
+            final workerName = (m['displayName'] as String? ?? '').trim();
+            if (workerName.isNotEmpty) _name.text = workerName;
+            final area = (m['areaLabel'] as String? ?? '').trim();
+            if (area.isNotEmpty) _city.text = area;
+          } catch (e) {
+            logLoadError('worker edit profile load', e);
+          }
+        }
+      }
+      if (mounted) setState(() {});
     });
   }
 
@@ -148,6 +181,10 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
     }
     setState(() => _saving = true);
     final lp = LocalProfile.instance;
+    if (widget.worker) {
+      await _saveWorker(lp);
+      return;
+    }
     lp.name = _name.text.trim();
     lp.bio = _bio.text.trim();
     lp.city = _city.text.trim();
@@ -207,11 +244,52 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
     if (Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
+  /// Worker mode: persist name/bio/area/photo to `workers/{uid}`
+  /// only, then report whether the bio requirement is now met.
+  Future<void> _saveWorker(LocalProfile lp) async {
+    var synced = false;
+    try {
+      final user = firebaseReady ? FirebaseAuth.instance.currentUser : null;
+      if (user != null) {
+        await FirebaseFirestore.instance
+            .collection('workers')
+            .doc(user.uid)
+            .set({
+          'displayName': _name.text.trim(),
+          'bio': _bio.text.trim(),
+          if (_city.text.trim().isNotEmpty) 'areaLabel': _city.text.trim(),
+          'photoData': lp.photoData ?? '',
+          'photoUrl': lp.photoUrl ?? '',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        synced = true;
+      }
+    } catch (e) {
+      logLoadError('worker edit profile save', e);
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    final bioLength = _bio.text.trim().length;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(!synced
+            ? 'Could not save. Check your connection and try again.'
+            : bioLength >= 20
+                ? 'Worker profile saved. About your work is complete '
+                    '($bioLength characters).'
+                : 'Worker profile saved. Add ${20 - bioLength} more '
+                    'characters to About your work (at least 20) so '
+                    'Admin can approve you.')));
+    if (synced && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-            leading: const AppBackButton(fallback: '/profile'),
-            title: const Text('Edit profile')),
+            leading: AppBackButton(
+                fallback: widget.worker ? '/worker/profile' : '/profile'),
+            title: Text(widget.worker ? 'Edit worker profile' : 'Edit profile')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           Center(
             child: Stack(children: [
@@ -247,15 +325,33 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
           AppField(
               controller: _name, hint: 'Your name', icon: Icons.person_outline),
           const SizedBox(height: 14),
-          const Text('Bio',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+          Text(widget.worker ? 'About your work' : 'Bio',
+              style:
+                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
           const SizedBox(height: 6),
           AppField(
               controller: _bio,
-              hint: 'For example: Looking for skilled help at home',
-              icon: Icons.info_outline),
+              hint: widget.worker
+                  ? 'e.g. Experienced electrician for home wiring and repairs'
+                  : 'For example: Looking for skilled help at home',
+              icon: Icons.info_outline,
+              maxLines: widget.worker ? 3 : 1,
+              onChanged: (_) => setState(() {})),
+          if (widget.worker)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                  '${_bio.text.trim().length} / 20 characters'
+                  '${_bio.text.trim().length >= 20 ? ' — complete' : ' — add ${20 - _bio.text.trim().length} more'}',
+                  style: TextStyle(
+                      color: _bio.text.trim().length >= 20
+                          ? AppColors.primary
+                          : AppColors.danger,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600)),
+            ),
           const SizedBox(height: 14),
-          const Text('City',
+          Text(widget.worker ? 'Your area' : 'City',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
           const SizedBox(height: 6),
           AppField(

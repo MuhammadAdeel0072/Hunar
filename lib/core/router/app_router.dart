@@ -232,7 +232,9 @@ List<RouteBase> _baseRoutes() => [
           builder: (_, s) => ChatRoomScreen(chatId: s.pathParameters['id']!)),
       GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
       GoRoute(
-          path: '/edit-profile', builder: (_, __) => const EditProfileScreen()),
+          path: '/edit-profile',
+          builder: (_, s) => EditProfileScreen(
+              worker: s.uri.queryParameters['actor'] == 'worker')),
       GoRoute(
           path: '/saved-addresses',
           builder: (_, __) => const SavedAddressesScreen()),
