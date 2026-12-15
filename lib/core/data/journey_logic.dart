@@ -216,9 +216,24 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
 /// new documents always store `mainTrade` = first category, so
 /// both checks agree for them.
 bool workerOffersCategory(Map<String, dynamic> worker, String category) {
-  if (worker['mainTrade'] == category) return true;
+  final wanted = category.trim().toLowerCase();
+  if (wanted.isEmpty) return false;
+  bool matches(Object? v) => '$v'.trim().toLowerCase() == wanted;
+  if (matches(worker['mainTrade'])) return true;
   final categories = worker['categories'];
-  return categories is List && categories.contains(category);
+  return categories is List && categories.any(matches);
+}
+
+/// True when the stored category spelling differs from the request
+/// category only by case/spaces. Firestore rules compare category
+/// strings exactly, so the client repairs the worker's stored
+/// spelling to the request's before offering (own-profile update).
+bool workerCategorySpellingDiffers(
+    Map<String, dynamic> worker, String category) {
+  if (!workerOffersCategory(worker, category)) return false;
+  if (worker['mainTrade'] == category) return false;
+  final categories = worker['categories'];
+  return !(categories is List && categories.contains(category));
 }
 
 /// Workers a new request is shown to: approved + available, matching

@@ -13,6 +13,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/connection_status.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../core/widgets/notification_badge.dart';
 import '../auth/auth_screens.dart' show authRepoProvider;
 import '../auth/verify_email_screen.dart'
     show VerifyEmailArgs, emailServiceProvider;
@@ -290,7 +291,11 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
           leading:
               const Icon(Icons.notifications_none, color: AppColors.primary),
           title: const Text('Notifications'),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: const Row(mainAxisSize: MainAxisSize.min, children: [
+            NotificationCountPill(),
+            SizedBox(width: 6),
+            Icon(Icons.chevron_right),
+          ]),
           onTap: () => context.push('/notifications'),
         )),
         // Admin mode: hidden from normal users (FR-ADM-M1).

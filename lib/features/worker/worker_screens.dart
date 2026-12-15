@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart'
-    show feeStatusInfo, offerDocShape, statusLabel, workerOffersCategory;
+    show feeStatusInfo, offerDocShape, statusLabel, workerCategorySpellingDiffers, workerOffersCategory;
 import '../../core/data/notifications.dart';
 import '../../core/data/wallet_logic.dart' show offerBlockedReason;
 import '../../core/data/providers.dart'
@@ -15,6 +15,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
+import '../../core/widgets/notification_badge.dart';
 import '../auth/auth_screens.dart' show authRepoProvider;
 
 export '../../core/widgets/actor_nav.dart' show WorkerNav;
@@ -46,7 +47,7 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
           title: const Text('Worker dashboard'),
           actions: [
             IconButton(
-              icon: const Icon(Icons.notifications_outlined),
+              icon: const NotificationBadgeIcon(),
               tooltip: 'Notifications',
               onPressed: () => context.push('/worker/notifications'),
             ),
@@ -784,10 +785,14 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               PrimaryButton(
                   label: 'Save profile', loading: _busy, onPressed: _save),
               const SizedBox(height: 10),
-              OutlineButtonX(
-                  label: 'Notifications',
-                  icon: Icons.notifications_outlined,
-                  onPressed: () => context.push('/worker/notifications')),
+              Stack(children: [
+                OutlineButtonX(
+                    label: 'Notifications',
+                    icon: Icons.notifications_outlined,
+                    onPressed: () => context.push('/worker/notifications')),
+                const Positioned(
+                    right: 12, top: 8, child: NotificationCountPill()),
+              ]),
               const SizedBox(height: 10),
               OutlineButtonX(
                   label: 'Wallet',
@@ -961,18 +966,58 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
       if (reqData['expiresAt'] is Timestamp) {
         reqData['expiresAt'] = (reqData['expiresAt'] as Timestamp).toDate();
       }
-      final reason = offerEligibilityReason(
-        worker: workerSnap.data() ?? const {},
-        request: reqData,
-        workerId: _uid!,
-        now: DateTime.now(),
-        emailVerified:
-            FirebaseAuth.instance.currentUser?.emailVerified ?? false,
-        maintenanceMode: maintenance,
-      );
+      final workerData = workerSnap.data() ?? const <String, dynamic>{};
+      String? reasonFor({bool ignoreNotified = false}) =>
+          offerEligibilityReason(
+            worker: workerData,
+            request: reqData,
+            workerId: _uid!,
+            now: DateTime.now(),
+            emailVerified:
+                FirebaseAuth.instance.currentUser?.emailVerified ?? false,
+            maintenanceMode: maintenance,
+            ignoreNotified: ignoreNotified,
+          );
+      var reason = reasonFor();
+      if (reason != null && reasonFor(ignoreNotified: true) == null) {
+        // Only blocker is a stale notified list (approved/available
+        // after the request was posted): self-join it. Rules allow
+        // an approved, category-matching worker to add only
+        // themselves; the customer-side refresh does the same.
+        try {
+          await request.reference.update({
+            'notifiedWorkerIds': FieldValue.arrayUnion([_uid]),
+            'notifiedCount': FieldValue.increment(1),
+          });
+          reason = null;
+        } catch (_) {
+          // Old published rules: keep the exact notified reason.
+        }
+      }
       if (reason != null) {
         if (context.mounted) _snack(context, reason);
         return;
+      }
+      // Rules compare category strings exactly: repair a stored
+      // spelling that differs only by case/spaces (e.g. 'cook')
+      // to the request's spelling ('Cook') before offering.
+      final reqCategory = '${reqData['category'] ?? ''}';
+      if (workerCategorySpellingDiffers(workerData, reqCategory)) {
+        final cats = ((workerData['categories'] as List?) ?? const [])
+            .map((e) =>
+                '$e'.trim().toLowerCase() == reqCategory.trim().toLowerCase()
+                    ? reqCategory
+                    : '$e')
+            .toList();
+        if (!cats.contains(reqCategory)) cats.add(reqCategory);
+        try {
+          await _db.collection('workers').doc(_uid).update({
+            'categories': cats.take(10).toList(),
+            if ('${workerData['mainTrade'] ?? ''}'.trim().toLowerCase() ==
+                reqCategory.trim().toLowerCase())
+              'mainTrade': reqCategory,
+          });
+        } catch (_) {}
       }
     } catch (_) {
       // Preflight read failed; let the write itself decide below.
@@ -982,7 +1027,24 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     try {
       final offerRef =
           _db.collection('offers').doc(offerDocId(request.id, _uid!));
-      final existing = await offerRef.get();
+      // NEVER offerRef.get() here: for a first offer the document
+      // does not exist yet, and the offers read rule references
+      // resource.data — Firestore denies reading a missing document
+      // (permission-denied) before the offer is ever written. That
+      // was the "offer not sent" bug for approved workers. A query
+      // on my own offers returns empty instead of denying.
+      final existingQuery = await _db
+          .collection('offers')
+          .where('workerId', isEqualTo: _uid)
+          .where('requestId', isEqualTo: request.id)
+          .limit(1)
+          .get();
+      final existingDoc =
+          existingQuery.docs.isEmpty ? null : existingQuery.docs.first;
+      final existing = (
+        exists: existingDoc != null,
+        data: () => existingDoc?.data(),
+      );
       if (existing.exists && bidActive(existing.data() ?? {})) {
         if (mounted) setState(() => _hidden.remove(request.id));
         if (context.mounted) {

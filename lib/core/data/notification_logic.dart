@@ -29,6 +29,9 @@ bool notificationAllowed(Map<String, dynamic> prefs, String type) {
   return prefs[key] != false;
 }
 
+/// Badge text: 1..9 as-is, anything above 9 shows 9+.
+String notificationBadgeLabel(int count) => count > 9 ? '9+' : '$count';
+
 int unreadNotificationCount(
         Iterable<Map<String, dynamic>> items, Map<String, dynamic> prefs) =>
     items
