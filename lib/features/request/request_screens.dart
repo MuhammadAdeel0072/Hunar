@@ -14,6 +14,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
+import '../../core/widgets/pull_to_refresh.dart';
 
 class RequestRepository {
   /// Approved + available workers this request should be shown to.
@@ -853,8 +854,7 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
     final uid = firebaseReady ? FirebaseAuth.instance.currentUser?.uid : null;
     return Scaffold(
       appBar: AppBar(
-          automaticallyImplyLeading: false,
-          title: const Text('My requests')),
+          automaticallyImplyLeading: false, title: const Text('My requests')),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
@@ -968,81 +968,90 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                         );
                       }
 
-                      return ListView.separated(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: requests.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          final doc = requests[index];
-                          final request = doc.data();
-                          final category = request['category'] as String? ??
-                              request['subService'] as String? ??
-                              'Service request';
-                          final description =
-                              request['description'] as String? ?? '';
-                          final price =
-                              (request['proposedPrice'] as num?)?.toInt() ?? 0;
-                          final offers =
-                              (request['offerCount'] as num?)?.toInt() ?? 0;
-                          final bookingId = request['bookingId'] as String?;
+                      return HunarPullToRefresh(
+                          onRefresh: () async {
+                            if (mounted) setState(() {});
+                          },
+                          child: ListView.separated(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.all(16),
+                            itemCount: requests.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final doc = requests[index];
+                              final request = doc.data();
+                              final category = request['category'] as String? ??
+                                  request['subService'] as String? ??
+                                  'Service request';
+                              final description =
+                                  request['description'] as String? ?? '';
+                              final price =
+                                  (request['proposedPrice'] as num?)?.toInt() ??
+                                      0;
+                              final offers =
+                                  (request['offerCount'] as num?)?.toInt() ?? 0;
+                              final bookingId = request['bookingId'] as String?;
 
-                          return Card(
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 8,
-                              ),
-                              title: Text(
-                                category,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (description.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      description,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
+                              return Card(
+                                child: ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 8,
+                                  ),
+                                  title: Text(
+                                    category,
                                     style: const TextStyle(
-                                      color: AppColors.textSecondary,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                ],
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Chip(
-                                    label: Text(myRequestStatusLabel(
-                                        _normalized(request),
-                                        DateTime.now())),
-                                    visualDensity: VisualDensity.compact,
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (description.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          description,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
+                                        style: const TextStyle(
+                                          color: AppColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const Icon(Icons.chevron_right),
-                                ],
-                              ),
-                              onTap: () {
-                                if (bookingId != null) {
-                                  context.push('/booking/$bookingId');
-                                } else if (offers > 0) {
-                                  context.push('/request/${doc.id}/offers');
-                                } else {
-                                  context.push('/request/waiting/${doc.id}');
-                                }
-                              },
-                            ),
-                          );
-                        },
-                      );
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Chip(
+                                        label: Text(myRequestStatusLabel(
+                                            _normalized(request),
+                                            DateTime.now())),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      const Icon(Icons.chevron_right),
+                                    ],
+                                  ),
+                                  onTap: () {
+                                    if (bookingId != null) {
+                                      context.push('/booking/$bookingId');
+                                    } else if (offers > 0) {
+                                      context.push('/request/${doc.id}/offers');
+                                    } else {
+                                      context
+                                          .push('/request/waiting/${doc.id}');
+                                    }
+                                  },
+                                ),
+                              );
+                            },
+                          ));
                     },
                   ),
           ),

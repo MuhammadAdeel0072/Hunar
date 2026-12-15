@@ -31,6 +31,7 @@ import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
 import '../profile/local_profile.dart';
 import 'chat_models.dart';
+import '../../core/widgets/pull_to_refresh.dart';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 String? get _uid =>
@@ -132,8 +133,7 @@ Future<void> openChat(BuildContext context, String otherUid,
     if (snap != null) {
       // Repair missing/generic names so inbox search by the person's
       // real name works (older chats could store '' or 'Customer').
-      final storedNames =
-          (snap.data()['participantNames'] as Map?) ?? const {};
+      final storedNames = (snap.data()['participantNames'] as Map?) ?? const {};
       final repairs = <String, dynamic>{
         if (otherName.trim().isNotEmpty &&
             ((storedNames[otherUid] as String?)?.trim().isEmpty ?? true))
@@ -351,15 +351,25 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                   padding: EdgeInsets.only(left: 4),
                   child: Icon(Icons.volume_off, size: 14)),
           ]),
-          subtitle:
-              Text(r.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(r.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: r.unread > 0
+                  ? const TextStyle(
+                      fontWeight: FontWeight.w700, color: AppColors.text)
+                  : null),
           trailing: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(formatChatTime(r.time, DateTime.now()),
-                    style: const TextStyle(
-                        fontSize: 11.5, color: AppColors.textSecondary)),
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight:
+                            r.unread > 0 ? FontWeight.w700 : FontWeight.normal,
+                        color: r.unread > 0
+                            ? AppColors.primary
+                            : AppColors.textSecondary)),
                 if (r.unread > 0)
                   Container(
                     margin: const EdgeInsets.only(top: 4),
@@ -368,7 +378,7 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                     decoration: BoxDecoration(
                         color: AppColors.primary,
                         borderRadius: BorderRadius.circular(10)),
-                    child: Text('${r.unread}',
+                    child: Text(chatBadgeLabel(r.unread),
                         style: const TextStyle(
                             color: Colors.white,
                             fontSize: 11,
@@ -397,16 +407,21 @@ class _ChatInboxState extends State<ChatInboxScreen> {
         onAction: searching ? null : () => context.go('/requests'),
       );
     }
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 16),
-      children: [
-        const SizedBox(height: 8),
-        for (final r in rows)
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: _rowTile(r)),
-      ],
-    );
+    return HunarPullToRefresh(
+        onRefresh: () async {
+          if (mounted) setState(() {});
+        },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 16),
+          children: [
+            const SizedBox(height: 8),
+            for (final r in rows)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: _rowTile(r)),
+          ],
+        ));
   }
 
   @override
@@ -902,7 +917,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       }
       if (elapsedMs < 500) {
         if (mounted) {
-          _snack(context, 'Voice note too short. Tap mic, speak, then tap stop.');
+          _snack(
+              context, 'Voice note too short. Tap mic, speak, then tap stop.');
         }
         return;
       }
@@ -1288,11 +1304,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                 Navigator.pop(sheet);
                 _deleteForMe(m);
               }),
-          if (m.mine && canDeleteForEveryone(m.at, now))
+          if (m.mine && !m.deletedForEveryone)
             ListTile(
                 leading: const Icon(Icons.delete_forever_outlined,
                     color: AppColors.danger),
-                title: const Text('Delete for everyone (within 60 minutes)'),
+                title: const Text('Delete for everyone'),
                 onTap: () {
                   Navigator.pop(sheet);
                   _deleteForEveryone(m);
@@ -1325,24 +1341,64 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     }
   }
 
+  Future<bool> _isLatestMessage(_Msg m) async {
+    try {
+      final snap = await _chatRef
+          .collection('messages')
+          .orderBy('createdAt', descending: true)
+          .limit(1)
+          .get();
+      return snap.docs.isNotEmpty && snap.docs.first.id == m.id;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _deleteForMe(_Msg m) async {
     try {
       await _chatRef.collection('messages').doc(m.id).update({
         'deletedFor': FieldValue.arrayUnion([_uid]),
       });
+      if (mounted) _snack(context, 'Deleted for you.');
     } catch (e) {
       if (mounted) _snack(context, chatErrorMessage(e));
     }
   }
 
   Future<void> _deleteForEveryone(_Msg m) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Delete for everyone?'),
+        content: const Text('This message will be deleted for both sides. '
+            'This cannot be undone.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Delete for everyone')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     try {
+      final wasLatest = await _isLatestMessage(m);
       await _chatRef.collection('messages').doc(m.id).update({
         'deletedForEveryone': true,
         'text': '',
-        'mediaUrl': FieldValue.delete(),
+        'mediaUrl': '',
+        'mediaPath': '',
+        'mediaName': '',
       });
-      await _chatRef.update({'lastMessage': 'This message was deleted'});
+      // Preview only changes when the deleted message was the latest;
+      // deleting an older message must not overwrite a newer preview.
+      if (wasLatest) {
+        await _chatRef.update(
+            {'lastMessage': 'This message was deleted'}).catchError((_) {});
+      }
+      if (mounted) _snack(context, 'Deleted for everyone.');
     } catch (e) {
       if (mounted) _snack(context, chatErrorMessage(e));
     }
@@ -1483,9 +1539,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     if (!m.mine) return const SizedBox.shrink();
     final (icon, color) = switch (m.tick) {
       TickState.queued => (Icons.schedule, Colors.white70),
+      // One grey tick = sent (recipient offline); two grey ticks =
+      // delivered (recipient online, not seen yet); two blue ticks
+      // = seen/read inside the chat.
       TickState.sent => (Icons.done, Colors.white70),
       TickState.delivered => (Icons.done_all, Colors.white70),
-      TickState.read => (Icons.done_all, const Color(0xFF7DD3FC)),
+      TickState.read => (Icons.done_all, const Color(0xFF38BDF8)),
     };
     return Icon(icon, size: 15, color: color);
   }

@@ -19,6 +19,7 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat, openChatWithWorker;
 import '../profile/profile_extras.dart' show FavouriteButton;
+import '../../core/widgets/pull_to_refresh.dart';
 
 export '../chat/chat_screens.dart'
     show ChatInboxScreen, ChatRoomScreen, openChat;
@@ -546,8 +547,9 @@ class _OffersState extends State<OffersScreen> {
       await sendNotification(
         userId: o['workerId'] as String? ?? '',
         type: 'offer_accepted',
-        title: 'Your offer was accepted',
-        body: '${o['category'] ?? ''} • ${pkr(agreedBidPrice(o))}',
+        title: 'New booking received',
+        body: '${o['category'] ?? ''} • ${pkr(agreedBidPrice(o))} — '
+            'tap to view and accept the booking.',
         requestId: widget.requestId,
         bookingId: bookingRef.id,
       );
@@ -560,8 +562,7 @@ class _OffersState extends State<OffersScreen> {
             context,
             e is StateError
                 ? e.message
-                : e is FirebaseException &&
-                        e.code == 'permission-denied'
+                : e is FirebaseException && e.code == 'permission-denied'
                     ? 'Could not accept this offer: permission was denied. '
                         'Refresh the offers and try again.'
                     : 'Could not accept this offer. Check your connection and try again.');
@@ -641,76 +642,89 @@ class _OffersState extends State<OffersScreen> {
                     onAction: () => context.go('/worker/requests'),
                   );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, i) {
-              if (i >= docs.length) {
-                return TextButton(
-                  onPressed: () => setState(() => _limit += 50),
-                  child: const Text('Load more'),
-                );
-              }
-              final d = docs[i];
-              final o = d.data();
-              return _offerCard(
-                workerName: o['workerName'] as String? ?? 'Worker',
-                price: ((o['price'] as num?) ?? 0).toInt(),
-                message: o['message'] as String?,
-                etaMinutes: (o['etaMinutes'] as num?)?.toInt(),
-                status: o['status'] as String? ?? 'pending',
-                counterPrice: (o['counterPrice'] as num?)?.toInt(),
-                onChat: () => openChat(context,
-                    isCustomer ? o['workerId'] as String? ?? '' : customerId,
-                    otherName: isCustomer
-                        ? o['workerName'] as String? ?? ''
-                        : 'Customer',
-                    requestId: widget.requestId),
-                onCounter: !isCustomer
-                    ? null
-                    : () async {
-                        final price = await _counterDialog(context,
-                            initialPrice: ((o['price'] as num?) ?? 0).toInt());
-                        if (price == null) return;
-                        try {
-                          await d.reference.update(
-                              {'counterPrice': price, 'status': 'countered'});
-                          await sendNotification(
-                            userId: o['workerId'] as String? ?? '',
-                            type: 'offer_countered',
-                            title: 'Customer sent a counter-offer',
-                            body: '${o['category'] ?? ''} • ${pkr(price)}',
-                            requestId: widget.requestId,
-                          );
-                          if (context.mounted)
-                            _snack(context, 'Counter-offer sent.');
-                        } catch (e) {
-                          logLoadError('counter offer', e);
-                          if (context.mounted) {
-                            _snack(
-                                context, 'Could not send the counter-offer.');
-                          }
-                        }
-                      },
-                onAccept: isCustomer ? () => _acceptReal(d) : null,
-                onDecline: !isCustomer
-                    ? null
-                    : () async {
-                        try {
-                          await d.reference.update({'status': 'declined'});
-                          if (context.mounted)
-                            _snack(context, 'Offer declined.');
-                        } catch (e) {
-                          logLoadError('decline offer', e);
-                          if (context.mounted) {
-                            _snack(context, 'Could not decline this offer.');
-                          }
-                        }
-                      },
-              );
-            },
-          );
+          return HunarPullToRefresh(
+              onRefresh: () async {
+                if (mounted) setState(() {});
+              },
+              child: ListView.separated(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                itemCount:
+                    docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, i) {
+                  if (i >= docs.length) {
+                    return TextButton(
+                      onPressed: () => setState(() => _limit += 50),
+                      child: const Text('Load more'),
+                    );
+                  }
+                  final d = docs[i];
+                  final o = d.data();
+                  return _offerCard(
+                    workerName: o['workerName'] as String? ?? 'Worker',
+                    price: ((o['price'] as num?) ?? 0).toInt(),
+                    message: o['message'] as String?,
+                    etaMinutes: (o['etaMinutes'] as num?)?.toInt(),
+                    status: o['status'] as String? ?? 'pending',
+                    counterPrice: (o['counterPrice'] as num?)?.toInt(),
+                    onChat: () => openChat(
+                        context,
+                        isCustomer
+                            ? o['workerId'] as String? ?? ''
+                            : customerId,
+                        otherName: isCustomer
+                            ? o['workerName'] as String? ?? ''
+                            : 'Customer',
+                        requestId: widget.requestId),
+                    onCounter: !isCustomer
+                        ? null
+                        : () async {
+                            final price = await _counterDialog(context,
+                                initialPrice:
+                                    ((o['price'] as num?) ?? 0).toInt());
+                            if (price == null) return;
+                            try {
+                              await d.reference.update({
+                                'counterPrice': price,
+                                'status': 'countered'
+                              });
+                              await sendNotification(
+                                userId: o['workerId'] as String? ?? '',
+                                type: 'offer_countered',
+                                title: 'Customer sent a counter-offer',
+                                body: '${o['category'] ?? ''} • ${pkr(price)}',
+                                requestId: widget.requestId,
+                              );
+                              if (context.mounted)
+                                _snack(context, 'Counter-offer sent.');
+                            } catch (e) {
+                              logLoadError('counter offer', e);
+                              if (context.mounted) {
+                                _snack(context,
+                                    'Could not send the counter-offer.');
+                              }
+                            }
+                          },
+                    onAccept: isCustomer ? () => _acceptReal(d) : null,
+                    onDecline: !isCustomer
+                        ? null
+                        : () async {
+                            try {
+                              await d.reference.update({'status': 'declined'});
+                              if (context.mounted)
+                                _snack(context, 'Offer declined.');
+                            } catch (e) {
+                              logLoadError('decline offer', e);
+                              if (context.mounted) {
+                                _snack(
+                                    context, 'Could not decline this offer.');
+                              }
+                            }
+                          },
+                  );
+                },
+              ));
         },
       );
 
@@ -830,7 +844,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
       }
       return;
     }
-    _busy = true;
+    setState(() => _busy = true);
     try {
       await _db.runTransaction((tx) async {
         final bRef = _db.collection('bookings').doc(widget.bookingId);
@@ -863,13 +877,16 @@ class _BookingDetailState extends State<BookingDetailScreen> {
           ledgerType = 'commission_release';
         }
         if (balances != null && ledgerType != null) {
-          tx.set(walletRef, {
-            'workerId': workerId,
-            'availablePaisa': balances.availablePaisa,
-            'reservedPaisa': balances.reservedPaisa,
-            'currency': 'PKR',
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
+          tx.set(
+              walletRef,
+              {
+                'workerId': workerId,
+                'availablePaisa': balances.availablePaisa,
+                'reservedPaisa': balances.reservedPaisa,
+                'currency': 'PKR',
+                'updatedAt': FieldValue.serverTimestamp(),
+              },
+              SetOptions(merge: true));
           tx.set(
               _db
                   .collection('walletTransactions')
@@ -936,16 +953,10 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     } catch (e) {
       logLoadError('booking status', e);
       if (mounted) {
-        _snack(
-            context,
-            e.toString().contains('wallet-credit-limit')
-                ? 'Not accepted: commission would take your wallet below '
-                    '-Rs. 250. Top up your wallet first — the deposit covers '
-                    'the negative amount first.'
-                : 'Could not update the booking. Please check your connection and try again.');
+        _snack(context, bookingUpdateErrorMessage(e, status));
       }
     } finally {
-      _busy = false;
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1017,149 +1028,341 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     VoidCallback? onRejectReschedule,
     VoidCallback? onDispute,
     Map<String, String> details = const {},
-  }) =>
-      ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Column(children: [
-            Card(
-                child: ListTile(
-              title: Row(children: [
-                Flexible(
-                    child: Text(category,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 17))),
-              ]),
-              subtitle: Text(
-                  '${isCustomer ? workerName : 'Customer'} • Status: ${statusLabel(status)}'
-                  '${scheduledAt == null ? '' : '\nScheduled: ${scheduledAt.toLocal()}'}'
-                  '${proposedScheduledAt == null ? '' : '\nReschedule proposed: ${proposedScheduledAt.toLocal()}'}'
-                  '${status == 'completed' && completedAt != null ? '\nDispute window until: ${disputeDeadline(completedAt)!.toLocal()}' : ''}'),
-              trailing: Text(pkr(price),
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 17,
-                      color: AppColors.primary)),
-            )),
-            if (details.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              Card(
-                  child: Padding(
-                padding: const EdgeInsets.all(14),
+    bool busy = false,
+  }) {
+    String fmt(DateTime d) {
+      const months = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec'
+      ];
+      final l = d.toLocal();
+      final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+      final m = l.minute.toString().padLeft(2, '0');
+      return '${l.day} ${months[l.month - 1]} ${l.year} • '
+          '$h:$m ${l.hour >= 12 ? 'PM' : 'AM'}';
+    }
+
+    Widget infoRow(IconData icon, String label, String value) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                  color: AppColors.tint,
+                  borderRadius: BorderRadius.circular(10)),
+              child: Icon(icon, size: 18, color: AppColors.primary),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Order information',
+                  Text(label,
+                      style: const TextStyle(
+                          fontSize: 12, color: AppColors.textSecondary)),
+                  Text(value,
+                      style: const TextStyle(
+                          fontSize: 14.5, fontWeight: FontWeight.w600)),
+                ])),
+          ]),
+        );
+
+    final awaitingWorker = !isCustomer && status == 'awaiting_acceptance';
+    return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        children: [
+          // Premium header: service, person, status chip, agreed price.
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                  colors: [AppColors.primary, AppColors.primaryPressed],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .18),
+                      borderRadius: BorderRadius.circular(14)),
+                  child: const Icon(Icons.handyman_outlined,
+                      color: Colors.white, size: 24),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(category,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800)),
+                      Text(isCustomer ? workerName : 'Customer booking',
                           style: TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 15)),
-                      const SizedBox(height: 8),
-                      for (final e in details.entries)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(
-                                    width: 130,
-                                    child: Text(e.key,
-                                        style: const TextStyle(
-                                            color: AppColors.textSecondary,
-                                            fontSize: 12.5))),
-                                Expanded(child: Text(e.value)),
-                              ]),
-                        ),
-                    ]),
-              )),
-            ],
-            const SizedBox(height: 14),
-            if (onChat != null)
-              OutlineButtonX(
-                  label: 'Chat',
-                  icon: Icons.chat_bubble_outline,
-                  onPressed: onChat),
-            const SizedBox(height: 10),
-            if (!isCustomer && status == 'awaiting_acceptance') ...[
-              PrimaryButton(
-                  label: 'Accept booking',
-                  onPressed: () => setStatus('booked')),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                  onPressed: () => setStatus('declined'),
-                  child: const Text('Decline booking')),
-              const SizedBox(height: 8),
-            ],
-            if (!isCustomer && status == 'booked')
-              PrimaryButton(
-                  label: 'I am on the way',
-                  onPressed: () => setStatus('on_the_way')),
-            if (!isCustomer && status == 'on_the_way')
-              PrimaryButton(
-                  label: 'Start job',
-                  onPressed: () => setStatus('in_progress')),
-            if (!isCustomer &&
-                (status == 'in_progress' || status == 'done_by_worker'))
-              PrimaryButton(
-                  label: 'Mark completed',
-                  onPressed: () => setStatus('completed')),
-            if (isCustomer && status == 'completed') ...[
-              PrimaryButton(
-                  label: 'Write a review',
-                  onPressed: () =>
-                      context.push('/booking/${widget.bookingId}/review')),
-              if (onDispute != null &&
-                  disputeWindowOpen(completedAt, DateTime.now())) ...[
-                const SizedBox(height: 8),
-                OutlinedButton(
-                    onPressed: onDispute,
-                    child: const Text('Raise dispute (within 12 hours)')),
+                              color: Colors.white.withValues(alpha: .85),
+                              fontSize: 13.5)),
+                    ])),
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  const Text('Agreed price',
+                      style: TextStyle(color: Colors.white70, fontSize: 11.5)),
+                  Text(pkr(price),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800)),
+                ]),
+              ]),
+              const SizedBox(height: 14),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(999)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.circle, size: 8, color: AppColors.primary),
+                  const SizedBox(width: 7),
+                  Text(statusLabel(status),
+                      style: const TextStyle(
+                          color: AppColors.primaryPressed,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700)),
+                ]),
+              ),
+              if (awaitingWorker) ...[
+                const SizedBox(height: 12),
+                Text(
+                    'A customer booked you. Accept to confirm the job, '
+                    'or decline if you cannot take it.',
+                    style: TextStyle(
+                        color: Colors.white.withValues(alpha: .9),
+                        fontSize: 13)),
               ],
+            ]),
+          ),
+          const SizedBox(height: 14),
+          Card(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Column(children: [
+                  if (scheduledAt != null)
+                    infoRow(Icons.calendar_month_outlined, 'Scheduled',
+                        fmt(scheduledAt)),
+                  if (proposedScheduledAt != null)
+                    infoRow(Icons.schedule_outlined, 'Reschedule proposed',
+                        fmt(proposedScheduledAt)),
+                  if (status == 'completed' && completedAt != null)
+                    infoRow(Icons.gavel_outlined, 'Dispute window until',
+                        fmt(disputeDeadline(completedAt)!)),
+                  if (scheduledAt == null &&
+                      proposedScheduledAt == null &&
+                      status != 'completed')
+                    infoRow(Icons.info_outline, 'Status', statusLabel(status)),
+                ]),
+              )),
+          if (details.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Card(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Order information',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 15.5)),
+                        const SizedBox(height: 6),
+                        for (final e in details.entries) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                      width: 128,
+                                      child: Text(e.key,
+                                          style: const TextStyle(
+                                              color: AppColors.textSecondary,
+                                              fontSize: 12.5))),
+                                  Expanded(
+                                      child: Text(e.value,
+                                          style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w500))),
+                                ]),
+                          ),
+                          if (e.key != details.keys.last)
+                            const Divider(height: 1),
+                        ],
+                      ]),
+                )),
+          ],
+          const SizedBox(height: 18),
+          if (awaitingWorker) ...[
+            Row(children: [
+              Expanded(
+                  flex: 3,
+                  child: PrimaryButton(
+                      label: 'Accept booking',
+                      loading: busy,
+                      onPressed: busy ? null : () => setStatus('booked'))),
+              const SizedBox(width: 10),
+              Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                      height: 54,
+                      child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.danger,
+                              side: const BorderSide(
+                                  color: AppColors.danger, width: 1.4),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14))),
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  final ok = await showDialog<bool>(
+                                    context: context,
+                                    builder: (_) => AlertDialog(
+                                      title:
+                                          const Text('Decline this booking?'),
+                                      content: const Text(
+                                          'The customer will be notified and '
+                                          'this booking will close.'),
+                                      actions: [
+                                        TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(context, false),
+                                            child: const Text('Keep booking')),
+                                        FilledButton(
+                                            onPressed: () =>
+                                                Navigator.pop(context, true),
+                                            child:
+                                                const Text('Decline booking')),
+                                      ],
+                                    ),
+                                  );
+                                  if (ok == true) setStatus('declined');
+                                },
+                          child: const Text('Decline',
+                              style: TextStyle(fontWeight: FontWeight.w700))))),
+            ]),
+            const SizedBox(height: 10),
+          ],
+          if (!isCustomer && status == 'booked')
+            PrimaryButton(
+                label: 'I am on the way',
+                loading: busy,
+                onPressed: busy ? null : () => setStatus('on_the_way')),
+          if (!isCustomer && status == 'on_the_way')
+            PrimaryButton(
+                label: 'Start job',
+                loading: busy,
+                onPressed: busy ? null : () => setStatus('in_progress')),
+          if (!isCustomer &&
+              (status == 'in_progress' || status == 'done_by_worker'))
+            PrimaryButton(
+                label: 'Mark completed',
+                loading: busy,
+                onPressed: busy ? null : () => setStatus('completed')),
+          if (isCustomer && status == 'completed') ...[
+            PrimaryButton(
+                label: 'Write a review',
+                onPressed: () =>
+                    context.push('/booking/${widget.bookingId}/review')),
+            if (onDispute != null &&
+                disputeWindowOpen(completedAt, DateTime.now())) ...[
+              const SizedBox(height: 10),
+              OutlineButtonX(
+                  label: 'Raise dispute (within 12 hours)',
+                  icon: Icons.gavel_outlined,
+                  onPressed: onDispute),
             ],
+          ],
+          if (proposedScheduledAt != null && !proposedByMe) ...[
+            const SizedBox(height: 10),
+            PrimaryButton(
+                label: 'Accept new schedule',
+                onPressed: onAcceptReschedule ?? () {}),
+            const SizedBox(height: 10),
+            OutlineButtonX(
+                label: 'Keep original schedule',
+                icon: Icons.schedule_outlined,
+                onPressed: onRejectReschedule),
+          ],
+          const SizedBox(height: 10),
+          Row(children: [
+            if (onChat != null)
+              Expanded(
+                  child: OutlineButtonX(
+                      label: 'Chat',
+                      icon: Icons.chat_bubble_outline,
+                      onPressed: onChat)),
+            if (onChat != null &&
+                onProposeReschedule != null &&
+                (status == 'awaiting_acceptance' || status == 'booked') &&
+                proposedScheduledAt == null)
+              const SizedBox(width: 10),
             if (onProposeReschedule != null &&
                 (status == 'awaiting_acceptance' || status == 'booked') &&
-                proposedScheduledAt == null) ...[
-              const SizedBox(height: 8),
-              OutlinedButton(
-                  onPressed: onProposeReschedule,
-                  child: const Text('Propose new schedule')),
-            ],
-            if (proposedScheduledAt != null && !proposedByMe) ...[
-              const SizedBox(height: 8),
-              PrimaryButton(
-                  label: 'Accept new schedule',
-                  onPressed: onAcceptReschedule ?? () {}),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                  onPressed: onRejectReschedule,
-                  child: const Text('Keep original schedule')),
-            ],
-            const SizedBox(height: 10),
-            if (status == 'awaiting_acceptance' ||
-                status == 'booked' ||
-                status == 'on_the_way')
-              OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.danger),
-                  onPressed: () async {
-                    final ok = await showDialog<bool>(
-                      context: context,
-                      builder: (_) => AlertDialog(
-                        title: const Text('Cancel this booking?'),
-                        actions: [
-                          TextButton(
-                              onPressed: () => Navigator.pop(context, false),
-                              child: const Text('Keep booking')),
-                          FilledButton(
-                              onPressed: () => Navigator.pop(context, true),
-                              child: const Text('Cancel booking')),
-                        ],
-                      ),
-                    );
-                    if (ok == true) setStatus('cancelled');
-                  },
-                  child: const Text('Cancel booking')),
+                proposedScheduledAt == null)
+              Expanded(
+                  child: OutlineButtonX(
+                      label: 'New schedule',
+                      icon: Icons.calendar_month_outlined,
+                      onPressed: onProposeReschedule)),
           ]),
-        ),
-      ]);
+          if (status == 'awaiting_acceptance' ||
+              status == 'booked' ||
+              status == 'on_the_way') ...[
+            const SizedBox(height: 6),
+            TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (_) => AlertDialog(
+                            title: const Text('Cancel this booking?'),
+                            actions: [
+                              TextButton(
+                                  onPressed: () =>
+                                      Navigator.pop(context, false),
+                                  child: const Text('Keep booking')),
+                              FilledButton(
+                                  onPressed: () => Navigator.pop(context, true),
+                                  child: const Text('Cancel booking')),
+                            ],
+                          ),
+                        );
+                        if (ok == true) setStatus('cancelled');
+                      },
+                icon: const Icon(Icons.cancel_outlined, size: 18),
+                label: const Text('Cancel booking')),
+          ],
+        ]);
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -1224,6 +1427,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                     status: status,
                     isCustomer: isCustomer,
                     setStatus: (st) => _setStatus(st),
+                    busy: _busy,
                     scheduledAt: _scheduledAt,
                     proposedScheduledAt: ts(m['proposedScheduledAt']),
                     proposedByMe: m['proposedBy'] == _uid,
@@ -1539,55 +1743,60 @@ class _NotificationsState extends State<NotificationsScreen> {
                         'News about new offers and bookings will appear here.',
                   );
                 }
-                return ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount:
-                      docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    if (i >= docs.length) {
-                      return TextButton(
-                        onPressed: () => setState(() => _limit += 50),
-                        child: const Text('Load more'),
-                      );
-                    }
-                    final n = docs[i].data();
-                    final unread = n['read'] != true;
-                    return Card(
-                      child: ListTile(
-                        onTap: () {
-                          // Single tap goes straight to the offer /
-                          // booking / chat; marking read must not
-                          // delay or block the navigation.
-                          context.push(notificationDeepLink(n));
-                          if (unread) {
-                            docs[i].reference.update({
-                              'read': true,
-                              'readAt': FieldValue.serverTimestamp(),
-                            }).catchError((Object e) {
-                              logLoadError('mark notification read', e);
-                            });
-                          }
-                        },
-                        leading: Icon(
-                            unread
-                                ? Icons.notifications_active_outlined
-                                : Icons.notifications_outlined,
-                            color: AppColors.primary),
-                        title: Text(n['title'] as String? ?? 'Notification',
-                            style: TextStyle(
-                                fontWeight: unread
-                                    ? FontWeight.w800
-                                    : FontWeight.w600)),
-                        subtitle: Text(n['body'] as String? ?? ''),
-                        trailing: unread
-                            ? const Icon(Icons.circle,
-                                size: 10, color: AppColors.primary)
-                            : null,
-                      ),
-                    );
-                  },
-                );
+                return HunarPullToRefresh(
+                    onRefresh: () async {
+                      if (mounted) setState(() {});
+                    },
+                    child: ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: docs.length +
+                          (snap.data!.docs.length >= _limit ? 1 : 0),
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (context, i) {
+                        if (i >= docs.length) {
+                          return TextButton(
+                            onPressed: () => setState(() => _limit += 50),
+                            child: const Text('Load more'),
+                          );
+                        }
+                        final n = docs[i].data();
+                        final unread = n['read'] != true;
+                        return Card(
+                          child: ListTile(
+                            onTap: () {
+                              // Single tap goes straight to the offer /
+                              // booking / chat; marking read must not
+                              // delay or block the navigation.
+                              context.push(notificationDeepLink(n));
+                              if (unread) {
+                                docs[i].reference.update({
+                                  'read': true,
+                                  'readAt': FieldValue.serverTimestamp(),
+                                }).catchError((Object e) {
+                                  logLoadError('mark notification read', e);
+                                });
+                              }
+                            },
+                            leading: Icon(
+                                unread
+                                    ? Icons.notifications_active_outlined
+                                    : Icons.notifications_outlined,
+                                color: AppColors.primary),
+                            title: Text(n['title'] as String? ?? 'Notification',
+                                style: TextStyle(
+                                    fontWeight: unread
+                                        ? FontWeight.w800
+                                        : FontWeight.w600)),
+                            subtitle: Text(n['body'] as String? ?? ''),
+                            trailing: unread
+                                ? const Icon(Icons.circle,
+                                    size: 10, color: AppColors.primary)
+                                : null,
+                          ),
+                        );
+                      },
+                    ));
               },
             ),
     );

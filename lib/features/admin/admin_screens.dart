@@ -13,6 +13,7 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
 import 'admin_wallet.dart' show WalletFundingList;
+import '../../core/widgets/pull_to_refresh.dart';
 
 export 'admin_core.dart'
     show AdminGate, AdminNav, AdminSession, SecureScreen, stepUp;
@@ -229,176 +230,192 @@ class AdminDashboardBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final maxCat =
         data.requestsByCategory.fold<num>(1, (m, r) => r.$2 > m ? r.$2 : m);
-    return ListView(padding: const EdgeInsets.only(bottom: 20), children: [
-      if (data.partialNote.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Card(
-            color: const Color(0xFFFFF3D6),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(children: [
-                const Icon(Icons.warning_amber_outlined,
-                    color: Color(0xFF9A6B00)),
-                const SizedBox(width: 10),
-                Expanded(child: Text(data.partialNote)),
-                if (onRetry != null)
-                  TextButton.icon(
-                    onPressed: onRetry,
-                    icon: const Icon(Icons.refresh, size: 17),
-                    label: const Text('Retry'),
-                  ),
-              ]),
-            ),
-          ),
-        ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Expanded(
-                child: Text('Overview',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
-          ]),
-          const SizedBox(height: 10),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.06,
+    return HunarPullToRefresh(
+        onRefresh: () async => onRetry?.call(),
+        child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 20),
             children: [
-              AdminKpiCard(
-                  icon: Icons.people_outline,
-                  label: 'Total users',
-                  value: '${data.totalUsers}',
-                  onTap: () => context.push('/admin/users')),
-              AdminKpiCard(
-                  icon: Icons.person_outline,
-                  label: 'Customers',
-                  value: '${data.customers}',
-                  onTap: () => context.push('/admin/users')),
-              AdminKpiCard(
-                  icon: Icons.engineering_outlined,
-                  label: 'Approved workers',
-                  value: '${data.workers}',
-                  onTap: () => context.push('/admin/workers')),
-              AdminKpiCard(
-                  icon: Icons.pending_actions,
-                  label: 'Pending approvals',
-                  value: '${data.pendingApprovals}',
-                  warn: data.pendingApprovals > 0,
-                  onTap: () => context.go('/admin/approvals')),
-              AdminKpiCard(
-                  icon: Icons.payments_outlined,
-                  label: 'Payments to review',
-                  value: '${data.pendingPayments}',
-                  warn: data.pendingPayments > 0,
-                  onTap: () => context.go('/admin/payments')),
-              AdminKpiCard(
-                  icon: Icons.assignment_outlined,
-                  label: 'Open requests',
-                  value: '${data.openRequests}',
-                  onTap: () => context.push('/admin/requests')),
-              AdminKpiCard(
-                  icon: Icons.event_available_outlined,
-                  label: 'Active bookings',
-                  value: '${data.activeBookings}',
-                  onTap: () => context.push('/admin/bookings')),
-              AdminKpiCard(
-                  icon: Icons.gavel_outlined,
-                  label: 'Open disputes',
-                  value: '${data.openDisputes}',
-                  warn: data.openDisputes > 0,
-                  onTap: () => context.push('/admin/disputes')),
-              AdminKpiCard(
-                  icon: Icons.confirmation_number_outlined,
-                  label: 'Open tickets',
-                  value: '${data.openTickets}',
-                  warn: data.openTickets > 0,
-                  onTap: () => context.go('/admin/support')),
-              AdminKpiCard(
-                  icon: Icons.task_alt_outlined,
-                  label: 'Completed jobs',
-                  value: '${data.completedJobs}',
-                  onTap: () => context.push('/admin/bookings')),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.account_balance_wallet_outlined,
-                  color: AppColors.primary),
-              title: const Text('Registration fees collected'),
-              trailing: Text(pkr(data.feesCollected),
-                  style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary)),
-              onTap: () => context.go('/admin/payments'),
-            ),
-          ),
-          const AdminSectionTitle('Requests — last 7 days'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-              child: AdminBarChart(bars: data.requestsLast7Days),
-            ),
-          ),
-          const AdminSectionTitle('Requests by category'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: data.requestsByCategory.isEmpty
-                  ? const Text('No category data yet.',
-                      style: TextStyle(color: AppColors.textSecondary))
-                  : Column(children: [
-                      for (final (label, value) in data.requestsByCategory)
-                        AdminHBar(label: label, value: value, max: maxCat),
-                    ]),
-            ),
-          ),
-          const AdminSectionTitle('Quick actions'),
-          if (adminCan('approvals'))
-            const AdminModuleTile(
-                icon: Icons.how_to_reg_outlined,
-                title: 'Worker approvals',
-                route: '/admin/approvals'),
-          if (adminCan('payments'))
-            const AdminModuleTile(
-                icon: Icons.payments_outlined,
-                title: 'Fee payments review',
-                route: '/admin/payments'),
-          if (adminCan('announcements'))
-            const AdminModuleTile(
-                icon: Icons.campaign_outlined,
-                title: 'Send announcement',
-                route: '/admin/announcements'),
-          if (adminCan('support'))
-            const AdminModuleTile(
-                icon: Icons.support_agent,
-                title: 'Support tickets',
-                route: '/admin/support'),
-          const AdminSectionTitle('Recent activity'),
-          if (data.activity.isEmpty)
-            const Text('No activity yet.',
-                style: TextStyle(color: AppColors.textSecondary))
-          else
-            for (final (title, subtitle) in data.activity)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.history_outlined,
-                      color: AppColors.primary),
-                  title: Text(title,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: subtitle.isEmpty ? null : Text(subtitle),
+              if (data.partialNote.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Card(
+                    color: const Color(0xFFFFF3D6),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(children: [
+                        const Icon(Icons.warning_amber_outlined,
+                            color: Color(0xFF9A6B00)),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(data.partialNote)),
+                        if (onRetry != null)
+                          TextButton.icon(
+                            onPressed: onRetry,
+                            icon: const Icon(Icons.refresh, size: 17),
+                            label: const Text('Retry'),
+                          ),
+                      ]),
+                    ),
+                  ),
                 ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(children: [
+                        Expanded(
+                            child: Text('Overview',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16))),
+                      ]),
+                      const SizedBox(height: 10),
+                      GridView.count(
+                        crossAxisCount: 2,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        childAspectRatio: 1.06,
+                        children: [
+                          AdminKpiCard(
+                              icon: Icons.people_outline,
+                              label: 'Total users',
+                              value: '${data.totalUsers}',
+                              onTap: () => context.push('/admin/users')),
+                          AdminKpiCard(
+                              icon: Icons.person_outline,
+                              label: 'Customers',
+                              value: '${data.customers}',
+                              onTap: () => context.push('/admin/users')),
+                          AdminKpiCard(
+                              icon: Icons.engineering_outlined,
+                              label: 'Approved workers',
+                              value: '${data.workers}',
+                              onTap: () => context.push('/admin/workers')),
+                          AdminKpiCard(
+                              icon: Icons.pending_actions,
+                              label: 'Pending approvals',
+                              value: '${data.pendingApprovals}',
+                              warn: data.pendingApprovals > 0,
+                              onTap: () => context.go('/admin/approvals')),
+                          AdminKpiCard(
+                              icon: Icons.payments_outlined,
+                              label: 'Payments to review',
+                              value: '${data.pendingPayments}',
+                              warn: data.pendingPayments > 0,
+                              onTap: () => context.go('/admin/payments')),
+                          AdminKpiCard(
+                              icon: Icons.assignment_outlined,
+                              label: 'Open requests',
+                              value: '${data.openRequests}',
+                              onTap: () => context.push('/admin/requests')),
+                          AdminKpiCard(
+                              icon: Icons.event_available_outlined,
+                              label: 'Active bookings',
+                              value: '${data.activeBookings}',
+                              onTap: () => context.push('/admin/bookings')),
+                          AdminKpiCard(
+                              icon: Icons.gavel_outlined,
+                              label: 'Open disputes',
+                              value: '${data.openDisputes}',
+                              warn: data.openDisputes > 0,
+                              onTap: () => context.push('/admin/disputes')),
+                          AdminKpiCard(
+                              icon: Icons.confirmation_number_outlined,
+                              label: 'Open tickets',
+                              value: '${data.openTickets}',
+                              warn: data.openTickets > 0,
+                              onTap: () => context.go('/admin/support')),
+                          AdminKpiCard(
+                              icon: Icons.task_alt_outlined,
+                              label: 'Completed jobs',
+                              value: '${data.completedJobs}',
+                              onTap: () => context.push('/admin/bookings')),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(
+                              Icons.account_balance_wallet_outlined,
+                              color: AppColors.primary),
+                          title: const Text('Registration fees collected'),
+                          trailing: Text(pkr(data.feesCollected),
+                              style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary)),
+                          onTap: () => context.go('/admin/payments'),
+                        ),
+                      ),
+                      const AdminSectionTitle('Requests — last 7 days'),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+                          child: AdminBarChart(bars: data.requestsLast7Days),
+                        ),
+                      ),
+                      const AdminSectionTitle('Requests by category'),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: data.requestsByCategory.isEmpty
+                              ? const Text('No category data yet.',
+                                  style:
+                                      TextStyle(color: AppColors.textSecondary))
+                              : Column(children: [
+                                  for (final (label, value)
+                                      in data.requestsByCategory)
+                                    AdminHBar(
+                                        label: label,
+                                        value: value,
+                                        max: maxCat),
+                                ]),
+                        ),
+                      ),
+                      const AdminSectionTitle('Quick actions'),
+                      if (adminCan('approvals'))
+                        const AdminModuleTile(
+                            icon: Icons.how_to_reg_outlined,
+                            title: 'Worker approvals',
+                            route: '/admin/approvals'),
+                      if (adminCan('payments'))
+                        const AdminModuleTile(
+                            icon: Icons.payments_outlined,
+                            title: 'Fee payments review',
+                            route: '/admin/payments'),
+                      if (adminCan('announcements'))
+                        const AdminModuleTile(
+                            icon: Icons.campaign_outlined,
+                            title: 'Send announcement',
+                            route: '/admin/announcements'),
+                      if (adminCan('support'))
+                        const AdminModuleTile(
+                            icon: Icons.support_agent,
+                            title: 'Support tickets',
+                            route: '/admin/support'),
+                      const AdminSectionTitle('Recent activity'),
+                      if (data.activity.isEmpty)
+                        const Text('No activity yet.',
+                            style: TextStyle(color: AppColors.textSecondary))
+                      else
+                        for (final (title, subtitle) in data.activity)
+                          Card(
+                            child: ListTile(
+                              leading: const Icon(Icons.history_outlined,
+                                  color: AppColors.primary),
+                              title: Text(title,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600)),
+                              subtitle:
+                                  subtitle.isEmpty ? null : Text(subtitle),
+                            ),
+                          ),
+                    ]),
               ),
-        ]),
-      ),
-    ]);
+            ]));
   }
 }
 
@@ -653,8 +670,12 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           if (m['ratingAvg'] != null)
             _detail(Icons.star_outline, 'Rating',
                 '${adminNum(m, 'ratingAvg')} (${adminNum(m, 'reviewCount').toInt()} reviews)'),
-          _detail(Icons.notes_outlined, 'About work',
-              adminStr(m, 'bio').isEmpty ? 'Not added yet' : adminStr(m, 'bio')),
+          _detail(
+              Icons.notes_outlined,
+              'About work',
+              adminStr(m, 'bio').isEmpty
+                  ? 'Not added yet'
+                  : adminStr(m, 'bio')),
           if (adminStr(m, 'bio').trim().length < 20)
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 4),
@@ -715,54 +736,61 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> rows, int total) => ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        children: [
-          Row(children: [
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  const Text('Pending worker applications',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 2),
-                  Text(
-                      total == 1
-                          ? '1 worker waiting for review'
-                          : '$total workers waiting for review',
-                      style: const TextStyle(
-                          fontSize: 13, color: AppColors.textSecondary)),
-                ])),
-            TextButton.icon(
-                onPressed: () => context.push('/admin/workers'),
-                icon: const Icon(Icons.groups_outlined, size: 18),
-                label: const Text('All workers')),
-          ]),
-          const SizedBox(height: 14),
-          AdminSearchField(
-              hint: 'Search by name, trade or area',
-              onChanged: (v) => setState(() => _q = v)),
-          const SizedBox(height: 8),
-          if (rows.isEmpty)
-            Padding(
-                padding: const EdgeInsets.symmetric(vertical: 48),
-                child: Column(children: [
-                  const Icon(Icons.search_off_outlined,
-                      size: 44, color: AppColors.textSecondary),
-                  const SizedBox(height: 12),
-                  const Text('No applications match your search.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  if (_q.isNotEmpty)
-                    TextButton(
-                        onPressed: () => setState(() => _q = ''),
-                        child: const Text('Clear search')),
-                ])),
-          for (final m in rows)
-            Padding(padding: const EdgeInsets.only(top: 12), child: _card(m)),
-        ],
-      );
+  Widget _list(List<Map<String, dynamic>> rows, int total) =>
+      HunarPullToRefresh(
+          onRefresh: () async {
+            if (mounted) setState(() {});
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+            children: [
+              Row(children: [
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      const Text('Pending worker applications',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text(
+                          total == 1
+                              ? '1 worker waiting for review'
+                              : '$total workers waiting for review',
+                          style: const TextStyle(
+                              fontSize: 13, color: AppColors.textSecondary)),
+                    ])),
+                TextButton.icon(
+                    onPressed: () => context.push('/admin/workers'),
+                    icon: const Icon(Icons.groups_outlined, size: 18),
+                    label: const Text('All workers')),
+              ]),
+              const SizedBox(height: 14),
+              AdminSearchField(
+                  hint: 'Search by name, trade or area',
+                  onChanged: (v) => setState(() => _q = v)),
+              const SizedBox(height: 8),
+              if (rows.isEmpty)
+                Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 48),
+                    child: Column(children: [
+                      const Icon(Icons.search_off_outlined,
+                          size: 44, color: AppColors.textSecondary),
+                      const SizedBox(height: 12),
+                      const Text('No applications match your search.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      if (_q.isNotEmpty)
+                        TextButton(
+                            onPressed: () => setState(() => _q = ''),
+                            child: const Text('Clear search')),
+                    ])),
+              for (final m in rows)
+                Padding(
+                    padding: const EdgeInsets.only(top: 12), child: _card(m)),
+            ],
+          ));
 
   @override
   Widget build(BuildContext context) => AdminGate(
@@ -948,42 +976,40 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> rows,
-          {bool shrinkWrap = false}) =>
+  Widget _list(List<Map<String, dynamic>> rows, {bool shrinkWrap = false}) =>
       ListView(
           shrinkWrap: shrinkWrap,
-          physics:
-              shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+          physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
           padding: const EdgeInsets.only(bottom: 16),
           children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(children: [
-            Expanded(
-                child: AdminSearchField(
-                    hint: 'Search by worker or reference',
-                    onChanged: (v) => setState(() => _q = v))),
-            TextButton(
-                onPressed: () => context.push('/admin/settings'),
-                child: const Text('Fee settings')),
-          ]),
-        ),
-        if (rows.isEmpty)
-          Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(children: [
-                const Text('No payments to review.',
-                    textAlign: TextAlign.center),
-                if (_q.isNotEmpty)
-                  TextButton(
-                      onPressed: () => setState(() => _q = ''),
-                      child: const Text('Clear search')),
-              ])),
-        for (final m in rows)
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _card(m)),
-      ]);
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(children: [
+                Expanded(
+                    child: AdminSearchField(
+                        hint: 'Search by worker or reference',
+                        onChanged: (v) => setState(() => _q = v))),
+                TextButton(
+                    onPressed: () => context.push('/admin/settings'),
+                    child: const Text('Fee settings')),
+              ]),
+            ),
+            if (rows.isEmpty)
+              Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(children: [
+                    const Text('No payments to review.',
+                        textAlign: TextAlign.center),
+                    if (_q.isNotEmpty)
+                      TextButton(
+                          onPressed: () => setState(() => _q = ''),
+                          child: const Text('Clear search')),
+                  ])),
+            for (final m in rows)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: _card(m)),
+          ]);
 
   @override
   Widget build(BuildContext context) => AdminGate(
@@ -1019,27 +1045,35 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                     // Unified realtime queue: fee payments AND wallet
                     // top-ups (registration fee is paid via wallet),
                     // so worker-sent money always shows here.
-                    return ListView(children: [
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
-                        child: Text('Wallet top-ups',
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w700)),
-                      ),
-                      const WalletFundingList(shrinkWrap: true),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
-                        child: Text('Fee payments',
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w700)),
-                      ),
-                      if (rows.isEmpty)
-                        const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text('No fee payments waiting.'))
-                      else
-                        _list(rows, shrinkWrap: true),
-                    ]);
+                    return HunarPullToRefresh(
+                        onRefresh: () async {
+                          if (mounted) setState(() {});
+                        },
+                        child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              const Padding(
+                                padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                                child: Text('Wallet top-ups',
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                              const WalletFundingList(shrinkWrap: true),
+                              const Padding(
+                                padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                                child: Text('Fee payments',
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                              if (rows.isEmpty)
+                                const Padding(
+                                    padding: EdgeInsets.all(16),
+                                    child: Text('No fee payments waiting.'))
+                              else
+                                _list(rows, shrinkWrap: true),
+                            ]));
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 2),
@@ -1540,34 +1574,48 @@ class _AdminSupportState extends State<AdminSupportScreen> {
     );
   }
 
-  Widget _list(List<Widget> tickets) =>
-      ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: AdminSearchField(
-              hint: 'Search tickets', onChanged: (v) => setState(() => _q = v)),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Wrap(spacing: 8, children: [
-            for (final f in ['all', 'open', 'pending', 'resolved', 'closed'])
-              ChoiceChip(
-                  label: Text(f),
-                  selected: _filter == f,
-                  onSelected: (_) => setState(() => _filter = f)),
-          ]),
-        ),
-        if (tickets.isEmpty)
-          const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('No support tickets in this filter.',
-                  textAlign: TextAlign.center)),
-        for (final t in tickets)
-          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: t),
-        Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _moderationLinks()),
-      ]);
+  Widget _list(List<Widget> tickets) => HunarPullToRefresh(
+      onRefresh: () async {
+        if (mounted) setState(() {});
+      },
+      child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 16),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: AdminSearchField(
+                  hint: 'Search tickets',
+                  onChanged: (v) => setState(() => _q = v)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(spacing: 8, children: [
+                for (final f in [
+                  'all',
+                  'open',
+                  'pending',
+                  'resolved',
+                  'closed'
+                ])
+                  ChoiceChip(
+                      label: Text(f),
+                      selected: _filter == f,
+                      onSelected: (_) => setState(() => _filter = f)),
+              ]),
+            ),
+            if (tickets.isEmpty)
+              const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No support tickets in this filter.',
+                      textAlign: TextAlign.center)),
+            for (final t in tickets)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: t),
+            Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _moderationLinks()),
+          ]));
 
   @override
   Widget build(BuildContext context) => AdminGate(

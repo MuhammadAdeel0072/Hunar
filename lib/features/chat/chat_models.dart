@@ -120,7 +120,10 @@ Map<String, dynamic> messageDocShape({
 
 enum TickState { queued, sent, delivered, read }
 
-/// WhatsApp-style ticks from deliveredTo/readBy lists (FR-CHAT-05).
+/// WhatsApp-style ticks from deliveredTo/readBy lists (FR-CHAT-05):
+/// recipient offline = one tick (sent); recipient online/app open
+/// anywhere = two grey ticks (delivered, NOT blue); recipient opened
+/// the chat and saw it = two blue ticks (read).
 TickState tickStateFor({
   required bool hasServerTimestamp,
   required List<dynamic> deliveredTo,
@@ -287,3 +290,42 @@ String voicePlaybackMime({String? mediaMime, String? mediaUrl}) =>
     (mediaMime != null && mediaMime.isNotEmpty)
         ? mediaMime
         : mimeFromMediaDataUri(mediaUrl) ?? 'audio/webm';
+
+/// Unread messages for [me] in one chat document (never negative).
+int chatUnreadFor(Map<String, dynamic> chat, String me) {
+  final n = ((chat['unreadCounts'] as Map?)?[me] as num?)?.toInt() ?? 0;
+  return n < 0 ? 0 : n;
+}
+
+/// Total unread chat messages across all of my chats (nav badge).
+int chatUnreadTotal(Iterable<Map<String, dynamic>> chats, String me) =>
+    chats.fold(0, (sum, c) => sum + chatUnreadFor(c, me));
+
+/// Chat badge text: 1..9 as-is, above 9 shows 9+.
+String chatBadgeLabel(int count) => count > 9 ? '9+' : '$count';
+
+/// Presence heartbeat cadence / staleness. The app writes
+/// presence/{uid} every 30s while open; older than 90s (or an
+/// explicit offline flag on background/sign-out) means offline.
+const presenceHeartbeat = Duration(seconds: 30);
+const presenceStaleAfter = Duration(seconds: 90);
+
+bool isPresenceOnline({
+  required bool? online,
+  required DateTime? lastSeen,
+  required DateTime now,
+}) {
+  if (online != true || lastSeen == null) return false;
+  final age = now.difference(lastSeen);
+  return !age.isNegative && age <= presenceStaleAfter;
+}
+
+/// Recipient-side delivered receipt: mark delivered (two grey ticks
+/// for the sender) when my app is open anywhere and I have not yet
+/// been recorded. Reading (blue) happens only inside the chat room.
+bool shouldMarkDelivered({
+  required String? senderId,
+  required String me,
+  required List<dynamic> deliveredTo,
+}) =>
+    senderId != null && senderId != me && !deliveredTo.contains(me);

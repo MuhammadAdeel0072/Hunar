@@ -10,6 +10,8 @@ import 'core/build_flags.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/notification_banner.dart';
+import 'core/widgets/presence_host.dart';
+import 'core/widgets/pull_to_refresh.dart';
 import 'features/splash/splash_screen.dart';
 import 'firebase_options.dart';
 
@@ -75,6 +77,7 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
       debugShowCheckedModeBanner: false,
       locale: const Locale('en'),
       theme: buildTheme(),
+      scrollBehavior: const HunarScrollBehavior(),
       home: const SplashScreen(),
     );
   }
@@ -94,10 +97,13 @@ class HunarApp extends ConsumerWidget {
         locale: const Locale('en'),
         supportedLocales: const [Locale('en')],
         theme: buildTheme(),
+        scrollBehavior: const HunarScrollBehavior(),
         routerConfig: appRouter,
-        builder: (context, child) => NotificationBannerHost(
-          onOpen: (route) => appRouter.push(route),
-          child: child ?? const SizedBox.shrink(),
+        builder: (context, child) => PresenceHost(
+          child: NotificationBannerHost(
+            onOpen: (route) => appRouter.push(route),
+            child: child ?? const SizedBox.shrink(),
+          ),
         ),
       );
 }

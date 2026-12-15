@@ -73,8 +73,9 @@ DateTime? disputeDeadline(DateTime? completedAt) =>
 /// local time, so timezone changes never move the appointment.
 bool scheduleValid(DateTime? scheduledAt, DateTime now) =>
     scheduledAt != null &&
-    !scheduledAt.toUtc().isBefore(
-        now.toUtc().subtract(const Duration(minutes: 1)));
+    !scheduledAt
+        .toUtc()
+        .isBefore(now.toUtc().subtract(const Duration(minutes: 1)));
 
 /// Rescheduling: only before work starts, to a different future time.
 /// Either party may propose; the other must accept (consent), so a
@@ -98,8 +99,7 @@ String bookingHistoryGroup(String status) => switch (status) {
       _ => 'active',
     };
 
-bool bookingIsActive(String status) =>
-    bookingHistoryGroup(status) == 'active';
+bool bookingIsActive(String status) => bookingHistoryGroup(status) == 'active';
 
 /// Losing/closed bids close their chat to new messages (FR-CHAT-001);
 /// pending/countered/accepted bids keep it open.
@@ -123,4 +123,42 @@ String notificationDocId({
   final parts = [clean(userId), clean(type), clean(subjectId)];
   if (event.isNotEmpty) parts.add(clean(event));
   return parts.join('_');
+}
+
+/// Friendly, exact reason for a failed booking status update.
+/// Never disguise every failure as a connection problem: a rules
+/// denial (e.g. commission fields not yet in the published rules
+/// whitelist), a stale status and the wallet credit limit each get
+/// their own actionable message. Pure string logic, no Firestore
+/// types, so it is unit-testable.
+String bookingUpdateErrorMessage(Object error, String targetStatus) {
+  final s = error.toString();
+  if (s.contains('wallet-credit-limit')) {
+    return 'Not accepted: commission would take your wallet below '
+        '-Rs. 250. Top up your wallet first — the deposit covers '
+        'the negative amount first.';
+  }
+  if (s.contains('stale-booking')) {
+    return 'This booking was already updated. Refresh to see its '
+        'latest status.';
+  }
+  if (s.contains('permission-denied') || s.contains('PERMISSION_DENIED')) {
+    return targetStatus == 'booked'
+        ? 'Could not accept this booking: permission was denied. '
+            'Refresh the booking and try again; if it keeps '
+            'happening, the latest app rules need to be published.'
+        : 'Could not update this booking: permission was denied. '
+            'Refresh the booking and try again.';
+  }
+  if (s.contains('unavailable') ||
+      s.contains('network') ||
+      s.contains('deadline-exceeded')) {
+    return 'No connection to the server. Check your internet and '
+        'try again — nothing was changed.';
+  }
+  if (s.contains('aborted')) {
+    return 'The booking changed at the same time. Refresh and try '
+        'again.';
+  }
+  return 'Could not update the booking. Please try again.';
 }

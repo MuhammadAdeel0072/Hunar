@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
+import '../../core/widgets/pull_to_refresh.dart';
 
 /// Operations admin modules (v5.1.2): requests, bookings, locations,
 /// announcements, review moderation, reports, reported chats, admin
@@ -141,19 +142,25 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
         ]),
       );
 
-  Widget _list(List<Map<String, dynamic>> rows) =>
-      ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        _header(),
-        if (rows.isEmpty)
-          const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('No request matches this filter.',
-                  textAlign: TextAlign.center)),
-        for (final m in rows)
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _card(m)),
-      ]);
+  Widget _list(List<Map<String, dynamic>> rows) => HunarPullToRefresh(
+      onRefresh: () async {
+        if (mounted) setState(() {});
+      },
+      child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 16),
+          children: [
+            _header(),
+            if (rows.isEmpty)
+              const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No request matches this filter.',
+                      textAlign: TextAlign.center)),
+            for (final m in rows)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: _card(m)),
+          ]));
 
   @override
   Widget build(BuildContext context) => AdminGate(
@@ -299,28 +306,35 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> rows) =>
-      ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Column(children: [
-            AdminSearchField(
-                hint: 'Search by category or worker',
-                onChanged: (v) => setState(() => _q = v)),
-            const SizedBox(height: 10),
-            _filterChips(_filters, _filter, (v) => setState(() => _filter = v)),
-          ]),
-        ),
-        if (rows.isEmpty)
-          const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('No booking matches this filter.',
-                  textAlign: TextAlign.center)),
-        for (final m in rows)
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _card(m)),
-      ]);
+  Widget _list(List<Map<String, dynamic>> rows) => HunarPullToRefresh(
+      onRefresh: () async {
+        if (mounted) setState(() {});
+      },
+      child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 16),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Column(children: [
+                AdminSearchField(
+                    hint: 'Search by category or worker',
+                    onChanged: (v) => setState(() => _q = v)),
+                const SizedBox(height: 10),
+                _filterChips(
+                    _filters, _filter, (v) => setState(() => _filter = v)),
+              ]),
+            ),
+            if (rows.isEmpty)
+              const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No booking matches this filter.',
+                      textAlign: TextAlign.center)),
+            for (final m in rows)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: _card(m)),
+          ]));
 
   @override
   Widget build(BuildContext context) => AdminGate(

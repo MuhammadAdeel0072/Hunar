@@ -83,8 +83,10 @@ bool shouldRegisterToken({
     signedIn && permissionGranted && token != null && token.isNotEmpty;
 
 /// Top-banner decision: only a brand-new (not initial-snapshot, not
-/// already seen), unread offer/counter-offer notification banners
-/// while the app is open. One tap then deep-links to that offer.
+/// already seen), unread offer/counter-offer/booking notification
+/// banners while the app is open. One tap then deep-links straight
+/// to that offer or booking page (worker booking parity with the
+/// customer counter-offer banner).
 bool shouldShowNotificationBanner({
   required bool isInitialSnapshot,
   required bool alreadySeen,
@@ -92,6 +94,10 @@ bool shouldShowNotificationBanner({
 }) {
   if (isInitialSnapshot || alreadySeen) return false;
   if (notification['read'] == true) return false;
-  return const {'new_offer', 'offer_countered'}
-      .contains(notification['type']);
+  return const {
+    'new_offer',
+    'offer_countered',
+    'offer_accepted',
+    'booking_update'
+  }.contains(notification['type']);
 }

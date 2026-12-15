@@ -96,6 +96,25 @@ service cloud.firestore {
         && (!('mainTrade' in d) || d.mainTrade is string);
     }
 
+    // Presence heartbeat (chat ticks): each signed-in user owns only
+    // their own presence/{uid} doc; any signed-in user may read it to
+    // know online/last-seen. Fields are exactly online (bool) +
+    // lastSeen/updatedAt (server timestamps) — nothing else can be
+    // planted. Online is derived client-side from heartbeat freshness
+    // (30s heartbeat, stale after 90s), so a crashed app goes offline
+    // on its own. Delivered/read ticks themselves live on messages
+    // (deliveredTo/readBy) and need no presence read.
+    match /presence/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys()
+             .hasOnly(['online', 'lastSeen', 'updatedAt'])
+        && request.resource.data.get('online', null) is bool
+        && request.resource.data.get('lastSeen', null) == request.time
+        && request.resource.data.get('updatedAt', null) == request.time;
+      allow delete: if false;
+    }
+
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || hasModule('customers'));
       // Profile is created once, right after verification: whichever contact
@@ -586,7 +605,22 @@ service cloud.firestore {
              .hasOnly(['status', 'reviewed', 'statusUpdatedAt',
                        'acceptedAt', 'declinedAt', 'cancelledAt',
                        'completedAt', 'disputedAt', 'disputeReason',
-                       'cancelReason'])
+                       'cancelReason',
+                       // Commission reserve/deduct/release written by
+                       // the same client transaction that moves the
+                       // booking (accept/complete/cancel). Omitting
+                       // these denied every Accept booking.
+                       'commissionPaisa', 'commissionBps',
+                       'commissionState'])
+        && request.resource.data.get('commissionPaisa', 0) is number
+        && request.resource.data.get('commissionPaisa', 0) >= 0
+        && request.resource.data.get('commissionPaisa', 0)
+             <= resource.data.agreedPrice * 100
+        && request.resource.data.get('commissionBps', 0) is number
+        && request.resource.data.get('commissionBps', 0) >= 0
+        && request.resource.data.get('commissionBps', 0) <= 5000
+        && request.resource.data.get('commissionState', 'reserved')
+             in ['reserved', 'deducted', 'released', 'deducted_frozen']
         && (
           (resource.data.workerId == request.auth.uid
             && ((resource.data.status == 'awaiting_acceptance'
@@ -912,7 +946,7 @@ service cloud.firestore {
           && resource.data.get('createdAt', request.time) is timestamp
           && request.time
                < resource.data.createdAt + duration.value(5, 'm');
-        // The sender may delete for everyone within 60 minutes: the flag
+        // The sender may delete their own message for everyone: the flag
         // goes true and the text (and any media pointer) is cleared.
         allow update: if isParticipant(parentChat())
           && resource.data.get('senderId', '') == request.auth.uid
@@ -924,9 +958,7 @@ service cloud.firestore {
           && request.resource.data.get('mediaUrl', '') == ''
           && request.resource.data.get('mediaPath', '') == ''
           && request.resource.data.get('mediaName', '') == ''
-          && resource.data.get('createdAt', request.time) is timestamp
-          && request.time
-               < resource.data.createdAt + duration.value(60, 'm');
+          && resource.data.get('deletedForEveryone', false) == false;
         allow delete: if false; // soft delete only (deletedFor / Everyone)
       }
     }
