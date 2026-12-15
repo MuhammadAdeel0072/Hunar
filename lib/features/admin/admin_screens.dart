@@ -1213,12 +1213,6 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
                           PrimaryButton(
                               label: 'Save fee settings', onPressed: _save),
                           const SizedBox(height: 12),
-                          OutlineButtonX(
-                              label: 'Change Admin password',
-                              icon: Icons.lock_reset_outlined,
-                              onPressed: () =>
-                                  context.go('/admin/change-password')),
-                          const SizedBox(height: 12),
                           const Text(
                               'Provider keys and admin passwords stay on the server; '
                               'they are never stored in the app.',
@@ -1518,6 +1512,10 @@ class AdminMoreScreen extends StatelessWidget {
                   route: '/admin/settings',
                   superOnly: true),
               const AdminModuleTile(
+                  icon: Icons.lock_reset_outlined,
+                  title: 'Change Admin password',
+                  route: '/admin/change-password'),
+              const AdminModuleTile(
                   icon: Icons.settings_outlined,
                   title: 'System settings',
                   route: '/admin/system',
@@ -1533,11 +1531,6 @@ class AdminMoreScreen extends StatelessWidget {
                   route: '/admin/audit',
                   superOnly: true),
             ],
-            const AdminSectionTitle('Account'),
-            const AdminModuleTile(
-                icon: Icons.lock_reset_outlined,
-                title: 'Change Admin password',
-                route: '/admin/change-password'),
             const SizedBox(height: 18),
             OutlineButtonX(
                 label: 'Lock Admin mode',
