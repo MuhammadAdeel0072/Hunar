@@ -8,6 +8,7 @@ import '../../core/data/wallet_logic.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/worker_section_badge.dart';
 
 /// Professional wallet: balances, ledger, bank-transfer funding
 /// requests, Safepay request (fail-closed pending verification).
@@ -24,6 +25,13 @@ class _WalletState extends State<WalletScreen> {
   final _reference = TextEditingController();
   final _sender = TextEditingController();
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Opening Wallet clears its badge.
+    markWorkerSectionSeen('wallet');
+  }
   FirebaseFirestore get _db => FirebaseFirestore.instance;
   String? get _uid => FirebaseAuth.instance.currentUser?.uid;
   void _snack(String m) =>

@@ -550,6 +550,10 @@ service cloud.firestore {
     // Bookings: created by the customer accepting an offer (validated
     // against the request), then moved only by its two participants.
     match /bookings/{id} {
+      // get() on a not-yet-existing booking must not deny (resource
+      // is null); first accept checks existence this way in old builds.
+      allow get: if signedIn()
+        && !exists(/databases/$(db)/documents/bookings/$(id));
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
         || resource.data.workerId == request.auth.uid || hasModule('bookings'));
       allow create: if notMaintenance() && contactVerified()
@@ -557,7 +561,7 @@ service cloud.firestore {
         && request.resource.data.status == 'awaiting_acceptance'
         && id == 'booking_' + request.resource.data.requestId
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId == request.auth.uid
-        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status == 'open'
+        && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status in ['open', 'offered']
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('expiresAt', request.time) > request.time
         && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.workerId
              == request.resource.data.workerId
@@ -736,6 +740,10 @@ service cloud.firestore {
                .hasOnly(d.get('participants', []))
           && d.get('typing', {}).keys().hasOnly(d.get('participants', []));
       }
+      // get() on a not-yet-existing chat must not deny (resource is
+      // null); first chat between a pair checks existence this way.
+      allow get: if signedIn()
+        && !exists(/databases/$(db)/documents/chats/$(id));
       allow read: if isParticipant(resource.data) || hasModule('support');
       allow create: if notMaintenance() && contactVerified()
         && request.resource.data.keys().hasOnly([

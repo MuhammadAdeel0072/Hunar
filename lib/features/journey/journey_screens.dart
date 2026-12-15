@@ -470,6 +470,19 @@ class _OffersState extends State<OffersScreen> {
           .collection('offers')
           .where('requestId', isEqualTo: widget.requestId)
           .get();
+      // Existing-booking check via query, never tx.get(bookingRef):
+      // the booking does not exist yet and published rules read
+      // resource.data, so that get was permission-denied and every
+      // first accept failed disguised as "may have expired".
+      final existingBooking = await _db
+          .collection('bookings')
+          .where('customerId', isEqualTo: _uid)
+          .where('requestId', isEqualTo: widget.requestId)
+          .limit(1)
+          .get();
+      if (existingBooking.docs.isNotEmpty) {
+        throw StateError('A booking already exists for this request.');
+      }
       await _db.runTransaction((tx) async {
         final reqRef = _db.collection('requests').doc(widget.requestId);
         final reqSnap = await tx.get(reqRef);
@@ -479,9 +492,13 @@ class _OffersState extends State<OffersScreen> {
           ...req,
           if (exp is Timestamp) 'expiresAt': exp.toDate()
         };
-        if (req['customerId'] != _uid || !biddingOpen(reqMap, DateTime.now())) {
-          throw StateError('Request is no longer open for selection.');
-        }
+        final block = acceptOfferBlockReason(
+          request: reqMap,
+          offer: o,
+          customerId: _uid ?? '',
+          now: DateTime.now(),
+        );
+        if (block != null) throw StateError(block);
         final snaps = <String, Map<String, dynamic>>{};
         for (final d in all.docs) {
           snaps[d.id] = (await tx.get(d.reference)).data() ?? {};
@@ -491,9 +508,11 @@ class _OffersState extends State<OffersScreen> {
           winnerOfferId: offer.id,
         );
         final winner = snaps[offer.id]!;
-        if ((await tx.get(bookingRef)).exists) {
-          throw StateError('Booking already exists for this request.');
-        }
+        // No tx.get(bookingRef) existence check (missing-doc read is
+        // denied by published rules). One-winner safety comes from
+        // the deterministic booking id + this transaction re-reading
+        // the request: a concurrent accept flips it to booked and
+        // the retry sees the block reason above.
         final winnerId = winner['workerId'] as String? ?? '';
         if (winnerId.isEmpty ||
             winnerId == _uid ||
@@ -537,8 +556,15 @@ class _OffersState extends State<OffersScreen> {
       logLoadError('accept offer', e);
       if (mounted) {
         setState(() => _accepted = false);
-        _snack(context,
-            'Could not accept this offer — it may have expired or already been decided. Refresh and try again.');
+        _snack(
+            context,
+            e is StateError
+                ? e.message
+                : e is FirebaseException &&
+                        e.code == 'permission-denied'
+                    ? 'Could not accept this offer: permission was denied. '
+                        'Refresh the offers and try again.'
+                    : 'Could not accept this offer. Check your connection and try again.');
       }
     }
   }
@@ -1529,19 +1555,19 @@ class _NotificationsState extends State<NotificationsScreen> {
                     final unread = n['read'] != true;
                     return Card(
                       child: ListTile(
-                        onTap: () async {
-                          if (unread) {
-                            try {
-                              await docs[i].reference.update({
-                                'read': true,
-                                'readAt': FieldValue.serverTimestamp(),
-                              });
-                            } catch (e) {
-                              logLoadError('mark notification read', e);
-                            }
-                          }
-                          if (!context.mounted) return;
+                        onTap: () {
+                          // Single tap goes straight to the offer /
+                          // booking / chat; marking read must not
+                          // delay or block the navigation.
                           context.push(notificationDeepLink(n));
+                          if (unread) {
+                            docs[i].reference.update({
+                              'read': true,
+                              'readAt': FieldValue.serverTimestamp(),
+                            }).catchError((Object e) {
+                              logLoadError('mark notification read', e);
+                            });
+                          }
                         },
                         leading: Icon(
                             unread

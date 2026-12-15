@@ -81,3 +81,17 @@ bool shouldRegisterToken({
   required String? token,
 }) =>
     signedIn && permissionGranted && token != null && token.isNotEmpty;
+
+/// Top-banner decision: only a brand-new (not initial-snapshot, not
+/// already seen), unread offer/counter-offer notification banners
+/// while the app is open. One tap then deep-links to that offer.
+bool shouldShowNotificationBanner({
+  required bool isInitialSnapshot,
+  required bool alreadySeen,
+  required Map<String, dynamic> notification,
+}) {
+  if (isInitialSnapshot || alreadySeen) return false;
+  if (notification['read'] == true) return false;
+  return const {'new_offer', 'offer_countered'}
+      .contains(notification['type']);
+}

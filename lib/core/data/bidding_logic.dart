@@ -208,3 +208,75 @@ String? offerEligibilityReason({
   }
   return null;
 }
+
+/// Customer My Requests filter tabs. "All" is first and shows every
+/// request regardless of status; the rest keep their meaning.
+const myRequestTabs = ['All', 'Open', 'Offers', 'Booked', 'Done'];
+
+bool myRequestTabMatches(String tab, Map<String, dynamic> request, DateTime now) {
+  final status = effectiveRequestStatus(request, now);
+  final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
+  return switch (tab) {
+    'All' => true,
+    'Offers' => const {'open', 'offered', 'offers', 'pending', 'waiting'}
+            .contains(status) &&
+        (offers > 0 || status == 'offered' || status == 'offers'),
+    'Booked' => const {
+        'awaiting_acceptance', 'booked', 'accepted', 'confirmed',
+        'on_the_way', 'in_progress'
+      }.contains(status),
+    'Done' => const {
+        'completed', 'done', 'disputed', 'declined', 'cancelled', 'expired'
+      }.contains(status),
+    _ => const {'open', 'pending', 'waiting'}.contains(status) && offers == 0,
+  };
+}
+
+/// Status chip label for a My Requests card: open with offers reads
+/// "Offers", completed reads "Done", otherwise the stored status.
+String myRequestStatusLabel(Map<String, dynamic> request, DateTime now) {
+  final status = effectiveRequestStatus(request, now);
+  final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
+  if (const {'open', 'offered', 'offers', 'pending', 'waiting'}.contains(status) &&
+      offers > 0) {
+    return 'Offers';
+  }
+  return switch (status) {
+    'open' || 'pending' || 'waiting' => 'Open',
+    'completed' || 'done' => 'Done',
+    'awaiting_acceptance' => 'Booked',
+    'booked' || 'accepted' || 'confirmed' => 'Booked',
+    'on_the_way' => 'On the way',
+    'in_progress' => 'In progress',
+    'expired' => 'Expired',
+    'cancelled' => 'Cancelled',
+    'declined' => 'Declined',
+    'disputed' => 'Disputed',
+    _ => status.isEmpty ? 'Open' : status,
+  };
+}
+
+/// Exact reason accepting an offer cannot proceed, or null when it
+/// can. Expiry is only reported when the deadline really passed —
+/// never as a generic guess for other failures.
+String? acceptOfferBlockReason({
+  required Map<String, dynamic> request,
+  required Map<String, dynamic> offer,
+  required String customerId,
+  required DateTime now,
+}) {
+  if (request['customerId'] != customerId) {
+    return 'This request does not belong to your account.';
+  }
+  final status = '${request['status'] ?? ''}';
+  if (status != 'open' && status != 'offered') {
+    return 'This request is already $status, so offers can no longer be accepted.';
+  }
+  if (requestExpired(request, now)) {
+    return 'This request expired before the offer was accepted. Post a new request to continue.';
+  }
+  if (!bidActive(offer)) {
+    return 'This offer is ${offer['status'] ?? 'no longer active'} and cannot be accepted.';
+  }
+  return null;
+}

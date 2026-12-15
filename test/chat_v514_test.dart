@@ -112,13 +112,14 @@ void main() {
       expect(mediaLimitBytes('document'), 25 * 1024 * 1024);
     });
 
-    test('specific English errors carry Code line', () {
+    test('specific friendly errors, no raw code or rules guide', () {
       final e = chatErrorMessage(
           Exception('[cloud_firestore/permission-denied] denied'));
-      expect(e, contains('Code: permission-denied'));
-      expect(e, contains('Firestore rules'));
+      expect(e, contains('Chat could not be opened'));
+      expect(e, isNot(contains('Code:')));
+      expect(e, isNot(contains('Firestore rules')));
       expect(chatErrorMessage(Exception('unavailable')),
-          contains('Code: unavailable'));
+          contains('No internet connection'));
     });
 
     test('previews label media', () {
