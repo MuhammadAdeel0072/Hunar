@@ -421,7 +421,7 @@ class _PriceState extends ConsumerState<PriceScreen> {
                         fontWeight: FontWeight.w600))),
           const SizedBox(height: 12),
           const Text(
-              'Workers can accept your price or send a counter-offer. Bidding stays open for the admin-set duration (default 24 hours), extendable once by 24 hours.',
+              'Workers can accept your price or send a counter-offer. If no one accepts within 15 minutes, you can increase the amount.',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
         ]),
         bottomNavigationBar: BottomBarButton(
@@ -479,9 +479,9 @@ class _WaitingState extends State<WaitingScreen> {
         'userId': me,
         'senderId': me,
         'type': 'request_no_offers',
-        'title': 'No one picked your request yet',
-        'body': 'No professional picked your request in 15 minutes. '
-            'Change the price to get offers.',
+        'title': 'No one accepted your request — increase the amount',
+        'body': 'No one accepted your request in 15 minutes. '
+            'Increase the amount to get offers.',
         'requestId': widget.requestId,
         'read': false,
         'createdAt': FieldValue.serverTimestamp(),
@@ -594,17 +594,15 @@ class _WaitingState extends State<WaitingScreen> {
                     final offers = ((m['offerCount'] as num?) ?? 0).toInt();
                     final notified =
                         ((m['notifiedCount'] as num?) ?? 0).toInt();
-                    final exp = (m['expiresAt'] as Timestamp?)?.toDate();
-                    final createdAt =
-                        (m['createdAt'] as Timestamp?)?.toDate();
+                    final createdAt = (m['createdAt'] as Timestamp?)?.toDate();
                     final promptDue = noOfferPromptDue(
                         createdAt: createdAt,
                         offerCount: offers,
                         status: '${m['status'] ?? 'open'}',
                         now: DateTime.now());
                     if (promptDue) {
-                      WidgetsBinding.instance.addPostFrameCallback(
-                          (_) => _notifyNoOffers());
+                      WidgetsBinding.instance
+                          .addPostFrameCallback((_) => _notifyNoOffers());
                     }
                     return ListView(
                         padding: const EdgeInsets.all(24),
@@ -612,38 +610,45 @@ class _WaitingState extends State<WaitingScreen> {
                           const SizedBox(height: 12),
                           Center(
                               child: Container(
-                              width: 150,
-                              height: 150,
-                              decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color:
-                                      AppColors.primary.withValues(alpha: .14)),
-                              child: Center(
-                                  child: Container(
-                                      width: 96,
-                                      height: 96,
-                                      decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: AppColors.primary),
-                                      child: Center(
-                                          child: Text(
-                                              bidTimeRemaining(
-                                                  exp, DateTime.now()),
-                                              style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 17,
-                                                  fontWeight:
-                                                      FontWeight.w700))))))),
+                                  width: 150,
+                                  height: 150,
+                                  decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: AppColors.primary
+                                          .withValues(alpha: .14)),
+                                  child: Center(
+                                      child: Container(
+                                          width: 96,
+                                          height: 96,
+                                          decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: AppColors.primary),
+                                          child: Center(
+                                              child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.all(8),
+                                                  child: Text(
+                                                      waitingAgeLabel(createdAt,
+                                                          DateTime.now()),
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontSize: 17,
+                                                          fontWeight: FontWeight
+                                                              .w700)))))))),
                           const SizedBox(height: 20),
                           const SizedBox(height: 8),
-                          const Text('Looking for workers', textAlign: TextAlign.center,
+                          const Text('Looking for workers',
+                              textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 17, fontWeight: FontWeight.w700)),
-                          Text(
-                              'Requested ${requestAgeLabel(createdAt, DateTime.now())}',
-                              style: const TextStyle(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 12.5)),
+                          Center(
+                              child: Text(
+                                  'Requested ${waitingAgeLabel(createdAt, DateTime.now())}',
+                                  style: const TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 12.5))),
                           const SizedBox(height: 6),
                           Text(
                               notified > 0
@@ -671,42 +676,41 @@ class _WaitingState extends State<WaitingScreen> {
                           if (promptDue) ...[
                             Card(
                                 color: AppColors.tint,
-                                child: ListTile(
-                                  leading: const Icon(
-                                      Icons.notifications_active_outlined,
-                                      color: AppColors.primary),
-                                  title: const Text(
-                                      'No one picked your request yet'),
-                                  subtitle: const Text(
-                                      '15 minutes passed with no offers. '
-                                      'Change the price to attract '
-                                      'professionals.'),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Row(children: [
+                                          Icon(
+                                              Icons
+                                                  .notifications_active_outlined,
+                                              color: AppColors.primary),
+                                          SizedBox(width: 10),
+                                          Expanded(
+                                              child: Text(
+                                                  'No one accepted your request — increase the amount',
+                                                  style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w700))),
+                                        ]),
+                                        const SizedBox(height: 8),
+                                        const Text(
+                                            '15 minutes passed and no one accepted. Increase the amount to attract professionals.',
+                                            style: TextStyle(
+                                                color:
+                                                    AppColors.textSecondary)),
+                                        const SizedBox(height: 12),
+                                        PrimaryButton(
+                                            label: 'Increase amount',
+                                            onPressed: () => _editFare(
+                                                context,
+                                                ((m['proposedPrice'] as num?) ??
+                                                        0)
+                                                    .toInt())),
+                                      ]),
                                 )),
-                            const SizedBox(height: 10),
-                          ],
-                          if (canExtendRequest(m, DateTime.now())) ...[
-                            OutlineButtonX(
-                                label: 'Extend bidding by 24 hours (once)',
-                                onPressed: () async {
-                                  try {
-                                    await FirebaseFirestore.instance
-                                        .collection('requests')
-                                        .doc(widget.requestId)
-                                        .update({
-                                      'expiresAt': Timestamp.fromDate(
-                                          extendedDeadline(exp!)),
-                                      'extensionUsed': true,
-                                    });
-                                  } catch (e) {
-                                    logLoadError('extend request', e);
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(const SnackBar(
-                                              content: Text(
-                                                  'Bidding could not be extended. Check your connection and try again.')));
-                                    }
-                                  }
-                                }),
                             const SizedBox(height: 10),
                           ],
                           if (biddingOpen(m, DateTime.now())) ...[

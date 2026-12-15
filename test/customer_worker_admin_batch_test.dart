@@ -166,8 +166,8 @@ void main() {
           File('lib/features/request/request_screens.dart').readAsStringSync();
       expect(src, contains('Change fare offer'));
       expect(src, contains("'proposedPrice': price"));
-      expect(src, contains('requestAgeLabel'));
-      expect(src, contains('No one picked your request yet'));
+      expect(src, contains('waitingAgeLabel'));
+      expect(src, contains('No one accepted your request — increase the amount'));
       expect(src, contains('Timer.periodic'));
     });
   });

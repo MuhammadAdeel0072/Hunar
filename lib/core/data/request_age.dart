@@ -19,6 +19,18 @@ String requestAgeLabel(DateTime? createdAt, DateTime now) {
   return '${age.inDays} ${age.inDays == 1 ? 'day' : 'days'} ago';
 }
 
+/// Elapsed label for the customer waiting screen: counts up
+/// 30s ago, 1 min ago, 2 min ago ... and stops at 15 min ago.
+/// Never a remaining-time countdown.
+String waitingAgeLabel(DateTime? createdAt, DateTime now) {
+  if (createdAt == null) return 'just now';
+  final age = now.difference(createdAt);
+  if (age.isNegative || age.inSeconds < 5) return 'just now';
+  if (age >= noOfferPromptAfter) return '15 min ago';
+  if (age.inSeconds < 60) return '${age.inSeconds}s ago';
+  return '${age.inMinutes} min ago';
+}
+
 /// True once an open request has waited 15 minutes with no offers:
 /// prompt the customer that nobody picked it and to change the price.
 bool noOfferPromptDue({
