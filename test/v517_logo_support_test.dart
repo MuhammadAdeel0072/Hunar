@@ -57,7 +57,7 @@ void main() {
       expect(find.byType(Image), findsWidgets);
       // Live/default branding name with the support suffix; the
       // version label lives on Profile/Settings, not Help.
-      expect(find.text('Hunar Near Me support'), findsOneWidget);
+      expect(find.text('Hunar support'), findsOneWidget);
       expect(find.textContaining('0326 2630381'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

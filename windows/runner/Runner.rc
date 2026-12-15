@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "hunarnearme" "\0"
+            VALUE "FileDescription", "Hunar" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "hunarnearme" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
             VALUE "OriginalFilename", "hunarnearme.exe" "\0"
-            VALUE "ProductName", "hunarnearme" "\0"
+            VALUE "ProductName", "Hunar" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

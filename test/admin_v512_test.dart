@@ -100,7 +100,7 @@ void main() {
     test('default flags include accessible admin login', () {
       expect(kAdminBuild, isTrue);
       expect(kShowGallery, isFalse);
-      expect(appLabel, 'Hunar Near Me');
+      expect(appLabel, 'Hunar');
     });
 
     test('public route table has no /admin or gallery routes', () {

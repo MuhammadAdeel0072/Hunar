@@ -39,7 +39,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         // Fallback label; each flavour below overrides it.
-        manifestPlaceholders["appLabel"] = "Hunar Near Me"
+        manifestPlaceholders["appLabel"] = "Hunar"
     }
 
     // v5.1.2: one codebase, two APKs.
@@ -56,7 +56,7 @@ android {
         create("public") {
             dimension = "app"
             applicationId = "pk.hunarnearme.hunar_near_me"
-            manifestPlaceholders["appLabel"] = "Hunar Near Me"
+            manifestPlaceholders["appLabel"] = "Hunar"
         }
         create("admin") {
             dimension = "app"

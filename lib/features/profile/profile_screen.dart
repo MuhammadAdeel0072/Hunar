@@ -20,6 +20,7 @@ import '../auth/verify_email_screen.dart'
 import '../home/home_screens.dart' show CustomerNav;
 import 'profile_extras.dart';
 import '../../core/widgets/pull_to_refresh.dart';
+import '../../core/widgets/side_switch.dart';
 
 /// SCR-069/070/071/073 Profile, edit name, role switch, settings links.
 /// Admin mode entry appears only when the account carries an admin custom
@@ -228,6 +229,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
                     final router = GoRouter.of(context);
+                    if (!await confirmSideSwitch(context, 'worker')) return;
                     if (!roles.contains('worker')) {
                       try {
                         await FirebaseFirestore.instance
@@ -241,7 +243,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                       }
                       router.push('/worker/profile');
                     } else {
-                      context.go('/worker');
+                      router.go('/worker');
                     }
                   },
                 )),
@@ -527,7 +529,7 @@ class TermsScreen extends StatelessWidget {
           Text('Terms of use',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           SizedBox(height: 8),
-          Text('Hunar Near Me connects customers with local skilled workers. '
+          Text('Hunar connects customers with local skilled workers. '
               'The price is agreed between the customer and the worker; both '
               'parties are responsible for the quality of work and payment. '
               'Accounts may be suspended for false information, fraud or misconduct.'),
