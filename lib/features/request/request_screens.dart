@@ -306,9 +306,27 @@ class PriceScreen extends ConsumerStatefulWidget {
 
 class _PriceState extends ConsumerState<PriceScreen> {
   int _price = 400;
+  final _priceCtrl = TextEditingController(text: '400');
+  final _priceForm = GlobalKey<FormState>();
   bool _busy = false;
   static const min = 300, max = 800;
+
+  @override
+  void dispose() {
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  void _setPrice(int value) {
+    setState(() {
+      _price = value.clamp(1, 100000000);
+      _priceCtrl.text = '$_price';
+    });
+  }
+
   Future<void> _submit() async {
+    if (!_priceForm.currentState!.validate()) return;
+    _price = PriceStepperField.parse(_priceCtrl.text) ?? _price;
     setState(() => _busy = true);
     try {
       final draft = ref.read(requestDraftProvider).copyWith(price: _price);
@@ -341,8 +359,9 @@ class _PriceState extends ConsumerState<PriceScreen> {
           const SizedBox(height: 12),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             IconButton.outlined(
-                onPressed: () =>
-                    setState(() => _price = (_price - 50).clamp(100, 5000)),
+                key: const ValueKey('request-price-decrement'),
+                tooltip: 'Decrease price by Rs. 50',
+                onPressed: () => _setPrice(_price - 50),
                 icon: const Icon(Icons.remove)),
             Text(pkr(_price),
                 style: const TextStyle(
@@ -350,9 +369,23 @@ class _PriceState extends ConsumerState<PriceScreen> {
                     fontWeight: FontWeight.w700,
                     color: AppColors.primary)),
             IconButton.outlined(
-                onPressed: () => setState(() => _price += 50),
+                key: const ValueKey('request-price-increment'),
+                tooltip: 'Increase price by Rs. 50',
+                onPressed: () => _setPrice(_price + 50),
                 icon: const Icon(Icons.add)),
           ]),
+          const SizedBox(height: 16),
+          Form(
+              key: _priceForm,
+              child: PriceStepperField(
+                controller: _priceCtrl,
+                label: 'Enter your price manually (Rs.)',
+                onChanged: (value) {
+                  if (value != null && value > 0) {
+                    setState(() => _price = value);
+                  }
+                },
+              )),
           const SizedBox(height: 24),
           Card(
               child: Padding(

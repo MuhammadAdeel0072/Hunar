@@ -406,28 +406,30 @@ Widget _offerCard({
       ),
     );
 
-Future<int?> _counterDialog(BuildContext context) async {
-  final ctrl = TextEditingController();
+Future<int?> _counterDialog(BuildContext context, {int? initialPrice}) async {
+  final ctrl =
+      TextEditingController(text: initialPrice == null ? '' : '$initialPrice');
+  final form = GlobalKey<FormState>();
   final ok = await showDialog<bool>(
     context: context,
-    builder: (_) => AlertDialog(
+    builder: (dialogContext) => AlertDialog(
       title: const Text('Counter-offer'),
-      content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-              labelText: 'Your price (Rs.)', prefixText: 'Rs. ')),
+      content: Form(key: form, child: PriceStepperField(controller: ctrl)),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Cancel')),
         FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(dialogContext, true);
+              }
+            },
             child: const Text('Send')),
       ],
     ),
   );
-  final price = int.tryParse(ctrl.text.trim());
+  final price = PriceStepperField.parse(ctrl.text);
   return (ok == true && price != null && price > 0) ? price : null;
 }
 
@@ -489,7 +491,8 @@ class _OffersState extends State<OffersScreen> {
           throw StateError('Booking already exists for this request.');
         }
         final winnerId = winner['workerId'] as String? ?? '';
-        if (winnerId.isEmpty || winnerId == _uid ||
+        if (winnerId.isEmpty ||
+            winnerId == _uid ||
             winner['requestId'] != widget.requestId) {
           throw StateError('Winning bid is invalid.');
         }
@@ -500,7 +503,9 @@ class _OffersState extends State<OffersScreen> {
               customerId: _uid!,
               workerId: winner['workerId'] as String? ?? '',
               workerName: winner['workerName'] as String? ?? '',
-              category: req['category'] as String? ?? winner['category'] as String? ?? '',
+              category: req['category'] as String? ??
+                  winner['category'] as String? ??
+                  '',
               agreedPrice: agreedBidPrice(winner),
               offerId: offer.id,
               scheduledAt: req['scheduledAt'],
@@ -609,7 +614,8 @@ class _OffersState extends State<OffersScreen> {
                     otherName: o['workerName'] as String? ?? '',
                     requestId: widget.requestId),
                 onCounter: () async {
-                  final price = await _counterDialog(context);
+                  final price = await _counterDialog(context,
+                      initialPrice: ((o['price'] as num?) ?? 0).toInt());
                   if (price == null) return;
                   try {
                     await d.reference
@@ -1313,7 +1319,8 @@ class _NotificationsState extends State<NotificationsScreen> {
     final me = _uid;
     return Scaffold(
       appBar: AppBar(
-          leading: AppBackButton(fallback: widget.workerMode ? '/worker' : '/home'),
+          leading:
+              AppBackButton(fallback: widget.workerMode ? '/worker' : '/home'),
           title: const Text('Notifications'),
           actions: [
             if (me != null)
@@ -1475,8 +1482,7 @@ class AllCategoriesScreen extends ConsumerWidget {
             ? const FriendlyEmpty(
                 icon: Icons.handyman_outlined,
                 title: 'No services yet',
-                subtitle:
-                    'No service categories have been configured yet.')
+                subtitle: 'No service categories have been configured yet.')
             : GridView.count(
                 crossAxisCount: 3,
                 padding: const EdgeInsets.all(14),

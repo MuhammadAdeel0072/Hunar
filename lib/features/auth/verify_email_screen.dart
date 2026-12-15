@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/models/models.dart';
@@ -8,6 +9,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
 import 'package:pinput/pinput.dart';
 import 'auth_repository.dart';
+import 'auth_validators.dart';
 import 'email_otp_service.dart';
 import 'email_verification.dart';
 import 'profile_sync.dart';
@@ -24,6 +26,7 @@ class VerifyEmailArgs {
     this.errorCode,
     this.next,
     this.signupData,
+    this.fromAuth = false,
   });
   final String? email;
   final bool verified;
@@ -41,6 +44,11 @@ class VerifyEmailArgs {
   /// is created from this data only after the e-mail is verified, and
   /// there is no Skip into the app before that.
   final SignupData? signupData;
+
+  /// Reached from sign-in/sign-up (stack replaced with `go`), so the
+  /// back arrow must return to sign-in instead of a protected route
+  /// that would redirect straight back here while unverified.
+  final bool fromAuth;
 }
 
 enum _Phase { addForm, otpEntry, pending, verified }
@@ -67,6 +75,8 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
   bool _verifiedByCode = false;
   bool _waking = false;
   _Phase _phase = _Phase.addForm;
+  _Phase? _phaseBeforeAddForm;
+  final _emailForm = GlobalKey<FormState>();
   String? _pendingEmail;
   String? _error;
   String? _notice;
@@ -159,6 +169,37 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     }
   }
 
+  void _showAddForm() => setState(() {
+        _phaseBeforeAddForm = _phase;
+        _phase = _Phase.addForm;
+        _notice = null;
+        _error = null;
+      });
+
+  Future<void> _back() async {
+    if (_busy) return;
+    // Back from "Use a different e-mail" returns to the verification
+    // step for the previous address instead of leaving the flow.
+    if (_phase == _Phase.addForm && _phaseBeforeAddForm != null) {
+      setState(() {
+        _phase = _phaseBeforeAddForm!;
+        _phaseBeforeAddForm = null;
+        _notice = null;
+        _error = null;
+      });
+      return;
+    }
+    if (context.canPop()) {
+      context.pop();
+      return;
+    }
+    if (_registration || widget.args.fromAuth) {
+      await _verifyLater();
+      return;
+    }
+    _leave();
+  }
+
   Future<String?> _askPassword(String code) => showDialog<String>(
         context: context,
         builder: (_) => _PasswordDialog(setNew: code == 'password-required'),
@@ -181,11 +222,8 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
   }
 
   Future<void> _submitEmail() async {
+    if (!(_emailForm.currentState?.validate() ?? false)) return;
     final email = Emails.normalize(_email.text);
-    if (!Emails.isValid(email)) {
-      setState(() => _error = Emails.optionalValidator(email));
-      return;
-    }
     setState(() {
       _busy = true;
       _error = null;
@@ -388,7 +426,11 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-            leading: const AppBackButton(fallback: '/profile'),
+            leading: IconButton(
+                key: const ValueKey('verify-email-back'),
+                icon: const Icon(Icons.arrow_back),
+                tooltip: 'Back',
+                onPressed: _busy ? null : _back),
             title: const Text('Verify your email',
                 style: TextStyle(fontWeight: FontWeight.w700))),
         body: SingleChildScrollView(
@@ -446,41 +488,50 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
         ),
       );
 
-  Widget _addForm() =>
-      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('Email (optional)',
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-        const SizedBox(height: 6),
-        AppField(
-            controller: _email,
-            hint: 'you@example.com',
-            icon: Icons.email_outlined,
-            keyboard: TextInputType.emailAddress),
-        const Padding(
-            padding: EdgeInsets.only(top: 6),
-            child: Text(
-                'We will mail you a verification link to tap. '
-                'For password reset by mail and backup notifications. '
-                'After verification you can also log in with this '
-                'e-mail + your password.',
-                style:
-                    TextStyle(fontSize: 12, color: AppColors.textSecondary))),
-        const SizedBox(height: 16),
-        PrimaryButton(
-            label: 'Send verification link',
-            trailing: Icons.link_outlined,
-            loading: _busy,
-            onPressed: _busy ? null : _submitEmail),
-        const SizedBox(height: 8),
-        if (_registration)
-          TextButton(
-              onPressed: _busy ? null : _verifyLater,
-              child: const Text('Verify later — go to login'))
-        else
-          TextButton(
-              onPressed: _busy ? null : _leave,
-              child: const Text('Skip for now')),
-      ]);
+  Widget _addForm() => Form(
+        key: _emailForm,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Email (optional)',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+          const SizedBox(height: 6),
+          AppField(
+              controller: _email,
+              hint: 'you@example.com',
+              icon: Icons.email_outlined,
+              keyboard: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              inputFormatters: [
+                FilteringTextInputFormatter.deny(RegExp(r'\s'))
+              ],
+              textInputAction: TextInputAction.done,
+              validator: AuthValidators.email),
+          const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                  'We will mail you a verification link to tap. '
+                  'For password reset by mail and backup notifications. '
+                  'After verification you can also log in with this '
+                  'e-mail + your password.',
+                  style:
+                      TextStyle(fontSize: 12, color: AppColors.textSecondary))),
+          const SizedBox(height: 16),
+          PrimaryButton(
+              label: 'Send verification link',
+              trailing: Icons.link_outlined,
+              loading: _busy,
+              onPressed: _busy ? null : _submitEmail),
+          const SizedBox(height: 8),
+          if (_registration)
+            TextButton(
+                onPressed: _busy ? null : _verifyLater,
+                child: const Text('Verify later — go to login'))
+          else
+            TextButton(
+                onPressed: _busy ? null : _leave,
+                child: const Text('Skip for now')),
+        ]),
+      );
 
   Widget _otpEntry() {
     final left = _otpCooldownLeft;
@@ -529,13 +580,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
           onPressed: _busy ? null : _useLinkInstead,
           child: const Text('Use verification link instead')),
       TextButton(
-          onPressed: _busy
-              ? null
-              : () => setState(() {
-                    _phase = _Phase.addForm;
-                    _notice = null;
-                    _error = null;
-                  }),
+          onPressed: _busy ? null : _showAddForm,
           child: const Text('Use a different e-mail')),
       if (_registration)
         TextButton(
@@ -578,13 +623,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
           onPressed: (_busy || left > 0) ? null : _resend),
       const SizedBox(height: 4),
       TextButton(
-          onPressed: _busy
-              ? null
-              : () => setState(() {
-                    _phase = _Phase.addForm;
-                    _notice = null;
-                    _error = null;
-                  }),
+          onPressed: _busy ? null : _showAddForm,
           child: const Text('Use a different e-mail')),
       if (_registration)
         TextButton(
@@ -661,11 +700,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
             onPressed: _continueVerified),
         const SizedBox(height: 4),
         TextButton(
-            onPressed: () => setState(() {
-                  _phase = _Phase.addForm;
-                  _notice = null;
-                  _error = null;
-                }),
+            onPressed: _busy ? null : _showAddForm,
             child: const Text('Change e-mail')),
       ]);
 }
@@ -701,14 +736,11 @@ class _PasswordDialogState extends State<_PasswordDialog> {
 
   void _submit() {
     final v = _pass.text;
-    if (widget.setNew &&
-        !RegExp(r'^(?=.*[A-Za-z])(?=.*\d).{8,}$').hasMatch(v)) {
-      setState(
-          () => _error = 'At least 8 characters, one letter and one number.');
-      return;
-    }
-    if (v.isEmpty) {
-      setState(() => _error = 'Enter your password.');
+    final error = widget.setNew
+        ? AuthValidators.newPassword(v)
+        : AuthValidators.loginPassword(v);
+    if (error != null) {
+      setState(() => _error = error);
       return;
     }
     Navigator.of(context).pop(v);

@@ -7,7 +7,8 @@ import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart'
     show feeStatusInfo, offerDocShape, statusLabel, workerOffersCategory;
 import '../../core/data/notifications.dart';
-import '../../core/data/providers.dart' show adminClaimsProvider, categoriesProvider, firebaseReady;
+import '../../core/data/providers.dart'
+    show adminClaimsProvider, categoriesProvider, firebaseReady;
 import 'profile_completeness.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -304,7 +305,8 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       setState(() {
         _name.text = m['displayName'] as String? ?? '';
         _phone.text = um['mobile'] as String? ?? '';
-        _email = FirebaseAuth.instance.currentUser?.email ?? (um['email'] as String? ?? '');
+        _email = FirebaseAuth.instance.currentUser?.email ??
+            (um['email'] as String? ?? '');
         _bio.text = m['bio'] as String? ?? '';
         _area.text = m['areaLabel'] as String? ?? '';
         _fee.text = '${(m['baseFee'] as num?) ?? ''}';
@@ -379,10 +381,9 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       _snack(context, 'Check these numbers: ${badNumbers.join(', ')}.');
       return;
     }
-    if (_phone.text.trim().isNotEmpty &&
-        !isValidContactPhone(_phone.text)) {
-      _snack(context,
-          'Enter a valid contact phone number (e.g. 03xx-xxxxxxx).');
+    if (_phone.text.trim().isNotEmpty && !isValidContactPhone(_phone.text)) {
+      _snack(
+          context, 'Enter a valid contact phone number (e.g. 03xx-xxxxxxx).');
       return;
     }
     if (_name.text.trim().length < 3) {
@@ -543,7 +544,8 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       }
     } catch (e) {
       if (mounted) {
-        _snack(context, 'Could not send the fee payment. Check your connection and try again.');
+        _snack(context,
+            'Could not send the fee payment. Check your connection and try again.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -638,10 +640,12 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               if (!isValidContactPhone(_phone.text))
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
-                  child: Text('Missing: a valid contact phone number is '
+                  child: Text(
+                      'Missing: a valid contact phone number is '
                       'required for Admin approval. It is kept private '
                       'and only shown to Admin.',
-                      style: TextStyle(color: AppColors.danger, fontSize: 12.5)),
+                      style:
+                          TextStyle(color: AppColors.danger, fontSize: 12.5)),
                 ),
               const SizedBox(height: 10),
               if (_email.isNotEmpty)
@@ -851,31 +855,46 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         text: '${(request.data()['proposedPrice'] as num?) ?? ''}');
     final message = TextEditingController();
     final eta = TextEditingController();
+    final form = GlobalKey<FormState>();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Make an offer'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-              controller: price,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Your price (Rs.)')),
-          TextField(
-              controller: eta,
-              keyboardType: TextInputType.number,
-              decoration:
-                  const InputDecoration(labelText: 'Arrival time (minutes)')),
-          TextField(
-              controller: message,
-              decoration:
-                  const InputDecoration(labelText: 'Message (optional)')),
-        ]),
+        content: Form(
+          key: form,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            PriceStepperField(controller: price),
+            TextFormField(
+                controller: eta,
+                keyboardType: TextInputType.number,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                decoration:
+                    const InputDecoration(labelText: 'Arrival time (minutes)'),
+                validator: (v) {
+                  final text = (v ?? '').trim();
+                  if (text.isEmpty) return null;
+                  final minutes = int.tryParse(text);
+                  return (minutes == null || minutes <= 0 || minutes > 10080)
+                      ? 'Enter arrival time in minutes (1-10080).'
+                      : null;
+                }),
+            TextFormField(
+                controller: message,
+                maxLength: 1000,
+                decoration:
+                    const InputDecoration(labelText: 'Message (optional)')),
+          ]),
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('Cancel')),
           FilledButton(
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () {
+                if (form.currentState!.validate()) {
+                  Navigator.pop(dialogContext, true);
+                }
+              },
               child: const Text('Send offer')),
         ],
       ),
@@ -931,14 +950,12 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     } on FirebaseException catch (_) {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
-        _snack(context,
-            'Could not send the offer. Please try again.');
+        _snack(context, 'Could not send the offer. Please try again.');
       }
     } catch (_) {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
-        _snack(context,
-            'Could not send the offer. Please try again.');
+        _snack(context, 'Could not send the offer. Please try again.');
       }
     }
   }
@@ -957,14 +974,12 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     } on FirebaseException catch (_) {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
-        _snack(context,
-            'Could not decline this request. Please try again.');
+        _snack(context, 'Could not decline this request. Please try again.');
       }
     } catch (_) {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
-        _snack(context,
-            'Could not decline this request. Please try again.');
+        _snack(context, 'Could not decline this request. Please try again.');
       }
     }
   }
@@ -1359,40 +1374,52 @@ class _MyBidsState extends State<MyBidsScreen> {
                                       onPressed: () async {
                                         final ctrl = TextEditingController(
                                             text: '${o['price'] ?? ''}');
+                                        final form = GlobalKey<FormState>();
                                         final ok = await showDialog<bool>(
                                           context: context,
-                                          builder: (_) => AlertDialog(
+                                          builder: (dialogContext) =>
+                                              AlertDialog(
                                             title: const Text('Edit bid'),
-                                            content: TextField(
-                                                controller: ctrl,
-                                                keyboardType:
-                                                    TextInputType.number,
-                                                decoration:
-                                                    const InputDecoration(
-                                                        labelText:
-                                                            'Your price (Rs.)')),
+                                            content: Form(
+                                                key: form,
+                                                child: PriceStepperField(
+                                                    controller: ctrl)),
                                             actions: [
                                               TextButton(
                                                   onPressed: () =>
                                                       Navigator.pop(
-                                                          context, false),
+                                                          dialogContext, false),
                                                   child: const Text('Cancel')),
                                               FilledButton(
-                                                  onPressed: () =>
+                                                  onPressed: () {
+                                                    if (form.currentState!
+                                                        .validate()) {
                                                       Navigator.pop(
-                                                          context, true),
+                                                          dialogContext, true);
+                                                    }
+                                                  },
                                                   child: const Text('Save')),
                                             ],
                                           ),
                                         );
                                         final v =
-                                            int.tryParse(ctrl.text.trim());
+                                            PriceStepperField.parse(ctrl.text);
                                         if (ok == true && v != null && v > 0) {
-                                          await d.reference.update({
-                                            'price': v,
-                                            'counterAccepted': false,
-                                            'status': 'pending',
-                                          });
+                                          try {
+                                            await d.reference.update({
+                                              'price': v,
+                                              'counterAccepted': false,
+                                              'status': 'pending',
+                                            });
+                                            if (context.mounted) {
+                                              _snack(context, 'Bid updated.');
+                                            }
+                                          } catch (_) {
+                                            if (context.mounted) {
+                                              _snack(context,
+                                                  'Could not update the bid. Please try again.');
+                                            }
+                                          }
                                         }
                                       },
                                       child: const Text('Edit')),

@@ -468,7 +468,9 @@ void main() {
       expect(find.text('Verify with Email'), findsOneWidget);
       expect(find.text('Verify with Mobile'), findsNothing);
       expect(find.text('Email'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Mobile Number (optional)'), 100, scrollable: find.byType(Scrollable).first);
+      await tester.scrollUntilVisible(
+          find.text('Mobile Number (optional)'), 100,
+          scrollable: find.byType(Scrollable).first);
       expect(find.text('Mobile Number (optional)'), findsOneWidget);
       expect(find.textContaining('SMS'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -498,6 +500,7 @@ void main() {
       await tester.enterText(fields.at(0), 'Test User');
       await tester.enterText(fields.at(1), 'muhammad@example.com');
       await tester.enterText(fields.at(3), 'secret123');
+      await tester.enterText(fields.at(4), 'secret123');
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       // Masked e-mail, resend cooling down, no skip into the app.
@@ -529,7 +532,8 @@ void main() {
       await tester.pump(const Duration(seconds: 61));
     });
 
-    testWidgets('worker registration is email-only, no OTP sent', (tester) async {
+    testWidgets('worker registration is email-only, no OTP sent',
+        (tester) async {
       _phoneSize(tester);
       final h = Harness();
       final router = GoRouter(routes: [
@@ -548,6 +552,7 @@ void main() {
       await tester.enterText(fields.at(0), 'Test Worker');
       await tester.enterText(fields.at(1), 'worker@example.com');
       await tester.enterText(fields.at(3), 'secret123');
+      await tester.enterText(fields.at(4), 'secret123');
       // Profession dropdown
       await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
       await tester.tap(find.byType(DropdownButtonFormField<String>));

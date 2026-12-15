@@ -199,7 +199,7 @@ void main() {
   });
 
   group('name shown in consumer widgets', () {
-    testWidgets('welcome screen shows the live remote name', (tester) async {
+    testWidgets('welcome screen shows only Hunar, not remote name', (tester) async {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           brandingProvider.overrideWith((ref) => Stream.value(
@@ -209,7 +209,8 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('Karigar Near Me'), findsOneWidget);
+      expect(find.text('Hunar'), findsOneWidget);
+      expect(find.text('Karigar Near Me'), findsNothing);
       expect(find.text('Hunar Near Me'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -223,7 +224,8 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('Hunar Near Me'), findsOneWidget);
+      expect(find.text('Hunar'), findsOneWidget);
+      expect(find.text('Hunar Near Me'), findsNothing);
       expect(find.text('Karigar Near Me'), findsNothing);
       expect(tester.takeException(), isNull);
     });

@@ -5,6 +5,7 @@ import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
 import 'auth_repository.dart';
+import 'auth_validators.dart';
 import 'profile_sync.dart';
 
 /// Finishes registration for a verified account that has no profile
@@ -111,9 +112,8 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
                       controller: _name,
                       hint: 'Enter your full name',
                       icon: Icons.person_outline,
-                      validator: (v) => (v ?? '').trim().length < 3
-                          ? 'Enter your full name'
-                          : null),
+                      autofillHints: const [AutofillHints.name],
+                      validator: AuthValidators.fullName),
                   const SizedBox(height: 16),
                   const Text('I am joining as',
                       style:
@@ -145,15 +145,13 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
                               color: AppColors.textSecondary),
                           hintText: 'Choose your profession'),
                       items: [
-                        for (final name in ref
-                                .watch(categoriesProvider)
-                                .valueOrNull ??
-                            const <String>[])
+                        for (final name
+                            in ref.watch(categoriesProvider).valueOrNull ??
+                                const <String>[])
                           DropdownMenuItem(value: name, child: Text(name))
                       ],
                       onChanged: (v) => setState(() => _trade = v),
-                      validator: (v) =>
-                          v == null ? 'Choose your profession' : null,
+                      validator: AuthValidators.profession,
                     ),
                   ],
                   const SizedBox(height: 20),
