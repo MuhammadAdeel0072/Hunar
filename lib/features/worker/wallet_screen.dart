@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
+import '../../core/theme/app_colors.dart';
 
 /// Professional wallet: balances, ledger, bank-transfer funding
 /// requests, Safepay request (fail-closed pending verification).
@@ -125,25 +126,30 @@ class _WalletState extends State<WalletScreen> {
                   ));
                 },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
               const Text('Top up by bank transfer',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
               const Text(
-                  'Use the bank details provided by Hunar admin. Submit the transfer reference for verification; credit happens only after admin approval.'),
-              TextField(
+                  'Use the bank details provided by Hunar admin. Submit the transfer reference for verification; credit happens only after admin approval.',
+                  style: TextStyle(color: AppColors.textSecondary, height: 1.35)),
+              const SizedBox(height: 16),
+              AppField(
                   controller: _amount,
-                  keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'Amount (PKR)')),
-              TextField(
+                  hint: 'Amount (PKR)',
+                  icon: Icons.payments_outlined,
+                  keyboard: TextInputType.number),
+              const SizedBox(height: 12),
+              AppField(
                   controller: _reference,
-                  decoration: const InputDecoration(
-                      labelText: 'Bank transfer reference')),
-              TextField(
+                  hint: 'Bank transfer reference',
+                  icon: Icons.receipt_long_outlined),
+              const SizedBox(height: 12),
+              AppField(
                   controller: _sender,
-                  decoration:
-                      const InputDecoration(labelText: 'Sender name')),
-              const SizedBox(height: 10),
+                  hint: 'Sender name',
+                  icon: Icons.person_outline),
+              const SizedBox(height: 16),
               PrimaryButton(
                   label: 'Submit bank-transfer request',
                   onPressed: _busy ? () {} : () => _submit('bank_transfer')),
@@ -151,7 +157,9 @@ class _WalletState extends State<WalletScreen> {
               OutlinedButton(
                   onPressed: _busy ? null : () => _submit('safepay'),
                   child: const Text('Request Safepay card top-up')),
-              const Text(safepayBlockedReason),
+              const SizedBox(height: 8),
+              const Text(safepayBlockedReason,
+                  style: TextStyle(color: AppColors.textSecondary, height: 1.35)),
               const SizedBox(height: 20),
               const Text('Transactions',
                   style: TextStyle(fontWeight: FontWeight.w700)),

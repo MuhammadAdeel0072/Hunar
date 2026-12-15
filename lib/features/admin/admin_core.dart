@@ -1434,7 +1434,7 @@ class AdminLoadError extends StatelessWidget {
           message ??
               'This data could not be loaded from the server. '
                   'Check your connection and try again.',
-          if (error != null) describeLoadError(error!),
+          if (error != null) friendlyAdminError(error!),
         ].join('\n'),
         actionLabel: onRetry == null ? null : 'Retry',
         onAction: onRetry,

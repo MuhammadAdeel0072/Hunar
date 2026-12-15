@@ -363,7 +363,11 @@ final myProfileProvider = StreamProvider<Map<String, dynamic>?>((ref) {
 /// Admin role comes from a Firebase custom claim set by Cloud Functions, never from the client.
 final adminClaimsProvider = FutureProvider<Map<String, dynamic>?>((ref) async {
   if (!firebaseReady) return null;
-  final u = FirebaseAuth.instance.currentUser;
+  // Re-resolve on every account switch: cached claims from a previous
+  // Admin sign-in must never gate screens for a Worker/Customer token
+  // (that mismatch surfaced as Firestore permission-denied in Admin).
+  final u = ref.watch(authStateProvider).valueOrNull ??
+      FirebaseAuth.instance.currentUser;
   if (u == null) return null;
   final t = await u.getIdTokenResult(true);
   return t.claims;
