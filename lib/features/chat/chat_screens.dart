@@ -72,8 +72,16 @@ Future<void> openChat(BuildContext context, String otherUid,
   try {
     await LocalProfile.instance.syncWithFirestore();
     final ref = _db.collection('chats').doc(chatId);
-    final snap = await ref.get();
-    if (!snap.exists) {
+    // Never get() a possibly-missing chat doc: published rules read
+    // resource.data, which is null for a missing document, so the
+    // first chat between a pair was denied before it could be
+    // created. A participant-filtered query returns empty instead.
+    final existing = await _db
+        .collection('chats')
+        .where('participants', arrayContains: me)
+        .get();
+    final snap = existing.docs.where((d) => d.id == chatId).firstOrNull;
+    if (snap == null) {
       // Roles: from the booking when there is one (a worker opening
       // the chat first must not be recorded as the customer);
       // otherwise the other side is the worker (profile/offer entry).
@@ -112,7 +120,7 @@ Future<void> openChat(BuildContext context, String otherUid,
         'lastMessageAt': FieldValue.serverTimestamp(),
       });
     }
-    if (snap.exists && (requestId != null || bookingId != null)) {
+    if (snap != null && (requestId != null || bookingId != null)) {
       try {
         await ref.update({
           if (requestId != null) 'requestId': requestId,
@@ -120,9 +128,9 @@ Future<void> openChat(BuildContext context, String otherUid,
         });
       } catch (_) {}
     }
-    if (snap.exists) {
+    if (snap != null) {
       // Keep my name/photo entry current for the other side.
-      final photos = (snap.data()?['participantPhotos'] as Map?) ?? const {};
+      final photos = (snap.data()['participantPhotos'] as Map?) ?? const {};
       final mine = LocalProfile.instance.photoData ?? '';
       if (photos[me] != mine) {
         try {

@@ -9,6 +9,7 @@ import 'core/data/fcm_service.dart';
 import 'core/build_flags.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/notification_banner.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -114,5 +115,9 @@ class HunarApp extends ConsumerWidget {
         supportedLocales: const [Locale('en')],
         theme: buildTheme(),
         routerConfig: appRouter,
+        builder: (context, child) => NotificationBannerHost(
+          onOpen: (route) => appRouter.push(route),
+          child: child ?? const SizedBox.shrink(),
+        ),
       );
 }

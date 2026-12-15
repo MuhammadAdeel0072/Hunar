@@ -834,46 +834,19 @@ class MyRequestsScreen extends StatefulWidget {
 }
 
 class _MyRequestsScreenState extends State<MyRequestsScreen> {
-  static const _tabs = ['Open', 'Offers', 'Booked', 'Done'];
+  // "All" first: every request with its status chip, then the
+  // existing Open / Offers / Booked / Done filters.
+  static const _tabs = myRequestTabs;
   int _selectedTab = 0;
   int _retry = 0;
 
-  bool _matchesTab(Map<String, dynamic> request) {
+  Map<String, dynamic> _normalized(Map<String, dynamic> request) {
     final exp = request['expiresAt'];
-    final status = effectiveRequestStatus(
-        {...request, if (exp is Timestamp) 'expiresAt': exp.toDate()},
-        DateTime.now());
-    final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
-    switch (_selectedTab) {
-      case 1:
-        // Only still-open requests with offers: once booked/done, a
-        // request leaves the Offers tab for good (v5.1.7).
-        return const {'open', 'offered', 'offers', 'pending', 'waiting'}
-                .contains(status) &&
-            (offers > 0 || status == 'offered' || status == 'offers');
-      case 2:
-        return const {
-          'awaiting_acceptance',
-          'booked',
-          'accepted',
-          'confirmed',
-          'on_the_way',
-          'in_progress'
-        }.contains(status);
-      case 3:
-        return const {
-          'completed',
-          'done',
-          'disputed',
-          'declined',
-          'cancelled',
-          'expired'
-        }.contains(status);
-      default:
-        return const {'open', 'pending', 'waiting'}.contains(status) &&
-            offers == 0;
-    }
+    return {...request, if (exp is Timestamp) 'expiresAt': exp.toDate()};
   }
+
+  bool _matchesTab(Map<String, dynamic> request) => myRequestTabMatches(
+      _tabs[_selectedTab], _normalized(request), DateTime.now());
 
   @override
   Widget build(BuildContext context) {
@@ -980,7 +953,7 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                     color: AppColors.textSecondary,
                                   ),
                                 ),
-                                if (_selectedTab == 0) ...[
+                                if (_selectedTab <= 1) ...[
                                   const SizedBox(height: 12),
                                   OutlinedButton.icon(
                                     onPressed: () =>
@@ -1045,7 +1018,18 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                   ),
                                 ],
                               ),
-                              trailing: const Icon(Icons.chevron_right),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Chip(
+                                    label: Text(myRequestStatusLabel(
+                                        _normalized(request),
+                                        DateTime.now())),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  const Icon(Icons.chevron_right),
+                                ],
+                              ),
                               onTap: () {
                                 if (bookingId != null) {
                                   context.push('/booking/$bookingId');

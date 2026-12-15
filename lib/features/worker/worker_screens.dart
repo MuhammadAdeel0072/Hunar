@@ -21,6 +21,7 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
 import '../../core/widgets/notification_badge.dart';
+import '../../core/widgets/worker_section_badge.dart';
 import '../auth/auth_screens.dart' show authRepoProvider;
 
 export '../../core/widgets/actor_nav.dart' show WorkerNav;
@@ -1179,10 +1180,12 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
           actions: [
             TextButton(
                 onPressed: () => context.push('/worker/bids'),
-                child: const Text('My bids')),
+                child: const WorkerSectionBadge(
+                    section: 'bids', child: Text('My bids'))),
             OutlinedButton(
                 onPressed: () => context.push('/worker/wallet'),
-                child: const Text('Wallet')),
+                child: const WorkerSectionBadge(
+                    section: 'wallet', child: Text('Wallet'))),
           ]),
       body: me == null
           ? FriendlyEmpty(
@@ -1500,6 +1503,34 @@ class MyBidsScreen extends StatefulWidget {
 
 class _MyBidsState extends State<MyBidsScreen> {
   int _retry = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Opening My bids clears its badge.
+    markWorkerSectionSeen('bids');
+  }
+
+  /// Tell the customer the professional changed the price (e.g.
+  /// 1400 -> 1500) or answered their counter. Type new_offer so the
+  /// customer's banner/list tap deep-links straight to that
+  /// request's offers page in one tap.
+  Future<void> _notifyCustomerPrice(
+      Map<String, dynamic> o, String title, String body) async {
+    try {
+      final req =
+          await _db.collection('requests').doc('${o['requestId']}').get();
+      final customerId = req.data()?['customerId'] as String? ?? '';
+      await sendNotification(
+        userId: customerId,
+        type: 'new_offer',
+        title: title,
+        body: body,
+        requestId: '${o['requestId']}',
+        dedupeEvent: 'price-${o['price']}',
+      );
+    } catch (_) {}
+  }
   @override
   Widget build(BuildContext context) {
     final me = _uid;
@@ -1588,18 +1619,30 @@ class _MyBidsState extends State<MyBidsScreen> {
                                       label: const Text('Chat')),
                                 if (o['status'] == 'countered') ...[
                                   FilledButton(
-                                      onPressed: () => d.reference.update({
-                                            'price': o['counterPrice'],
-                                            'counterAccepted': true,
-                                            'status': 'pending',
-                                          }),
+                                      onPressed: () async {
+                                        await d.reference.update({
+                                          'price': o['counterPrice'],
+                                          'counterAccepted': true,
+                                          'status': 'pending',
+                                        });
+                                        await _notifyCustomerPrice(
+                                            {...o, 'price': o['counterPrice']},
+                                            'Professional accepted your counter-offer',
+                                            '${o['category'] ?? ''} • ${pkr((o['counterPrice'] as num?) ?? 0)}');
+                                      },
                                       child: const Text('Accept counter')),
                                   OutlinedButton(
-                                      onPressed: () => d.reference.update({
-                                            'counterPrice': null,
-                                            'counterAccepted': false,
-                                            'status': 'pending',
-                                          }),
+                                      onPressed: () async {
+                                        await d.reference.update({
+                                          'counterPrice': null,
+                                          'counterAccepted': false,
+                                          'status': 'pending',
+                                        });
+                                        await _notifyCustomerPrice(
+                                            o,
+                                            'Professional kept their offer price',
+                                            '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)}');
+                                      },
                                       child: const Text('Reject counter')),
                                 ],
                                 if (active) ...[
@@ -1639,11 +1682,19 @@ class _MyBidsState extends State<MyBidsScreen> {
                                             PriceStepperField.parse(ctrl.text);
                                         if (ok == true && v != null && v > 0) {
                                           try {
+                                            final oldPrice =
+                                                (o['price'] as num?)?.toInt();
                                             await d.reference.update({
                                               'price': v,
                                               'counterAccepted': false,
                                               'status': 'pending',
                                             });
+                                            if (oldPrice != v) {
+                                              await _notifyCustomerPrice(
+                                                  {...o, 'price': v},
+                                                  'Professional updated offer price',
+                                                  '${o['category'] ?? ''} • ${oldPrice == null ? '' : '${pkr(oldPrice)} → '}${pkr(v)}');
+                                            }
                                             if (context.mounted) {
                                               _snack(context, 'Bid updated.');
                                             }

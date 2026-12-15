@@ -169,8 +169,8 @@ String chatErrorMessage(Object error) {
                       : 'unknown');
   final body = switch (code) {
     'permission-denied' =>
-      'The chat server refused permission. Firestore rules may not '
-          'be deployed yet (see the guide).',
+      'Chat could not be opened for this offer. Refresh the offers '
+          'and try again; if it continues, the offer may have closed.',
     'unavailable' ||
     'network-request-failed' =>
       'No internet connection. Check your connection and try again.',
@@ -184,7 +184,7 @@ String chatErrorMessage(Object error) {
       'File upload failed. Storage may not be set up yet.',
     _ => 'Something went wrong in chat. Please try again.',
   };
-  return '$body\nCode: $code';
+  return body;
 }
 
 /// Last-message preview for inbox (media gets a labelled preview).
