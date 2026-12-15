@@ -225,7 +225,8 @@ class AuthRepository {
       if (e.code != 'provider-already-linked') rethrow;
     }
     final profileOutcome =
-        await createOrQueueProfile(name: d.name, role: d.role, trade: d.trade);
+        await createOrQueueProfile(
+            name: d.name, role: d.role, trade: d.trade, phone: d.phone);
     // Optional e-mail on the mobile path: mail the verification link
     // now that the account and profile exist. Any failure is reported,
     // never fatal — the account works fully with the mobile number.
@@ -268,9 +269,10 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    String? phone,
   }) async {
-    final outcome =
-        await _createProfileOnce(name: name, role: role, trade: trade);
+    final outcome = await _createProfileOnce(
+        name: name, role: role, trade: trade, phone: phone);
     return outcome == ProfileCreateOutcome.created;
   }
 
@@ -282,10 +284,11 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    String? phone,
   }) async {
     try {
-      final outcome =
-          await _createProfileOnce(name: name, role: role, trade: trade);
+      final outcome = await _createProfileOnce(
+          name: name, role: role, trade: trade, phone: phone);
       lastProfileErrorCode = null;
       if (outcome != ProfileCreateOutcome.queued) {
         await _pending.clear();
@@ -300,6 +303,7 @@ class AuthRepository {
             name: name,
             role: role,
             trade: trade,
+            phone: phone,
             errorCode: lastProfileErrorCode));
       }
       return ProfileCreateOutcome.queued;
@@ -317,7 +321,10 @@ class AuthRepository {
       return false;
     }
     final outcome = await createOrQueueProfile(
-        name: pending.name, role: pending.role, trade: pending.trade);
+        name: pending.name,
+        role: pending.role,
+        trade: pending.trade,
+        phone: pending.phone);
     return outcome != ProfileCreateOutcome.queued;
   }
 
@@ -325,18 +332,35 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    String? phone,
   }) async {
     final uid = _emailService.uid!;
     // Fresh token first: rules read email_verified / phone_number
     // claims, which are stale right after a verification link tap.
     await _emailService.refreshIdToken();
     try {
-      return await _writeProfile(uid, name: name, role: role, trade: trade);
+      return await _writeProfile(uid,
+          name: name, role: role, trade: trade, phone: phone);
     } catch (e) {
       if (errorCodeOf(e) != 'permission-denied') rethrow;
       await _emailService.refreshIdToken();
-      return _writeProfile(uid, name: name, role: role, trade: trade);
+      return _writeProfile(uid,
+          name: name, role: role, trade: trade, phone: phone);
     }
+  }
+
+  /// Same e-mail, both roles: an existing customer can add the worker
+  /// role (and vice versa) on the SAME account after signing in.
+  /// Rules allow roles to only ever gain a public role.
+  Future<void> addRoleToCurrentAccount({
+    required String role,
+    String? trade,
+    String? phone,
+  }) async {
+    final profile = await fetchMyProfile();
+    final name = (profile?['name'] as String?) ?? '';
+    await createOrQueueProfile(
+        name: name, role: role, trade: trade, phone: phone);
   }
 
   Future<ProfileCreateOutcome> _writeProfile(
@@ -344,9 +368,25 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    String? phone,
   }) async {
     final existing = await _profiles.fetchUser(uid);
     if (existing != null) {
+      // Dual role + worker phone: gain the role if missing and fill
+      // an empty private mobile; never overwrite a stored number.
+      final roles = ((existing['roles'] as List?) ?? const [])
+          .map((e) => '$e')
+          .toList();
+      final entered = (phone ?? '').trim();
+      final updates = <String, dynamic>{
+        if (!roles.contains(role)) 'roles': [...roles, role],
+        if (entered.isNotEmpty &&
+            ((existing['mobile'] as String?) ?? '').trim().isEmpty)
+          'mobile': PhoneNumbers.isValid(entered)
+              ? PhoneNumbers.toE164(entered)
+              : entered,
+      };
+      if (updates.isNotEmpty) await _profiles.updateUser(uid, updates);
       // Repair an incomplete document (e.g. a partial merge-write
       // from an older build) instead of treating it as a finished
       // profile: fill only the missing name/roles/status/createdAt.
@@ -360,17 +400,25 @@ class AuthRepository {
     }
     final email = _emailService.realAccountEmail;
     final emailVerified = email != null && _emailService.accountEmailVerified;
-    final phone = _emailService.accountPhone;
+    final verifiedPhone = _emailService.accountPhone;
+    final enteredPhone = (phone ?? '').trim();
     await _profiles.createUser(uid, {
       'name': name,
-      'mobile': phone ?? '',
+      // Worker sign-up phone is mandatory and saved privately here,
+      // so the worker profile does not ask for it again.
+      'mobile': verifiedPhone ??
+          (enteredPhone.isEmpty
+              ? ''
+              : PhoneNumbers.isValid(enteredPhone)
+                  ? PhoneNumbers.toE164(enteredPhone)
+                  : enteredPhone),
       if (email != null && emailVerified) 'email': email,
       if (email != null && !emailVerified) 'pendingEmail': email,
       'emailVerified': emailVerified,
-      'phoneVerified': phone != null,
+      'phoneVerified': verifiedPhone != null,
       'authMethods': [
         if (emailVerified) 'email',
-        if (phone != null) 'phone',
+        if (verifiedPhone != null) 'phone',
       ],
       'language': 'en',
       'roles': [role],

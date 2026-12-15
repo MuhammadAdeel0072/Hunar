@@ -20,6 +20,7 @@ class CompleteProfileScreen extends ConsumerStatefulWidget {
 class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
+  final _phone = TextEditingController();
   int _role = 0; // 0 customer, 1 worker
   String? _trade;
   bool _busy = false;
@@ -38,6 +39,7 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
         _name.text = pending.name;
         _role = pending.role == 'worker' ? 1 : 0;
         _trade = pending.trade;
+        _phone.text = pending.phone ?? '';
       });
     });
   }
@@ -53,7 +55,8 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
       final outcome = await repo.createOrQueueProfile(
           name: _name.text.trim(),
           role: _worker ? 'worker' : 'customer',
-          trade: _trade);
+          trade: _trade,
+          phone: _phone.text.trim());
       if (!mounted) return;
       if (outcome == ProfileCreateOutcome.queued) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -132,6 +135,17 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
                     ],
                   ),
                   if (_worker) ...[
+                    const SizedBox(height: 16),
+                    const Text('Mobile Number (required)',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    AppField(
+                        controller: _phone,
+                        hint: '03XX XXXXXXX',
+                        phone: true,
+                        autofillHints: const [AutofillHints.telephoneNumber],
+                        validator: AuthValidators.requiredPhone),
                     const SizedBox(height: 16),
                     const Text('Select Your Main Profession',
                         style: TextStyle(

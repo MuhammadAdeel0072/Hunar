@@ -131,12 +131,19 @@ final connectionStatusProvider = FutureProvider<ConnectionStatus>((ref) {
 /// flips the toggle after approval. Available workers rank first, then
 /// nearest, then best rated. Category matching ignores case and stray
 /// spaces so an admin-typed category still matches the worker's trade.
+/// Discovery radius: only professionals within 10 km of the
+/// customer's location are shown (owner decision 2026-12-15).
+const discoveryRadiusKm = 10.0;
+
 List<Worker> filterWorkers(
   List<Worker> all, {
   required String category,
   LocationPoint? loc,
 }) =>
-    searchWorkers(all, category: category, loc: loc);
+    searchWorkers(all,
+        category: category,
+        loc: loc,
+        maxDistanceKm: loc == null ? null : discoveryRadiusKm);
 
 /// Phase 4 discovery search/filter (FR-CUST-004/005, FR-MAP-004).
 /// Pure and client-side over the bounded approved-workers stream: no
@@ -183,17 +190,21 @@ List<Worker> searchWorkers(
           ? null
           : Geolocator.distanceBetween(loc.lat, loc.lng, w.lat, w.lng) / 1000;
     }
-    // Worker's service radius must contain the point; optional customer
-    // distance cap applies on top. Unknown distance stays listed.
+    // Worker's service radius must contain the point; the customer
+    // 10 km cap applies on top. With a cap set, a worker with no
+    // known base point cannot be proven inside it, so is excluded.
     list.removeWhere((w) =>
-        w.distanceKm != null &&
-        (w.distanceKm! > w.radiusKm ||
-            (maxDistanceKm != null && w.distanceKm! > maxDistanceKm)));
+        (maxDistanceKm != null &&
+            (w.distanceKm == null || w.distanceKm! > maxDistanceKm)) ||
+        (w.distanceKm != null && w.distanceKm! > w.radiusKm));
   }
   list.sort((a, b) {
+    // With a location, nearest first; availability/rating break ties.
+    if (loc != null) {
+      final byDistance = (a.distanceKm ?? 999).compareTo(b.distanceKm ?? 999);
+      if (byDistance != 0) return byDistance;
+    }
     if (a.available != b.available) return a.available ? -1 : 1;
-    final byDistance = (a.distanceKm ?? 999).compareTo(b.distanceKm ?? 999);
-    if (byDistance != 0) return byDistance;
     return b.rating.compareTo(a.rating);
   });
   return list;

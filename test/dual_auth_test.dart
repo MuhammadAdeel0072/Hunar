@@ -551,6 +551,8 @@ void main() {
       final fields = find.byType(TextFormField);
       await tester.enterText(fields.at(0), 'Test Worker');
       await tester.enterText(fields.at(1), 'worker@example.com');
+      // Worker phone is mandatory at sign-up.
+      await tester.enterText(fields.at(2), '0300 1234567');
       await tester.enterText(fields.at(3), 'secret123');
       await tester.enterText(fields.at(4), 'secret123');
       // Profession dropdown

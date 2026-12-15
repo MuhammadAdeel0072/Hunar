@@ -200,7 +200,12 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(
           path: '/login',
           builder: (_, state) =>
-              LoginScreen(initialPhone: state.extra as String? ?? '')),
+              LoginScreen(
+                  initialPhone:
+                      state.extra is String ? state.extra as String : '',
+                  args: state.extra is LoginArgs
+                      ? state.extra as LoginArgs
+                      : null)),
       GoRoute(
           path: '/forgot-password',
           builder: (_, __) => const ForgotPasswordScreen()),
@@ -276,6 +281,9 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(path: '/worker/wallet', builder: (_, __) => const WalletScreen()),
       GoRoute(
           path: '/worker/jobs', builder: (_, __) => const WorkerJobsScreen()),
+      GoRoute(
+          path: '/worker/history',
+          builder: (_, __) => const WorkerJobsScreen(historyOnly: true)),
       // Shared screens mounted inside the Worker section so their
       // navigation never resolves to Customer Home/Profile.
       GoRoute(

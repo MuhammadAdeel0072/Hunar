@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
+import '../../core/data/category_icons.dart';
 import '../../core/data/booking_logic.dart';
 import '../../core/data/dispute_logic.dart';
 import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
@@ -16,7 +17,7 @@ import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
-import '../chat/chat_screens.dart' show openChat;
+import '../chat/chat_screens.dart' show openChat, openChatWithWorker;
 import '../profile/profile_extras.dart' show FavouriteButton;
 
 export '../chat/chat_screens.dart'
@@ -309,7 +310,7 @@ class _RealProfileActions extends ConsumerWidget {
                       label: 'Chat',
                       icon: Icons.chat_bubble_outline,
                       onPressed: () =>
-                          openChat(context, workerId, otherName: name))),
+                          openChatWithWorker(context, workerId, otherName: name))),
               const SizedBox(width: 10),
               Expanded(
                   flex: 2,
@@ -1505,7 +1506,7 @@ class AllCategoriesScreen extends ConsumerWidget {
                         child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              const Icon(Icons.handyman_outlined,
+                              Icon(categoryIcon(name),
                                   size: 34, color: AppColors.primary),
                               const SizedBox(height: 8),
                               Text(name,

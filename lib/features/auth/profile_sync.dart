@@ -81,6 +81,7 @@ class PendingProfile {
     required this.name,
     required this.role,
     this.trade,
+    this.phone,
     this.errorCode,
   });
 
@@ -88,6 +89,7 @@ class PendingProfile {
   final String name;
   final String role; // customer | worker
   final String? trade;
+  final String? phone;
   final String? errorCode;
 
   Map<String, dynamic> toJson() => {
@@ -95,6 +97,7 @@ class PendingProfile {
         'name': name,
         'role': role,
         if (trade != null) 'trade': trade,
+        if (phone != null) 'phone': phone,
         if (errorCode != null) 'errorCode': errorCode,
       };
 
@@ -108,6 +111,7 @@ class PendingProfile {
       name: name,
       role: role,
       trade: j['trade'] as String?,
+      phone: j['phone'] as String?,
       errorCode: j['errorCode'] as String?,
     );
   }

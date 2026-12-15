@@ -140,6 +140,61 @@ Future<void> openChat(BuildContext context, String otherUid,
   }
 }
 
+
+/// Chat entry from a professional profile / map card. Chat is
+/// bid/booking-scoped (FR-CHAT-001), so resolve an existing booking
+/// or bid between the two users first; with neither, guide the
+/// customer to send a request instead of a dead-end error.
+Future<void> openChatWithWorker(BuildContext context, String workerUid,
+    {String otherName = ''}) async {
+  final me = _uid;
+  if (!firebaseReady || me == null) {
+    await openChat(context, workerUid, otherName: otherName);
+    return;
+  }
+  try {
+    final bookings = await _db
+        .collection('bookings')
+        .where('customerId', isEqualTo: me)
+        .where('workerId', isEqualTo: workerUid)
+        .limit(5)
+        .get()
+        .timeout(const Duration(seconds: 6));
+    if (bookings.docs.isNotEmpty) {
+      if (context.mounted) {
+        await openChat(context, workerUid,
+            otherName: otherName, bookingId: bookings.docs.first.id);
+      }
+      return;
+    }
+    final offers = await _db
+        .collection('offers')
+        .where('workerId', isEqualTo: workerUid)
+        .limit(20)
+        .get()
+        .timeout(const Duration(seconds: 6));
+    for (final offer in offers.docs) {
+      final requestId = offer.data()['requestId'] as String?;
+      if (requestId == null) continue;
+      final req = await _db.collection('requests').doc(requestId).get();
+      if (req.data()?['customerId'] == me) {
+        if (context.mounted) {
+          await openChat(context, workerUid,
+              otherName: otherName, requestId: requestId);
+        }
+        return;
+      }
+    }
+  } catch (e) {
+    logLoadError('openChatWithWorker', e);
+  }
+  if (context.mounted) {
+    _snack(context,
+        'Chat opens after this professional bids on your request. '
+        'Tap "Request this worker" to start.');
+  }
+}
+
 // ---------------------------------------------------------------- inbox
 
 class _InboxRow {

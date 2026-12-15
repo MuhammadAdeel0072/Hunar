@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pinput/pinput.dart';
 import '../../core/data/categories.dart';
+import '../../core/data/category_icons.dart';
 import '../../core/data/journey_logic.dart' show profileNeedsRepair;
 import '../../core/actor_navigation.dart';
 import '../../core/data/providers.dart';
@@ -177,7 +178,7 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Stack(children: [
                 category.asset.isEmpty
-                    ? const Icon(Icons.handyman_outlined,
+                    ? Icon(categoryIcon(category.name),
                         size: 60, color: AppColors.primary)
                     : Image.asset(category.asset, width: 60, height: 60),
                 if (selected)
@@ -374,12 +375,24 @@ class _SignupState extends State<SignupScreen> {
       } on FirebaseAuthException catch (e) {
         if (!mounted) return;
         setState(() => _loading = false);
+        if (e.code == 'email-already-in-use') {
+          // Same e-mail can hold BOTH roles: sign in to the existing
+          // account and the other role is added to it.
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('This email already has an account. '
+                  'Sign in and the ${_worker ? 'Worker' : 'Customer'} '
+                  'role will be added to the same account.')));
+          context.go('/login',
+              extra: LoginArgs(
+                  email: data.email ?? '',
+                  addRole: widget.role,
+                  phone: data.phone,
+                  trade: data.trade));
+          return;
+        }
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content:
                 Text('${mapEmailError(e.code, e.message)}\nCode: ${e.code}')));
-        if (e.code == 'email-already-in-use') {
-          context.go('/login', extra: data.email);
-        }
       } catch (e) {
         if (!mounted) return;
         setState(() => _loading = false);
@@ -477,9 +490,13 @@ class _SignupState extends State<SignupScreen> {
                           style: TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 13)),
                       const SizedBox(height: 6),
-                      const Text(
-                          'We will mail you a verification link. '
-                          'Mobile number is optional contact info only.',
+                      Text(
+                          _worker
+                              ? 'We will mail you a verification link. '
+                                  'Mobile number is required for workers '
+                                  'and is kept private.'
+                              : 'We will mail you a verification link. '
+                                  'Mobile number is optional contact info only.',
                           style: TextStyle(
                               fontSize: 12, color: AppColors.textSecondary)),
                       const SizedBox(height: 16),
@@ -509,8 +526,11 @@ class _SignupState extends State<SignupScreen> {
                           ],
                           validator: AuthValidators.email),
                       const SizedBox(height: 12),
-                      const Text('Mobile Number (optional)',
-                          style: TextStyle(
+                      Text(
+                          _worker
+                              ? 'Mobile Number (required)'
+                              : 'Mobile Number (optional)',
+                          style: const TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 13)),
                       const SizedBox(height: 6),
                       AppField(
@@ -522,7 +542,9 @@ class _SignupState extends State<SignupScreen> {
                             FilteringTextInputFormatter.allow(
                                 RegExp(r'[0-9+\s\-()]'))
                           ],
-                          validator: AuthValidators.optionalPhone),
+                          validator: _worker
+                              ? AuthValidators.requiredPhone
+                              : AuthValidators.optionalPhone),
                       const SizedBox(height: 12),
                       const Text('Password',
                           style: TextStyle(
@@ -535,9 +557,9 @@ class _SignupState extends State<SignupScreen> {
                           password: true,
                           autofillHints: const [AutofillHints.newPassword],
                           onChanged: (_) {
-                            if (_confirmPass.text.isNotEmpty) {
-                              _form.currentState?.validate();
-                            }
+                            // Live revalidation: the error clears as
+                            // soon as the password is corrected.
+                            _form.currentState?.validate();
                           },
                           validator: (v) => AuthValidators.newPassword(v,
                               email: _email.text, name: _name.text)),
@@ -762,11 +784,23 @@ class _OtpState extends ConsumerState<OtpScreen> {
 }
 
 /// SCR-012 Login — e-mail + password only (Phase 2).
+/// Login route arguments, incl. adding the other role to an
+/// existing account with the same e-mail.
+class LoginArgs {
+  const LoginArgs(
+      {this.email = '', this.addRole, this.phone, this.trade});
+  final String email;
+  final String? addRole; // customer | worker
+  final String? phone;
+  final String? trade;
+}
+
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key, this.initialPhone = ''});
+  const LoginScreen({super.key, this.initialPhone = '', this.args});
 
   /// Prefilled identifier (mobile number or e-mail) from other flows.
   final String initialPhone;
+  final LoginArgs? args;
   @override
   ConsumerState<LoginScreen> createState() => _LoginState();
 }
@@ -790,6 +824,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     if (widget.initialPhone.contains('@')) _id.text = widget.initialPhone;
+    if ((widget.args?.email ?? '').isNotEmpty) _id.text = widget.args!.email;
   }
 
   Future<void> _login() async {
@@ -844,6 +879,26 @@ class _LoginState extends ConsumerState<LoginScreen> {
         } else {
           context.go('/complete-profile');
         }
+        return;
+      }
+      // Same e-mail, both roles: add the requested role to this
+      // account, then land in that actor's home.
+      final addRole = widget.args?.addRole;
+      if (addRole != null && profile != null) {
+        final existingRoles =
+            ((profile['roles'] as List?) ?? const []).map((e) => '$e');
+        if (!existingRoles.contains(addRole)) {
+          await repo.addRoleToCurrentAccount(
+              role: addRole,
+              trade: widget.args?.trade,
+              phone: widget.args?.phone);
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(
+                  '${addRole == 'worker' ? 'Worker' : 'Customer'} role '
+                  'added to your account.')));
+        }
+        context.go(addRole == 'worker' ? '/worker/profile' : '/home');
         return;
       }
       // Workers land on their dashboard; everyone else on customer home.

@@ -937,12 +937,15 @@ service cloud.firestore {
         && request.resource.data.get('senderId', '') == request.auth.uid
         && request.resource.data.get('userId', '') is string
         && request.resource.data.get('userId', '') != ''
-        && request.resource.data.get('userId', '') != request.auth.uid
+        // Self-notification is allowed ONLY for the client-side
+        // 15-minute no-offer prompt on the customer's own request.
+        && (request.resource.data.get('userId', '') != request.auth.uid
+            || request.resource.data.get('type', '') == 'request_no_offers')
         && request.resource.data.get('type', '') in [
              'new_request', 'new_offer', 'offer_countered',
              'offer_accepted', 'booking_update', 'announcement',
              'chat_message', 'dispute_update', 'wallet_update',
-             'support_update', 'verification_update']
+             'support_update', 'verification_update', 'request_no_offers']
         && request.resource.data.get('title', '') is string
         && request.resource.data.get('title', '').size() <= 120
         && request.resource.data.get('body', '') is string

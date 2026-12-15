@@ -1029,16 +1029,26 @@ class AdminNav extends StatelessWidget {
           '/admin/support',
           '/admin/more'
         ][i]),
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
               icon: Icon(Icons.grid_view), label: 'Dashboard'),
           NavigationDestination(
-              icon: Icon(Icons.how_to_reg_outlined), label: 'Approvals'),
-          NavigationDestination(
+              icon: StreamBuilder<int>(
+                  stream: pendingWorkerApprovalsCount(),
+                  builder: (_, snap) {
+                    final count = snap.data ?? 0;
+                    return Badge(
+                        isLabelVisible: count > 0,
+                        label: Text('$count'),
+                        child: const Icon(Icons.how_to_reg_outlined));
+                  }),
+              label: 'Approvals'),
+          const NavigationDestination(
               icon: Icon(Icons.payments_outlined), label: 'Payments'),
-          NavigationDestination(
+          const NavigationDestination(
               icon: Icon(Icons.support_agent), label: 'Support'),
-          NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
+          const NavigationDestination(
+              icon: Icon(Icons.more_horiz), label: 'More'),
         ],
       );
 }
@@ -1379,6 +1389,18 @@ class AdminBackendUnavailable extends StatelessWidget {
 }
 
 /// Module list tile used on Dashboard quick actions and More.
+/// Live count of new workers waiting for approval (under_review),
+/// shown as a 1, 2, 3... badge so Admin sees new workers at a glance.
+Stream<int> pendingWorkerApprovalsCount() {
+  if (!adminBackendReady) return Stream.value(0);
+  return FirebaseFirestore.instance
+      .collection('workers')
+      .where('status', isEqualTo: 'under_review')
+      .limit(99)
+      .snapshots()
+      .map((s) => s.docs.length);
+}
+
 class AdminModuleTile extends StatelessWidget {
   const AdminModuleTile(
       {super.key,
@@ -1386,12 +1408,16 @@ class AdminModuleTile extends StatelessWidget {
       required this.title,
       this.subtitle,
       required this.route,
-      this.superOnly = false});
+      this.superOnly = false,
+      this.badgeCount});
   final IconData icon;
   final String title;
   final String? subtitle;
   final String route;
   final bool superOnly;
+
+  /// Live badge (e.g. new workers); null = no badge stream.
+  final Stream<int>? badgeCount;
   @override
   Widget build(BuildContext context) => Card(
         child: ListTile(
@@ -1400,7 +1426,19 @@ class AdminModuleTile extends StatelessWidget {
           subtitle: subtitle == null
               ? (superOnly ? const Text('SuperAdmin only') : null)
               : Text(subtitle!),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: badgeCount == null
+            ? const Icon(Icons.chevron_right)
+            : StreamBuilder<int>(
+                stream: badgeCount,
+                builder: (_, snap) {
+                  final count = snap.data ?? 0;
+                  return Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (count > 0)
+                      Badge(label: Text('$count')),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.chevron_right),
+                  ]);
+                }),
           onTap: () => context.push(route),
         ),
       );
