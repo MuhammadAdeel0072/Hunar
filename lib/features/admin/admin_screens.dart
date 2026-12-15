@@ -611,6 +611,21 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           if (m['ratingAvg'] != null)
             _detail(Icons.star_outline, 'Rating',
                 '${adminNum(m, 'ratingAvg')} (${adminNum(m, 'reviewCount').toInt()} reviews)'),
+          _detail(Icons.notes_outlined, 'About work',
+              adminStr(m, 'bio').isEmpty ? 'Not added yet' : adminStr(m, 'bio')),
+          if (adminStr(m, 'bio').trim().length < 20)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 4),
+              child: Text(
+                  'Cannot approve yet: About your work description is '
+                  '${adminStr(m, 'bio').trim().length} of 20 characters. '
+                  'Tap Request info — the worker adds it in Worker '
+                  'Profile, About your work field.',
+                  style: const TextStyle(
+                      color: AppColors.danger,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600)),
+            ),
           AdminWorkerFeeLine(worker: m),
           AdminContactLine(uid: '${m['id']}'),
           const SizedBox(height: 16),
