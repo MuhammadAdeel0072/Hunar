@@ -61,7 +61,13 @@ class AdminSession {
 
   static void lock() {
     locked = true;
+    _lastActivity = null;
   }
+
+  /// Leaving Admin for the customer view ends the Admin session:
+  /// returning to /admin requires Admin login (password) again,
+  /// even though the Firebase account stays signed in as customer.
+  static void leaveToCustomerView() => lock();
 
   static void signOutReset() {
     lock();
@@ -748,14 +754,6 @@ Future<bool> stepUp(BuildContext context) async {
 /// rules/custom claims remain the authority on every write.
 Future<bool> ensureStepUp(BuildContext context) => stepUp(context);
 
-/// Opens Admin mode for an already claim-verified session.
-Future<bool> unlockAdmin(BuildContext context) async {
-  if (!await stepUp(context) || !context.mounted) return false;
-  AdminSession.markUnlocked();
-  await auditAdmin('admin_mode_open');
-  return true;
-}
-
 Future<String?> promptReason(BuildContext context,
     {required String title,
     String hint = 'Enter a reason (the user will see this)',
@@ -986,15 +984,16 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
                 child: PrimaryButton(
                     label: 'Sign in again',
                     trailing: Icons.lock_open_outlined,
-                    onPressed: () async {
-                      if (await unlockAdmin(context) && mounted) {
-                        setState(() {});
-                      }
-                    }),
+                    // Re-entry always requires the Admin password;
+                    // verified claims alone never reopen Admin mode.
+                    onPressed: () => context.go('/admin-login')),
               ),
               const SizedBox(height: 10),
               TextButton(
-                  onPressed: () => context.go('/home'),
+                  onPressed: () {
+                    AdminSession.leaveToCustomerView();
+                    context.go('/home');
+                  },
                   child: const Text('Back to app')),
             ]),
           ),
