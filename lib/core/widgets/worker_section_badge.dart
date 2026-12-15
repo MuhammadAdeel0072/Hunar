@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +26,7 @@ class WorkerSectionBadge extends StatefulWidget {
 class _WorkerSectionBadgeState extends State<WorkerSectionBadge> {
   DateTime? _seenAt;
   bool _loaded = false;
+  StreamSubscription<User?>? _authSub;
 
   String? get _uid =>
       firebaseReady ? FirebaseAuth.instance.currentUser?.uid : null;
@@ -31,13 +34,42 @@ class _WorkerSectionBadgeState extends State<WorkerSectionBadge> {
   @override
   void initState() {
     super.initState();
+    // Opening My bids/Wallet marks seen and bumps the revision;
+    // this badge sits on the Requests page behind it, so it must
+    // reload its stamp or the count never clears.
+    WorkerBadgeSeen.revision.addListener(_load);
+    if (firebaseReady) {
+      _authSub =
+          FirebaseAuth.instance.authStateChanges().listen((_) => _load());
+    }
     _load();
+  }
+
+  @override
+  void dispose() {
+    WorkerBadgeSeen.revision.removeListener(_load);
+    _authSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
     final uid = _uid;
-    if (uid == null) return;
-    final seen = await WorkerBadgeSeen.seenAt(widget.section, uid);
+    if (uid == null) {
+      if (mounted) {
+        setState(() {
+          _seenAt = null;
+          _loaded = false;
+        });
+      }
+      return;
+    }
+    var seen = await WorkerBadgeSeen.seenAt(widget.section, uid);
+    if (seen == null) {
+      // First run: baseline to now so old history already visible
+      // in the list does not inflate the badge (phantom counts).
+      await WorkerBadgeSeen.markSeen(widget.section, uid);
+      seen = await WorkerBadgeSeen.seenAt(widget.section, uid);
+    }
     if (mounted) {
       setState(() {
         _seenAt = seen;
@@ -71,25 +103,14 @@ class _WorkerSectionBadgeState extends State<WorkerSectionBadge> {
     }
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: db
-          .collection('walletFundingRequests')
+          .collection('walletTransactions')
           .where('workerId', isEqualTo: uid)
           .limit(50)
           .snapshots(),
-      builder: (_, funding) =>
-          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: db
-            .collection('walletTransactions')
-            .where('workerId', isEqualTo: uid)
-            .limit(50)
-            .snapshots(),
-        builder: (_, ledger) => _badged(walletEventCount(
-          funding.hasData
-              ? funding.data!.docs.map((d) => d.data())
-              : const [],
-          ledger.hasData ? ledger.data!.docs.map((d) => d.data()) : const [],
-          _seenAt,
-        )),
-      ),
+      builder: (_, ledger) => _badged(walletEventCount(
+        ledger.hasData ? ledger.data!.docs.map((d) => d.data()) : const [],
+        _seenAt,
+      )),
     );
   }
 }

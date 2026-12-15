@@ -18,22 +18,28 @@ void main() {
       {'status': 'pending', 'updatedAt': after()},
     ];
     expect(bidFeedbackCount(offers, seen), 2);
-    // First run: existing feedback counts once.
-    expect(bidFeedbackCount(offers, null), 3);
+    // First run: old history must NOT inflate (phantom badge 3
+    // with one visible record).
+    expect(bidFeedbackCount(offers, null), 0);
   });
 
-  test('wallet badge counts decided top-ups and new ledger', () {
-    final funding = [
-      {'status': 'approved', 'reviewedAt': after()},
-      {'status': 'rejected', 'reviewedAt': before()},
-      {'status': 'pending', 'createdAt': after()},
-    ];
+  test('wallet badge counts visible ledger only, no double count', () {
+    // One approved top-up = funding doc + ledger entry, but only
+    // the ledger record is visible in Wallet, so badge = 1.
     final ledger = [
-      {'createdAt': after()},
-      {'createdAt': before()},
+      {'createdAt': after(), 'type': 'bank_topup'},
+      {'createdAt': before(), 'type': 'registration_fee'},
     ];
-    expect(walletEventCount(funding, ledger, seen), 2);
-    expect(walletEventCount(funding, ledger, null), 2);
+    expect(walletEventCount(ledger, seen), 1);
+    // First run: old history counts zero (phantom badge 6).
+    expect(walletEventCount(ledger, null), 0);
+  });
+
+  test('markSeen bumps revision so on-screen badge clears', () async {
+    SharedPreferences.setMockInitialValues({});
+    final beforeRev = WorkerBadgeSeen.revision.value;
+    await WorkerBadgeSeen.markSeen('bids', 'u1');
+    expect(WorkerBadgeSeen.revision.value, greaterThan(beforeRev));
   });
 
   test('badge label caps at 9+', () {
