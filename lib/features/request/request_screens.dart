@@ -7,6 +7,7 @@ import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart';
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
+import '../../core/data/request_options.dart';
 import '../../core/data/request_age.dart';
 import 'dart:async';
 import '../../core/models/models.dart';
@@ -174,19 +175,16 @@ class CreateRequestScreen extends ConsumerStatefulWidget {
 
 class _CreateState extends ConsumerState<CreateRequestScreen> {
   final _desc = TextEditingController();
-  String _sub = 'General work';
+  String _sub = '';
   DateTime? _when;
-  static const _subs = [
-    'General work',
-    'Repair',
-    'Installation',
-    'Maintenance',
-    'Urgent / today'
-  ];
   @override
   Widget build(BuildContext context) {
     final rawCat = ref.watch(selectedCategoryProvider);
     final cat = rawCat == 'All' ? 'Electrician' : rawCat;
+    // Options belong to the chosen trade (Cook != Painter); a pick
+    // from a previous category never carries over.
+    final subs = requestOptionsForCategory(cat);
+    final sub = effectiveRequestOption(cat, _sub);
     final loc = ref.watch(selectedLocationProvider);
     return Scaffold(
       appBar: AppBar(
@@ -219,10 +217,10 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
         Padding(
             padding: const EdgeInsets.all(16),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final s in _subs)
+              for (final s in subs)
                 SelectChip(
                     label: s,
-                    selected: _sub == s,
+                    selected: sub == s,
                     onTap: () => setState(() => _sub = s)),
             ])),
         const Padding(
@@ -290,7 +288,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
                     .read(requestDraftProvider)
                     .copyWith(
                         category: cat,
-                        subService: _sub,
+                        subService: sub,
                         description: _desc.text.trim(),
                         location: loc,
                         scheduledAt: _when);
