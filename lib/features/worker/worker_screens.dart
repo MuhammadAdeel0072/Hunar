@@ -7,11 +7,15 @@ import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart'
     show feeStatusInfo, offerDocShape, statusLabel, workerOffersCategory;
 import '../../core/data/notifications.dart';
-import '../../core/data/providers.dart' show categoriesProvider, firebaseReady;
+import '../../core/data/providers.dart' show adminClaimsProvider, categoriesProvider, firebaseReady;
 import 'profile_completeness.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../core/widgets/actor_nav.dart';
+import '../auth/auth_screens.dart' show authRepoProvider;
+
+export '../../core/widgets/actor_nav.dart' show WorkerNav;
 import '../chat/chat_screens.dart' show openChat;
 import '../../core/profile_photo.dart' show PhotoAvatar;
 
@@ -21,35 +25,6 @@ String? get _uid =>
 
 void _snack(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
-
-class WorkerNav extends StatelessWidget {
-  const WorkerNav({super.key, required this.index});
-  final int index;
-  @override
-  Widget build(BuildContext context) => NavigationBar(
-        selectedIndex: index,
-        backgroundColor: Colors.white,
-        indicatorColor: AppColors.tint,
-        onDestinationSelected: (i) => context.go([
-          '/worker',
-          '/worker/requests',
-          '/worker/jobs',
-          '/chats',
-          '/profile'
-        ][i]),
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.dashboard_outlined), label: 'Dashboard'),
-          NavigationDestination(
-              icon: Icon(Icons.inbox_outlined), label: 'Requests'),
-          NavigationDestination(icon: Icon(Icons.work_outline), label: 'Jobs'),
-          NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline), label: 'Chats'),
-          NavigationDestination(
-              icon: Icon(Icons.person_outline), label: 'Profile'),
-        ],
-      );
-}
 
 /// SCR-112 Worker dashboard: availability, application/fee status, earnings.
 class WorkerDashboardScreen extends StatefulWidget {
@@ -66,7 +41,14 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/worker'),
-          title: const Text('Worker dashboard')),
+          title: const Text('Worker dashboard'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.notifications_outlined),
+              tooltip: 'Notifications',
+              onPressed: () => context.push('/worker/notifications'),
+            ),
+          ]),
       body: me == null
           ? Center(
               child: Padding(
@@ -79,13 +61,6 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                     width: 220,
                     child: PrimaryButton(
                         label: 'Login', onPressed: () => context.go('/login'))),
-                const SizedBox(height: 10),
-                SizedBox(
-                    width: 220,
-                    child: OutlineButtonX(
-                        label: 'Customer view',
-                        icon: Icons.home_outlined,
-                        onPressed: () => context.go('/home'))),
               ]),
             ))
           : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -231,11 +206,6 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                       label: 'My jobs',
                       icon: Icons.work_outline,
                       onPressed: () => context.go('/worker/jobs')),
-                  const SizedBox(height: 10),
-                  OutlineButtonX(
-                      label: 'Customer view',
-                      icon: Icons.home_outlined,
-                      onPressed: () => context.go('/home')),
                 ]);
               },
             ),
@@ -557,6 +527,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         _selectedCategories.where((c) => !options.contains(c)).toList();
     final missing = _missing;
     return Scaffold(
+      bottomNavigationBar: const WorkerNav(index: 4),
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/worker'),
           title: const Text('Worker profile')),
@@ -736,6 +707,26 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               const SizedBox(height: 16),
               PrimaryButton(
                   label: 'Save profile', loading: _busy, onPressed: _save),
+              const SizedBox(height: 10),
+              OutlineButtonX(
+                  label: 'Notifications',
+                  icon: Icons.notifications_outlined,
+                  onPressed: () => context.push('/worker/notifications')),
+              const SizedBox(height: 10),
+              OutlineButtonX(
+                  label: 'Wallet',
+                  icon: Icons.account_balance_wallet_outlined,
+                  onPressed: () => context.push('/worker/wallet')),
+              const SizedBox(height: 10),
+              OutlineButtonX(
+                  label: 'Log out',
+                  icon: Icons.logout,
+                  onPressed: () async {
+                    final router = GoRouter.of(context);
+                    await ref.read(authRepoProvider).logout();
+                    ref.invalidate(adminClaimsProvider);
+                    router.go('/');
+                  }),
               const SizedBox(height: 10),
               if (_status != 'approved' &&
                   _status != 'under_review' &&

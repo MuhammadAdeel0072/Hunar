@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:pinput/pinput.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/journey_logic.dart' show profileNeedsRepair;
+import '../../core/actor_navigation.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
@@ -814,9 +815,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
       }
       // Workers land on their dashboard; everyone else on customer home.
       final roles = (profile?['roles'] as List?) ?? const [];
-      context.go(roles.contains('worker') && !roles.contains('customer')
-          ? '/worker'
-          : '/home');
+      context.go(homeRouteForRoles(roles));
     } on FirebaseAuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(

@@ -28,7 +28,7 @@ import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
-import '../home/home_screens.dart' show CustomerNav;
+import '../../core/widgets/actor_nav.dart';
 import '../profile/local_profile.dart';
 import 'chat_models.dart';
 
@@ -163,7 +163,11 @@ class _InboxRow {
 
 /// SCR-074 Chat inbox: search, pin/mute/archive, unread badges (FR-CHAT-20).
 class ChatInboxScreen extends StatefulWidget {
-  const ChatInboxScreen({super.key});
+  const ChatInboxScreen({super.key, this.workerMode = false});
+
+  /// True when mounted under `/worker/chats`: bottom navigation
+  /// and back fallback stay inside the Worker section.
+  final bool workerMode;
   @override
   State<ChatInboxScreen> createState() => _ChatInboxState();
 }
@@ -324,7 +328,7 @@ class _ChatInboxState extends State<ChatInboxScreen> {
     final me = _uid;
     return Scaffold(
       appBar: AppBar(
-          leading: const AppBackButton(fallback: '/home'),
+          leading: AppBackButton(fallback: widget.workerMode ? '/worker' : '/home'),
           title: const Text('Chats'),
           actions: [
             IconButton(
@@ -424,7 +428,9 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                     ),
         ),
       ]),
-      bottomNavigationBar: const CustomerNav(index: 3),
+      bottomNavigationBar: widget.workerMode
+          ? const WorkerNav(index: 3)
+          : const CustomerNav(index: 3),
     );
   }
 }

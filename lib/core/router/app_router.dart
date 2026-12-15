@@ -276,6 +276,14 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(path: '/worker/wallet', builder: (_, __) => const WalletScreen()),
       GoRoute(
           path: '/worker/jobs', builder: (_, __) => const WorkerJobsScreen()),
+      // Shared screens mounted inside the Worker section so their
+      // navigation never resolves to Customer Home/Profile.
+      GoRoute(
+          path: '/worker/chats',
+          builder: (_, __) => const ChatInboxScreen(workerMode: true)),
+      GoRoute(
+          path: '/worker/notifications',
+          builder: (_, __) => const NotificationsScreen(workerMode: true)),
     ];
 
 final appRouter = GoRouter(
