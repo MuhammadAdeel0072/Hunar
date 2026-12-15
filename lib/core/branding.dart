@@ -1,5 +1,4 @@
-import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:async' show unawaited;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -22,22 +21,21 @@ import 'theme/app_colors.dart';
 /// home-screen launcher icon and label are part of the installed
 /// package and only change with a new app release.
 ///
-/// When no backend is available (demo preview / rules not deployed
-/// yet) the admin screen saves the picked logo and name on this
-/// device only (SharedPreferences) and labels them "Demo / this
-/// device only"; the app still shows them in-app on that phone.
+/// There is no on-device/demo branding substitution: a logo or name
+/// that cannot be written to Firestore is NOT saved locally and NOT
+/// shown as if applied — the save reports failure so the admin can
+/// retry. Any legacy on-device copy from earlier builds is ignored
+/// (and cleared by [brandingProvider]).
 ///
-/// Resolution order everywhere: remote (Firestore) > local demo
-/// (this device) > bundled default asset / [kDefaultAppName]. Any
-/// load error or offline state falls back gracefully, never a
-/// broken image or an empty name.
+/// Resolution order everywhere: remote (Firestore) > bundled default
+/// asset / [kDefaultAppName]. Any load error or offline state shows
+/// the default, never a broken image or an empty name.
 
-/// Bundled default logo. This is the fallback whenever no remote or
-/// local demo logo is set.
+/// Bundled default logo, shown whenever no remote logo is set.
 const String kDefaultLogoAsset = 'assets/logo/hunar_logo.png';
 
-/// Default in-app name, shown whenever no remote or local demo name
-/// is set (and the value a reset returns to).
+/// Default in-app name, shown whenever no remote name is set (and
+/// the value a reset returns to).
 const String kDefaultAppName = 'Hunar Near Me';
 
 /// App-name length limits, enforced in the admin screen, here, and
@@ -49,15 +47,15 @@ const int kMaxAppNameLength = 40;
 const String kBrandingCollection = 'appConfig';
 const String kBrandingDoc = 'branding';
 
-enum BrandingLogoSource { remote, localDemo, defaultAsset }
+enum BrandingLogoSource { remote, defaultAsset }
 
-enum BrandingNameSource { remote, localDemo, defaultName }
+enum BrandingNameSource { remote, defaultName }
 
 /// Trims [raw] and returns it when it is a usable app name
 /// ([kMinAppNameLength]-[kMaxAppNameLength] characters), else null.
-/// Pure and unit-testable; used for admin input, the Firestore
-/// `appName` field, and the on-device demo copy alike, so a bad
-/// value from any source falls back instead of breaking the UI.
+/// Pure and unit-testable; used for admin input and the Firestore
+/// `appName` field, so a bad value falls back instead of breaking
+/// the UI.
 String? normalizeAppName(Object? raw) {
   if (raw is! String) return null;
   final name = raw.trim();
@@ -77,7 +75,6 @@ String? appNameError(String raw) => normalizeAppName(raw) == null
 class BrandingConfig {
   const BrandingConfig._({
     this.logoUrl,
-    this.localLogoBytes,
     this.appName = kDefaultAppName,
     this.appNameSource = BrandingNameSource.defaultName,
   });
@@ -85,11 +82,9 @@ class BrandingConfig {
   /// Remote logo URL from `appConfig/branding`, when set.
   final String? logoUrl;
 
-  /// Logo saved on this device only (demo fallback), when set.
-  final Uint8List? localLogoBytes;
 
-  /// Resolved in-app name: remote `appName` > local demo name >
-  /// [kDefaultAppName]. Never empty.
+  /// Resolved in-app name: remote `appName` > [kDefaultAppName].
+  /// Never empty.
   final String appName;
 
   /// Where [appName] came from.
@@ -98,142 +93,72 @@ class BrandingConfig {
   static const BrandingConfig defaultConfig = BrandingConfig._();
 
   /// Pure resolution, unit-testable without Firebase.
-  /// Empty strings / undecodable base64 count as "not set", and an
-  /// app name outside the length limits counts as "not set" too.
+  /// Only the remote values count: [localBase64]/[localAppName] are
+  /// accepted for caller compatibility but ignored, so a stale
+  /// on-device copy can never substitute for live branding. An app
+  /// name outside the length limits counts as "not set".
   factory BrandingConfig.resolve({
     String? remoteUrl,
-    String? localBase64,
     Object? remoteAppName,
-    Object? localAppName,
   }) {
     final url = (remoteUrl ?? '').trim();
-    Uint8List? bytes;
-    final local = (localBase64 ?? '').trim();
-    if (local.isNotEmpty) {
-      try {
-        final decoded = base64Decode(local);
-        if (decoded.isNotEmpty) bytes = decoded;
-      } catch (_) {
-        bytes = null; // corrupt local copy: fall through to default
-      }
-    }
     final remoteName = normalizeAppName(remoteAppName);
-    final localName = normalizeAppName(localAppName);
     return BrandingConfig._(
       logoUrl: url.isEmpty ? null : url,
-      localLogoBytes: bytes,
-      appName: remoteName ?? localName ?? kDefaultAppName,
+      appName: remoteName ?? kDefaultAppName,
       appNameSource: remoteName != null
           ? BrandingNameSource.remote
-          : localName != null
-              ? BrandingNameSource.localDemo
-              : BrandingNameSource.defaultName,
+          : BrandingNameSource.defaultName,
     );
   }
 
   /// Parses one `appConfig/branding` snapshot (null when the
-  /// document does not exist yet), keeping the on-device demo logo
-  /// and name as fallbacks. Wrong-typed fields count as "not set".
-  factory BrandingConfig.fromFirestore(
-    Map<String, dynamic>? data, {
-    String? localBase64,
-    String? localAppName,
-  }) =>
+  /// document does not exist yet). Wrong-typed fields count as
+  /// "not set". Legacy on-device values are ignored (see [resolve]).
+  factory BrandingConfig.fromFirestore(Map<String, dynamic>? data) =>
       BrandingConfig.resolve(
         remoteUrl:
             data?['logoUrl'] is String ? data!['logoUrl'] as String : null,
-        localBase64: localBase64,
         remoteAppName: data?['appName'],
-        localAppName: localAppName,
       );
 
   bool get isNameRemote => appNameSource == BrandingNameSource.remote;
-  bool get isNameLocalDemo => appNameSource == BrandingNameSource.localDemo;
   bool get isNameDefault => appNameSource == BrandingNameSource.defaultName;
 
   /// Short English label for the name source in admin/status UI.
   String get appNameSourceLabel => switch (appNameSource) {
         BrandingNameSource.remote => 'Live name (all users)',
-        BrandingNameSource.localDemo => 'Demo / this device only',
         BrandingNameSource.defaultName => 'Default app name',
       };
 
   BrandingLogoSource get source => logoUrl != null
       ? BrandingLogoSource.remote
-      : localLogoBytes != null
-          ? BrandingLogoSource.localDemo
-          : BrandingLogoSource.defaultAsset;
+      : BrandingLogoSource.defaultAsset;
 
   bool get isRemote => source == BrandingLogoSource.remote;
-  bool get isLocalDemo => source == BrandingLogoSource.localDemo;
   bool get isDefault => source == BrandingLogoSource.defaultAsset;
 
   /// Short English label for admin/status UI.
   String get sourceLabel => switch (source) {
         BrandingLogoSource.remote => 'Live logo (all users)',
-        BrandingLogoSource.localDemo => 'Demo / this device only',
         BrandingLogoSource.defaultAsset => 'Default app logo',
       };
 
   ImageProvider get imageProvider => switch (source) {
         BrandingLogoSource.remote => NetworkImage(logoUrl!),
-        BrandingLogoSource.localDemo => MemoryImage(localLogoBytes!),
         BrandingLogoSource.defaultAsset => const AssetImage(kDefaultLogoAsset),
       };
 }
 
-/// On-device demo logo storage. Small by design: the admin picker
-/// downscales before saving, and oversized images are refused here
-/// instead of bloating SharedPreferences.
+/// Legacy on-device branding cleanup. Branding is live-or-default
+/// only; this only removes copies left by earlier builds.
 class BrandingLocalStore {
   static const String prefsKey = 'branding_local_logo_base64';
-
-  /// On-device demo app name (same fallback pattern as the logo).
   static const String namePrefsKey = 'branding_local_app_name';
 
-  /// ~525 KB of image bytes once base64-encoded.
-  static const int maxBase64Length = 700000;
-
-  static Future<String?> loadBase64() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(prefsKey);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Returns false when the image is too large to keep on-device.
-  static Future<bool> saveBytes(Uint8List bytes) async {
-    final encoded = base64Encode(bytes);
-    if (encoded.length > maxBase64Length) return false;
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.setString(prefsKey, encoded);
-  }
-
-  /// Clears the on-device demo logo only; the demo app name is
-  /// cleared separately so resetting one never resets the other.
   static Future<void> clear() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(prefsKey);
-  }
-
-  static Future<String?> loadAppName() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(namePrefsKey);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Saves the demo app name on this device. Returns false when the
-  /// name is outside the length limits (nothing is stored then).
-  static Future<bool> saveAppName(String name) async {
-    final normalized = normalizeAppName(name);
-    if (normalized == null) return false;
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.setString(namePrefsKey, normalized);
   }
 
   static Future<void> clearAppName() async {
@@ -247,9 +172,11 @@ enum BrandingNameSaveOutcome {
   /// Written to Firestore `appConfig/branding` for all users.
   live,
 
-  /// Kept on this device only (demo preview, or the live write
-  /// failed and [BrandingNameSaveResult.error] says why).
-  localDemo,
+  /// The live write was unavailable or failed; nothing was saved
+  /// anywhere and [BrandingNameSaveResult.error] says why (when the
+  /// failure came from the writer). The admin must retry.
+  failed,
+
 
   /// Rejected by validation; nothing was saved anywhere.
   invalid,
@@ -264,20 +191,22 @@ class BrandingNameSaveResult {
   /// a reset; the trimmed input after a save).
   final String appName;
 
-  /// The live-write failure when the save fell back to this device.
+  /// The live-write failure, when the writer threw.
   final Object? error;
 
   bool get isLive => outcome == BrandingNameSaveOutcome.live;
-  bool get isLocalDemo => outcome == BrandingNameSaveOutcome.localDemo;
+  bool get isFailed => outcome == BrandingNameSaveOutcome.failed;
+
   bool get isInvalid => outcome == BrandingNameSaveOutcome.invalid;
 }
 
-/// Saves [rawName] as the in-app name. With [writeRemote] (the admin
-/// screen passes the Firestore merge write) the name goes live for
-/// all users and any on-device demo copy is dropped; without it, or
-/// when the live write fails, the name is kept on this device only
-/// and labelled demo by the caller. The writer is injected so this
-/// logic is unit-testable with a fake, no Firebase needed.
+/// Saves [rawName] as the in-app name via [writeRemote] (the admin
+/// screen passes the Firestore merge write). Without a writer, or
+/// when the live write fails, nothing is saved anywhere — there is
+/// no on-device fallback — and the result is
+/// [BrandingNameSaveOutcome.failed] so the caller shows an error
+/// with retry. The writer is injected so this logic is
+/// unit-testable with a fake, no Firebase needed.
 Future<BrandingNameSaveResult> saveBrandingAppName({
   required String rawName,
   Future<void> Function(String appName)? writeRemote,
@@ -288,80 +217,76 @@ Future<BrandingNameSaveResult> saveBrandingAppName({
         BrandingNameSaveOutcome.invalid, kDefaultAppName);
   }
   if (writeRemote == null) {
-    await BrandingLocalStore.saveAppName(name);
-    return BrandingNameSaveResult(BrandingNameSaveOutcome.localDemo, name);
+    return BrandingNameSaveResult(BrandingNameSaveOutcome.failed, name,
+        error: StateError('Live branding writer unavailable'));
   }
   try {
     await writeRemote(name);
   } catch (e) {
-    await BrandingLocalStore.saveAppName(name);
-    return BrandingNameSaveResult(BrandingNameSaveOutcome.localDemo, name,
+    return BrandingNameSaveResult(BrandingNameSaveOutcome.failed, name,
         error: e);
   }
   await BrandingLocalStore.clearAppName();
   return BrandingNameSaveResult(BrandingNameSaveOutcome.live, name);
 }
 
-/// Resets the in-app name to [kDefaultAppName]. The live reset
-/// writes `appName: ''` (never a delete, same pattern as the logo),
-/// which every install resolves back to the default. Falls back to
-/// clearing this device only, labelled demo, when there is no live
-/// writer or the write fails.
+/// Resets the in-app name to [kDefaultAppName] via [writeRemote]
+/// (writes `appName: ''`, which every install resolves back to the
+/// default). Without a writer, or when the write fails, the result
+/// is [BrandingNameSaveOutcome.failed]; legacy on-device copies are
+/// cleared either way so this device cannot show a stale name.
 Future<BrandingNameSaveResult> resetBrandingAppName({
   Future<void> Function(String appName)? writeRemote,
 }) async {
-  if (writeRemote != null) {
-    try {
-      await writeRemote('');
-    } catch (e) {
-      await BrandingLocalStore.clearAppName();
-      return BrandingNameSaveResult(
-          BrandingNameSaveOutcome.localDemo, kDefaultAppName,
-          error: e);
-    }
-    await BrandingLocalStore.clearAppName();
-    return const BrandingNameSaveResult(
-        BrandingNameSaveOutcome.live, kDefaultAppName);
-  }
   await BrandingLocalStore.clearAppName();
+  if (writeRemote == null) {
+    return BrandingNameSaveResult(
+        BrandingNameSaveOutcome.failed, kDefaultAppName,
+        error: StateError('Live branding writer unavailable'));
+  }
+  try {
+    await writeRemote('');
+  } catch (e) {
+    return BrandingNameSaveResult(
+        BrandingNameSaveOutcome.failed, kDefaultAppName,
+        error: e);
+  }
   return const BrandingNameSaveResult(
-      BrandingNameSaveOutcome.localDemo, kDefaultAppName);
+      BrandingNameSaveOutcome.live, kDefaultAppName);
 }
 
-/// Bump after a local demo save/reset so [brandingProvider] re-reads
-/// SharedPreferences immediately (remote saves stream in by
-/// themselves).
+/// Bump to re-read live branding (e.g. after Firebase starts, or
+/// after an admin save) so [brandingProvider] restarts its stream.
 final brandingRefreshProvider = StateProvider<int>((_) => 0);
 
-/// Live branding for the whole app. Emits the local/default logo
-/// first (no blank flash, works offline and signed-out — the
-/// Firestore document is public-read), then streams
-/// `appConfig/branding` when Firebase is available. Stream errors
-/// (offline, rules not deployed yet) keep the local/default logo.
+/// Live branding for the whole app: bundled default first (no blank
+/// flash, works offline and signed-out — the Firestore document is
+/// public-read), then streams `appConfig/branding` when Firebase is
+/// available. Stream errors (offline, rules not deployed yet) keep
+/// the default. Legacy on-device copies are cleared and never read.
 final brandingProvider = StreamProvider<BrandingConfig>((ref) async* {
   ref.watch(brandingRefreshProvider);
-  final local = await BrandingLocalStore.loadBase64();
-  final localName = await BrandingLocalStore.loadAppName();
-  yield BrandingConfig.resolve(localBase64: local, localAppName: localName);
+  // Migration cleanup: drop any demo-era on-device branding.
+  unawaited(BrandingLocalStore.clear());
+  unawaited(BrandingLocalStore.clearAppName());
+  yield BrandingConfig.defaultConfig;
   if (Firebase.apps.isEmpty) return;
   try {
     await for (final snap in FirebaseFirestore.instance
         .collection(kBrandingCollection)
         .doc(kBrandingDoc)
         .snapshots()) {
-      yield BrandingConfig.fromFirestore(snap.data(),
-          localBase64: local, localAppName: localName);
+      yield BrandingConfig.fromFirestore(snap.data());
     }
   } catch (_) {
-    // Offline / permission not deployed yet: keep local/default.
-    yield BrandingConfig.resolve(localBase64: local, localAppName: localName);
+    // Offline / permission not deployed yet: keep the default.
+    yield BrandingConfig.defaultConfig;
   }
 });
 
 /// The resolved in-app name for the whole app. Updates live when
-/// the SuperAdmin saves a new name (Firestore stream) or a demo
-/// name is saved/reset on this device (refresh bump). Falls back to
-/// [kDefaultAppName] until the first branding value arrives.
+/// the SuperAdmin saves a new name (Firestore stream). Falls back
+/// to [kDefaultAppName] until the first branding value arrives.
 final appNameProvider = Provider<String>((ref) =>
     ref.watch(brandingProvider).valueOrNull?.appName ?? kDefaultAppName);
 

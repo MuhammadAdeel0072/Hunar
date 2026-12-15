@@ -2,11 +2,19 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../core/data/wallet_logic.dart';
+import '../../core/widgets/states.dart';
+import 'admin_core.dart';
 
 /// Admin funding queue: approve bank transfers exactly once
 /// (transaction re-checks pending + deterministic ledger id).
-class AdminWalletScreen extends StatelessWidget {
+class AdminWalletScreen extends StatefulWidget {
   const AdminWalletScreen({super.key});
+  @override
+  State<AdminWalletScreen> createState() => _AdminWalletState();
+}
+
+class _AdminWalletState extends State<AdminWalletScreen> {
+  int _retry = 0;
 
   Future<void> _decide(BuildContext c, String id, bool approve) async {
     final db = FirebaseFirestore.instance;
@@ -87,46 +95,66 @@ class AdminWalletScreen extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final db = FirebaseFirestore.instance;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Wallet funding')),
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: db
-            .collection('walletFundingRequests')
-            .orderBy('createdAt', descending: true)
-            .limit(100)
-            .snapshots(),
-        builder: (_, snap) {
-          if (snap.hasError) return const Center(child: Text('Unavailable.'));
-          if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snap.data!.docs.isEmpty) {
-            return const Center(child: Text('No funding requests.'));
-          }
-          return ListView(
-              children: snap.data!.docs.map((d) {
-            final m = d.data();
-            return ListTile(
-              title: Text(
-                  '${m['method']} • Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(2)} • ${m['status']}'),
-              subtitle:
-                  Text('Worker ${m['workerId']}\nRef ${m['reference']}'),
-              trailing: m['status'] == 'pending'
-                  ? Row(mainAxisSize: MainAxisSize.min, children: [
-                      IconButton(
-                          icon: const Icon(Icons.check),
-                          onPressed: () => _decide(context, d.id, true)),
-                      IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => _decide(context, d.id, false)),
-                    ])
-                  : null,
-            );
-          }).toList());
+  Widget build(BuildContext context) => AdminGate(
+        module: 'payments',
+        builder: (context) {
+          final db = FirebaseFirestore.instance;
+          return Scaffold(
+            appBar: AppBar(title: const Text('Wallet funding')),
+            body: !adminBackendReady
+                ? AdminBackendUnavailable(
+                    onRetry: () => setState(() => _retry++))
+                : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    key: ValueKey(_retry),
+                    stream: db
+                        .collection('walletFundingRequests')
+                        .orderBy('createdAt', descending: true)
+                        .limit(100)
+                        .snapshots(),
+                    builder: (_, snap) {
+                      if (snap.hasError) {
+                        logLoadError('admin wallet funding', snap.error!);
+                        return AdminLoadError(
+                            title: 'Could not load funding requests',
+                            error: snap.error,
+                            onRetry: () => setState(() => _retry++));
+                      }
+                      if (!snap.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snap.data!.docs.isEmpty) {
+                        return const FriendlyEmpty(
+                          icon: Icons.account_balance_wallet_outlined,
+                          title: 'No funding requests',
+                          subtitle:
+                              'Worker wallet funding requests will appear here as soon as they arrive.',
+                        );
+                      }
+                      return ListView(
+                          children: snap.data!.docs.map((d) {
+                        final m = d.data();
+                        return ListTile(
+                          title: Text(
+                              '${m['method']} • Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(2)} • ${m['status']}'),
+                          subtitle: Text(
+                              'Worker ${m['workerId']}\nRef ${m['reference']}'),
+                          trailing: m['status'] == 'pending'
+                              ? Row(mainAxisSize: MainAxisSize.min, children: [
+                                  IconButton(
+                                      icon: const Icon(Icons.check),
+                                      onPressed: () =>
+                                          _decide(context, d.id, true)),
+                                  IconButton(
+                                      icon: const Icon(Icons.close),
+                                      onPressed: () =>
+                                          _decide(context, d.id, false)),
+                                ])
+                              : null,
+                        );
+                      }).toList());
+                    },
+                  ),
+          );
         },
-      ),
-    );
-  }
+      );
 }

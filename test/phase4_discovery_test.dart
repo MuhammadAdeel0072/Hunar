@@ -39,7 +39,12 @@ void main() {
   group('Phase 4 discovery (FR-CUST-004/005)', () {
     final all = [
       w('1', categories: ['Electrician', 'AC Repair'], services: ['Wiring']),
-      w('2', name: 'Bilal', service: 'Plumber', rating: 3.5, fee: 2000, available: false),
+      w('2',
+          name: 'Bilal',
+          service: 'Plumber',
+          rating: 3.5,
+          fee: 2000,
+          available: false),
       w('3', name: 'Suspended', status: 'suspended'),
       w('4', name: 'Pending', status: 'pending'),
     ];
@@ -103,8 +108,11 @@ void main() {
       ]) {
         final s = File(f).readAsStringSync();
         expect(s, contains('isLocationServiceEnabled'), reason: f);
-        expect(s, contains('Location services are off'), reason: f);
+        expect(s, contains('manualFallback'), reason: f);
       }
+      // The service-off wording lives in the shared pure helper.
+      expect(File('lib/core/location/free_map.dart').readAsStringSync(),
+          contains('Location services are off'));
     });
   });
 
@@ -113,16 +121,25 @@ void main() {
       final s = File('lib/core/models/models.dart').readAsStringSync();
       expect(s, contains('(g.latitude * 100).round() / 100'));
     });
-    test('map chips use live admin categories with labelled fallback', () {
-      final s = File('lib/features/home/map_search_screen.dart').readAsStringSync();
+    test('map chips use live admin categories only, no bundled fallback',
+        () {
+      final s =
+          File('lib/features/home/map_search_screen.dart').readAsStringSync();
       expect(s, contains('categoriesProvider'));
-      expect(s, contains('fallbackCategories'));
+      expect(s, isNot(contains('fallbackCategories')));
       expect(s, contains('Clear filters'));
+      // The category catalogue itself is live data: no static list
+      // remains to substitute for an empty/unreachable live list.
+      final categories =
+          File('lib/core/data/categories.dart').readAsStringSync();
+      expect(categories, isNot(contains('fallbackCategories')));
+      expect(categories, isNot(contains("Category('")));
     });
     test('rules: approved workers public, others owner/admin only', () {
       final r = File('firestore.rules').readAsStringSync();
       expect(r, contains("resource.data.status == 'approved'"));
-      expect(r, contains('match /{document=**} { allow read, write: if false; }'));
+      expect(
+          r, contains('match /{document=**} { allow read, write: if false; }'));
     });
   });
 }

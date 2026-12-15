@@ -122,6 +122,36 @@ class PlaceSuggestionService {
   }
 }
 
+/// Reverse geocode via Nominatim (works on web, unlike platform
+/// geocoding). Returns null on any failure; coordinates are kept by
+/// the caller and manual entry is offered — never fabricate.
+Future<({String address, String area})?> reverseGeocode(
+    LatLng point, {SuggestionFetcher? fetcher}) async {
+  try {
+    final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
+      'lat': '${point.latitude}', 'lon': '${point.longitude}',
+      'format': 'jsonv2', 'addressdetails': '1', 'zoom': '18',
+    });
+    final m = (jsonDecode(await (fetcher ?? _defaultFetch)(uri)) as Map)
+        .cast<String, dynamic>();
+    return parseReverseGeocode(m);
+  } catch (_) { return null; }
+}
+
+({String address, String area})? parseReverseGeocode(Map<String,dynamic> m) {
+  final display = (m['display_name'] as String? ?? '').trim();
+  if (display.isEmpty) return null;
+  final a = (m['address'] as Map?)?.cast<String,dynamic>() ?? const {};
+  final area = [a['suburb'],a['neighbourhood'],a['city'],a['town'],a['village']]
+      .where((e)=>e!=null && '$e'.isNotEmpty).map((e)=>'$e').firstOrNull ?? '';
+  return (address: display, area: area);
+}
+
+/// Address saved for a pin: geocoded wins, else user's manual text,
+/// else empty (coordinates still saved, unverified).
+String resolveLocationAddress({required String geocoded, required String manual}) =>
+    geocoded.trim().isNotEmpty ? geocoded.trim() : manual.trim();
+
 /// Debounces typing and guarantees only the latest query's result is
 /// delivered (stale responses are dropped).
 class SuggestionDebouncer {

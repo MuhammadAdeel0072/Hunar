@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hunar_near_me/core/app_config.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/data/journey_logic.dart';
 import 'package:hunar_near_me/features/admin/admin_core.dart';
 import 'package:hunar_near_me/features/admin/admin_screens.dart';
@@ -156,45 +157,79 @@ void main() {
   group('v5.1.10 admin fee visibility at 360px', () {
     setUp(() {
       AdminSession.signOutReset();
-      AdminSession.locked = false;
+      AdminSession.markUnlocked();
     });
 
-    testWidgets('approvals show fee state and Approve anyway + dialog',
+    Widget adminApp(Widget home) => ProviderScope(
+          overrides: [
+            adminClaimsProvider
+                .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+          ],
+          child: MaterialApp(home: home),
+        );
+
+    testWidgets(
+        'fee line shows pending/unpaid/paid state and simulated label',
         (tester) async {
       _phoneSize(tester);
-      await tester.pumpWidget(const ProviderScope(
-          child: MaterialApp(home: AdminApprovalsScreen())));
+      // Isolated fixtures for live worker/payment rows: the fee
+      // state must always be visible to the admin, and a payment
+      // the server flags simulated is labelled as such.
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+          body: Column(children: [
+            AdminFeeStatusLine(
+              worker: {'status': 'under_review', 'feeStatus': 'pending'},
+              payment: {
+                'status': 'pending',
+                'amount': 500,
+                'method': 'EasyPaisa',
+                'reference': 'EP-88231',
+                'simulated': true,
+              },
+            ),
+            AdminFeeStatusLine(
+              worker: {'status': 'under_review', 'feeStatus': 'unpaid'},
+            ),
+            AdminFeeStatusLine(
+              worker: {'status': 'under_review', 'feeStatus': 'verified'},
+            ),
+          ]),
+        ),
+      ));
       await tester.pumpAndSettle();
-      // Demo queue: pending fee (Bilal/Fatima) and unpaid (Ahmed).
-      expect(find.text('Registration fee:'), findsWidgets);
-      expect(find.text('Pending'), findsWidgets);
-      await tester.scrollUntilVisible(find.text('Unpaid'), 160,
-          scrollable: find.byType(Scrollable).first);
-      expect(find.text('Unpaid'), findsWidgets);
-      expect(find.text('Approve anyway'), findsWidgets);
-      expect(find.textContaining('Simulated payment'), findsWidgets);
-      // Cancelling the confirmation keeps the worker in the queue.
-      await tester.ensureVisible(find.text('Approve anyway').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Approve anyway').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Approve anyway?'), findsOneWidget);
-      expect(find.textContaining('audit log'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(find.text('Approve anyway'), findsWidgets);
+      expect(find.text('Registration fee:'), findsNWidgets(3));
+      expect(find.text('Pending'), findsOneWidget);
+      expect(find.text('Unpaid'), findsOneWidget);
+      expect(find.text('Paid'), findsOneWidget);
+      expect(find.textContaining('Simulated payment'), findsOneWidget);
+      expect(find.textContaining('EP-88231'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('payments show Pending status and simulated label',
-        (tester) async {
+    testWidgets(
+        'approvals without backend: unavailable error, '
+        'no sample queue or Approve anyway', (tester) async {
       _phoneSize(tester);
-      await tester.pumpWidget(
-          const ProviderScope(child: MaterialApp(home: AdminPaymentsScreen())));
+      await tester.pumpWidget(adminApp(const AdminApprovalsScreen()));
       await tester.pumpAndSettle();
-      expect(find.text('Registration fee:'), findsWidgets);
-      expect(find.text('Pending'), findsWidgets);
-      expect(find.textContaining('Simulated demo payment'), findsWidgets);
+      expect(find.text('Admin backend not configured'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Registration fee:'), findsNothing);
+      expect(find.text('Approve anyway'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'payments without backend: unavailable error, '
+        'no sample queue', (tester) async {
+      _phoneSize(tester);
+      await tester.pumpWidget(adminApp(const AdminPaymentsScreen()));
+      await tester.pumpAndSettle();
+      expect(find.text('Admin backend not configured'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Registration fee:'), findsNothing);
+      expect(find.textContaining('Simulated'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

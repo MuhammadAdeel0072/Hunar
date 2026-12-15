@@ -597,10 +597,15 @@ Future<bool> adminCall(
 // ------------------------------------------------------------ step-up
 
 /// Password step-up: re-enter the admin password (SRS FR-SENS-02).
-/// In demo mode (no Firebase) there is nothing real to protect, so
-/// demo actions are not blocked behind a password that cannot exist.
+/// Without a configured Firebase backend there is no admin session to
+/// verify against, so this fails closed instead of waving actions
+/// through.
 Future<bool> stepUp(BuildContext context) async {
-  if (!adminBackendReady) return true;
+  if (!adminBackendReady) {
+    adminSnack(context,
+        'Admin backend is not configured. Sign-in verification is unavailable.');
+    return false;
+  }
   final user = FirebaseAuth.instance.currentUser;
   if (user == null || user.email == null) return false;
   final c = TextEditingController();
@@ -704,7 +709,11 @@ Future<bool> verifyTotpCode(BuildContext context, String code) async {
 /// token passes silently; otherwise TOTP (when enrolled) or the admin
 /// password is asked again.
 Future<bool> ensureStepUp(BuildContext context) async {
-  if (!adminBackendReady) return true;
+  if (!adminBackendReady) {
+    adminSnack(context,
+        'Admin backend is not configured. Sign-in verification is unavailable.');
+    return false;
+  }
   if (AdminSession.hasStepUp) {
     AdminSession.touch();
     return true;
@@ -723,8 +732,9 @@ Future<bool> ensureStepUp(BuildContext context) async {
 /// password-only. See docs/PHASE_2_AUTHENTICATION.md.
 Future<bool> unlockAdmin(BuildContext context) async {
   if (!adminBackendReady) {
-    AdminSession.markUnlocked();
-    return true;
+    adminSnack(context,
+        'Admin backend is not configured, so Admin mode cannot be unlocked.');
+    return false;
   }
   if (!await stepUp(context) || !context.mounted) return false;
   try {
@@ -736,7 +746,8 @@ Future<bool> unlockAdmin(BuildContext context) async {
       // Fail-closed: enrollment must finish via Admin login first;
       // password alone never unlocks the dashboard.
       if (context.mounted) {
-        adminSnack(context,
+        adminSnack(
+            context,
             'Authenticator enrollment is not complete. Sign in via '
             'Admin login to finish enrollment before opening Admin mode.');
       }
@@ -840,9 +851,8 @@ bool adminAccessAllowed(
 
 /// Role gate. The real protection is on the server (Cloud Functions +
 /// Firestore rules); this only hides screens the account may not open
-/// (SRS FR-ADM-M1, M3). With no Firebase backend at all it opens in
-/// clearly-labelled demo mode so the owner can preview the dashboard
-/// before setup — demo data only, nothing real is reachable.
+/// (SRS FR-ADM-M1, M3). Access requires real admin claims on the
+/// signed-in account; there is no preview bypass.
 class AdminGate extends ConsumerWidget {
   const AdminGate(
       {super.key,
@@ -864,11 +874,6 @@ class AdminGate extends ConsumerWidget {
             const Scaffold(body: Center(child: CircularProgressIndicator())),
         error: (_, __) => const _AdminDenied(),
         data: (claims) {
-          if (claims == null && !adminBackendReady) {
-            AdminSession.role = 'superAdmin';
-            AdminSession.modules = const ['demo'];
-            return SecureScreen(child: Builder(builder: builder));
-          }
           if (!adminAccessAllowed(claims, module, superAdminOnly)) {
             return const _AdminDenied();
           }
@@ -943,17 +948,13 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _ch.invokeMethod('enable').catchError((_) {});
-    if (!adminBackendReady) {
-      // Demo preview: nothing real to lock.
-      AdminSession.locked = false;
-    } else if (AdminSession.expired) {
+    if (AdminSession.expired) {
       AdminSession.lock();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!adminBackendReady) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       AdminSession.lock();
@@ -970,7 +971,7 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (adminBackendReady && AdminSession.locked) {
+    if (AdminSession.locked) {
       return Scaffold(
         appBar: AppBar(title: const Text('Admin mode locked')),
         body: Center(
@@ -1403,15 +1404,57 @@ class AdminContactLine extends StatelessWidget {
   }
 }
 
-/// Title row for a demo item: name + Demo badge, never overflowing.
-Widget adminDemoTitle(String title) => Row(children: [
-      Expanded(
-          child: Text(title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700))),
-      const Padding(padding: EdgeInsets.only(left: 6), child: DemoBadge()),
-    ]);
+/// One Firestore document as a plain map (with its `id` merged in),
+/// the row shape every admin list renders.
+typedef AdminRow = Map<String, dynamic>;
+
+/// Genuine load-failure state for an admin module: plain message,
+/// the real error code when known, and a Retry action. Shown instead
+/// of any placeholder content when a stream/query fails or the
+/// backend is not configured.
+class AdminLoadError extends StatelessWidget {
+  const AdminLoadError({
+    super.key,
+    this.title = 'Could not load',
+    this.message,
+    this.error,
+    this.onRetry,
+  });
+  final String title;
+  final String? message;
+  final Object? error;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => FriendlyEmpty(
+        icon: Icons.cloud_off_outlined,
+        title: title,
+        subtitle: [
+          message ??
+              'This data could not be loaded from the server. '
+                  'Check your connection and try again.',
+          if (error != null) describeLoadError(error!),
+        ].join('\n'),
+        actionLabel: onRetry == null ? null : 'Retry',
+        onAction: onRetry,
+      );
+}
+
+/// State shown when Firebase is not configured in this build, so no
+/// real admin data can be read at all.
+class AdminBackendUnavailable extends StatelessWidget {
+  const AdminBackendUnavailable({super.key, this.onRetry});
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => AdminLoadError(
+        title: 'Admin backend not configured',
+        message: 'Firebase is not configured in this build, so live '
+            'admin data cannot be loaded. Complete server setup and '
+            'sign in with an admin account.',
+        onRetry: onRetry,
+      );
+}
 
 /// Module list tile used on Dashboard quick actions and More.
 class AdminModuleTile extends StatelessWidget {
@@ -1453,7 +1496,7 @@ String adminRoleLabel(String? role) => switch (role) {
 /// Registration-fee state for one worker, always visible to the
 /// admin: Paid / Pending / Unpaid / Payment rejected / Fee waived,
 /// with amount, method, reference and date when a payment exists.
-/// Simulated/demo payments are labelled simulated.
+/// Payments the server flags as simulated are labelled as such.
 class AdminFeeStatusLine extends StatelessWidget {
   const AdminFeeStatusLine({super.key, required this.worker, this.payment});
   final Map<String, dynamic> worker;
@@ -1539,9 +1582,35 @@ class AdminWorkerFeeLine extends StatelessWidget {
       );
 }
 
+/// Module claim names an admin account can be granted (set by
+/// Cloud Functions as `adminModules`).
+const adminModuleNames = [
+  'dashboard',
+  'approvals',
+  'payments',
+  'users',
+  'workers',
+  'requests',
+  'bookings',
+  'categories',
+  'locations',
+  'support',
+  'announcements',
+  'analytics',
+  'settings',
+];
+
+/// Admin role claim values (`adminRole`).
+const adminRoleNames = [
+  'superAdmin',
+  'operations',
+  'paymentsReviewer',
+  'support',
+  'analyst',
+];
+
 /// Whether the signed-in admin may open [module] (for menus).
 bool adminCan(String module, {bool superOnly = false}) {
-  if (!adminBackendReady) return true; // demo preview shows everything
   if (AdminSession.role == 'superAdmin') return true;
   if (superOnly) return false;
   // Claim module names (set by Cloud Functions) and menu names for

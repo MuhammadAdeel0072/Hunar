@@ -7,20 +7,14 @@ import 'core/app_config.dart';
 import 'core/branding.dart';
 import 'core/data/fcm_service.dart';
 import 'core/build_flags.dart';
-import 'core/demo/demo_store.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Restore on-phone demo state (accepted offers, chat messages) so demo
-  // actions survive an app restart (v5.1.1).
-  try {
-    await DemoStore.instance.ensureLoaded().timeout(const Duration(seconds: 3));
-  } catch (_) {
-    // Demo state is best-effort; never block app start on it.
-  }
+  // No on-device demo/seed state is loaded at startup: every screen
+  // shows live data, an honest empty state, or an error with retry.
   runApp(const ProviderScope(child: FirebaseBootstrap()));
 }
 
@@ -114,9 +108,7 @@ class HunarApp extends ConsumerWidget {
         // private Admin APK keeps its own label. The web build ships
         // with Admin included but is still the public app, so it
         // keeps the public name in the browser tab.
-        title: (kAdminBuild && !kIsWeb)
-            ? appLabel
-            : ref.watch(appNameProvider),
+        title: (kAdminBuild && !kIsWeb) ? appLabel : ref.watch(appNameProvider),
         debugShowCheckedModeBanner: false,
         locale: const Locale('en'),
         supportedLocales: const [Locale('en')],

@@ -22,11 +22,10 @@ import 'admin_core.dart';
 /// name is written to the same document (`appName`, merge) and
 /// streams to every install the same way.
 ///
-/// With no backend (demo preview, or the upload/write fails because
-/// server setup is not finished) the logo and name are saved on
-/// this device only, clearly labelled "Demo / this device only",
-/// and the app still shows them in-app on this phone. Nothing is
-/// faked as live.
+/// Branding is live-or-error: with no backend, or when the
+/// upload/write fails, nothing is saved anywhere and the admin
+/// sees the real error with a chance to retry. There is no
+/// on-device fallback copy.
 
 String _errorCode(Object e) => e is FirebaseException ? e.code : 'internal';
 
@@ -52,9 +51,6 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
 
   /// Last problem, shown in a card with its real Code: line.
   String? _error;
-
-  /// Set when a save fell back to this device only.
-  bool _savedLocalOnly = false;
 
   bool get _busy => _saving || _resetting || _savingName || _resettingName;
 
@@ -91,40 +87,19 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
     }
   }
 
-  /// Demo path: keep the logo on this phone only, honestly labelled.
-  Future<bool> _saveLocalOnly(Uint8List bytes) async {
-    final ok = await BrandingLocalStore.saveBytes(bytes);
-    if (!ok) {
-      if (mounted) {
-        setState(
-            () => _error = 'This image is too large to save on this device. '
-                'Please pick a smaller logo.\nCode: image-too-large');
-      }
-      return false;
-    }
-    _refreshBranding();
-    return true;
-  }
-
   Future<void> _save() async {
     final bytes = _picked;
     if (bytes == null || _busy) return;
     setState(() {
       _saving = true;
       _error = null;
-      _savedLocalOnly = false;
     });
     try {
       if (!adminBackendReady) {
-        // Demo preview: no server at all.
-        if (await _saveLocalOnly(bytes) && mounted) {
-          setState(() {
-            _savedLocalOnly = true;
-            _picked = null;
-          });
-          adminSnack(context,
-              'Demo: logo saved on this device only. It will go live for all users after server setup.');
-        }
+        setState(() => _error =
+            'Admin backend is not configured in this build, so the logo '
+                'was not saved. Complete server setup and try again.\n'
+                'Code: unavailable');
         return;
       }
       if (!await ensureStepUp(context) || !mounted) return;
@@ -142,8 +117,8 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         'updatedBy': user?.email ?? user?.uid ?? 'admin',
       }, SetOptions(merge: true));
       await auditAdmin('branding_logo_change');
-      // The live logo now wins everywhere; drop any demo copy so this
-      // phone cannot keep showing a stale local logo later.
+      // Drop any legacy on-device copy left by earlier builds so
+      // this phone cannot keep showing a stale local logo later.
       await BrandingLocalStore.clear();
       _refreshBranding();
       if (mounted) {
@@ -153,17 +128,13 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       }
     } catch (e) {
       logLoadError('admin branding save', e);
-      // Backend unavailable / not set up yet: keep the logo working
-      // on this device, labelled demo, and show the real cause.
-      final localOk = await _saveLocalOnly(bytes);
+      // Nothing was saved anywhere; keep the picked image so the
+      // admin can retry, and show the real cause.
       if (mounted) {
         setState(() {
-          _savedLocalOnly = localOk;
-          if (localOk) _picked = null;
-          _error =
-              'Could not save the logo for all users. Check the server setup '
-              '(Storage and Firestore rules) and your connection.'
-              '${localOk ? ' The logo is saved on this device only (Demo) for now.' : ''}\n'
+          _error = 'Could not save the logo for all users, so nothing was '
+              'saved. Check the server setup (Storage and Firestore '
+              'rules) and your connection, then try again.\n'
               'Code: ${_errorCode(e)}';
         });
       }
@@ -197,41 +168,39 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       _error = null;
     });
     try {
-      if (adminBackendReady) {
-        if (!await ensureStepUp(context) || !mounted) return;
-        final user = FirebaseAuth.instance.currentUser;
-        await FirebaseFirestore.instance
-            .collection(kBrandingCollection)
-            .doc(kBrandingDoc)
-            .set({
-          'logoUrl': '',
-          'updatedAt': FieldValue.serverTimestamp(),
-          'updatedBy': user?.email ?? user?.uid ?? 'admin',
-        }, SetOptions(merge: true));
-        await auditAdmin('branding_logo_reset');
+      if (!adminBackendReady) {
+        setState(() => _error =
+            'Admin backend is not configured in this build, so the logo '
+                'was not reset. Complete server setup and try again.\n'
+                'Code: unavailable');
+        return;
       }
+      if (!await ensureStepUp(context) || !mounted) return;
+      final user = FirebaseAuth.instance.currentUser;
+      await FirebaseFirestore.instance
+          .collection(kBrandingCollection)
+          .doc(kBrandingDoc)
+          .set({
+        'logoUrl': '',
+        'updatedAt': FieldValue.serverTimestamp(),
+        'updatedBy': user?.email ?? user?.uid ?? 'admin',
+      }, SetOptions(merge: true));
+      await auditAdmin('branding_logo_reset');
+      // Legacy on-device cleanup only; the live reset above is
+      // what restores the default for all users.
       await BrandingLocalStore.clear();
       _refreshBranding();
       if (mounted) {
-        setState(() {
-          _picked = null;
-          _savedLocalOnly = false;
-        });
-        adminSnack(
-            context,
-            adminBackendReady
-                ? 'Default logo restored for all users.'
-                : 'Demo: logo cleared on this device. Default logo restored.');
+        setState(() => _picked = null);
+        adminSnack(context, 'Default logo restored for all users.');
       }
     } catch (e) {
       logLoadError('admin branding reset', e);
-      // Still clear the on-device copy so this phone resets now.
-      await BrandingLocalStore.clear();
-      _refreshBranding();
       if (mounted) {
-        setState(() => _error =
-            'Could not reset the logo for all users. Check the server setup '
-                'and your connection. This device now shows the default logo.\n'
+        setState(() =>
+            _error = 'Could not reset the logo for all users, so nothing was '
+                'changed. Check the server setup and your connection, '
+                'then try again.\n'
                 'Code: ${_errorCode(e)}');
       }
     } finally {
@@ -264,7 +233,6 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       _savingName = true;
       _error = null;
       _nameError = null;
-      _savedLocalOnly = false;
     });
     try {
       if (adminBackendReady && (!await ensureStepUp(context) || !mounted)) {
@@ -277,27 +245,30 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       if (result.isLive) await auditAdmin('branding_name_change');
       _refreshBranding();
       if (!mounted) return;
-      setState(() {
-        _nameController.text = result.appName;
-        _nameEdited = false;
-        _savedLocalOnly = result.isLocalDemo;
+      if (result.isLive) {
+        setState(() {
+          _nameController.text = result.appName;
+          _nameEdited = false;
+        });
+        adminSnack(context,
+            'App name applied. The in-app name now updates for all users.');
+      } else {
+        // Nothing was saved anywhere; keep the typed name in the
+        // field so the admin can retry without retyping.
         if (result.error != null) {
           logLoadError('admin branding name save', result.error!);
-          _error =
-              'Could not save the app name for all users. Check the server '
-              'setup (Firestore rules) and your connection. The name is '
-              'saved on this device only (Demo) for now.\n'
-              'Code: ${_errorCode(result.error!)}';
         }
-      });
-      adminSnack(
-          context,
-          result.isLive
-              ? 'App name applied. The in-app name now updates for all users.'
-              : result.error == null
-                  ? 'Demo: app name saved on this device only. It will go '
-                      'live for all users after server setup.'
-                  : 'App name saved on this device only (Demo) for now.');
+        setState(() {
+          _error = !adminBackendReady
+              ? 'Admin backend is not configured in this build, so the '
+                  'app name was not saved. Complete server setup and '
+                  'try again.\nCode: unavailable'
+              : 'Could not save the app name for all users, so nothing '
+                  'was saved. Check the server setup (Firestore rules) '
+                  'and your connection, then try again.\n'
+                  'Code: ${result.error == null ? 'internal' : _errorCode(result.error!)}';
+        });
+      }
     } finally {
       if (mounted) setState(() => _savingName = false);
     }
@@ -337,25 +308,27 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       if (result.isLive) await auditAdmin('branding_name_reset');
       _refreshBranding();
       if (!mounted) return;
-      setState(() {
-        _nameController.text = kDefaultAppName;
-        _nameEdited = false;
-        _savedLocalOnly = result.isLocalDemo && result.error != null;
+      if (result.isLive) {
+        setState(() {
+          _nameController.text = kDefaultAppName;
+          _nameEdited = false;
+        });
+        adminSnack(context, 'Default app name restored for all users.');
+      } else {
         if (result.error != null) {
           logLoadError('admin branding name reset', result.error!);
-          _error = 'Could not reset the app name for all users. Check the '
-              'server setup and your connection. This device now shows '
-              'the default name.\nCode: ${_errorCode(result.error!)}';
         }
-      });
-      adminSnack(
-          context,
-          result.isLive
-              ? 'Default app name restored for all users.'
-              : result.error == null
-                  ? 'Demo: app name cleared on this device. '
-                      'Default name restored.'
-                  : 'Default name restored on this device only (Demo).');
+        setState(() {
+          _error = !adminBackendReady
+              ? 'Admin backend is not configured in this build, so the '
+                  'app name was not reset. Complete server setup and '
+                  'try again.\nCode: unavailable'
+              : 'Could not reset the app name for all users, so nothing '
+                  'was changed. Check the server setup and your '
+                  'connection, then try again.\n'
+                  'Code: ${result.error == null ? 'internal' : _errorCode(result.error!)}';
+        });
+      }
     } finally {
       if (mounted) setState(() => _resettingName = false);
     }
@@ -392,10 +365,6 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
                     fontWeight: FontWeight.w600)),
             const SizedBox(height: 12),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              if (config.isLocalDemo) ...[
-                const DemoBadge(),
-                const SizedBox(width: 8),
-              ],
               Flexible(
                 child: Text(config.sourceLabel,
                     textAlign: TextAlign.center,
@@ -423,7 +392,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         ? (normalizeAppName(_nameController.text) ??
             _nameController.text.trim())
         : config.appName;
-    final demoMode = !adminBackendReady || _savedLocalOnly;
+    final backendUnavailable = !adminBackendReady;
     return AdminGate(
       module: 'settings',
       superAdminOnly: true,
@@ -431,30 +400,13 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         appBar: adminBar(context, 'App logo / Branding',
             subtitle: 'SuperAdmin', showBack: true),
         body: ListView(padding: const EdgeInsets.all(16), children: [
-          if (demoMode) ...[
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF8E6),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE8C877)),
-              ),
-              child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.info_outline,
-                        size: 20, color: Color(0xFF9A6B00)),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Demo / this device only: server setup is not '
-                        'complete, so a logo or app name saved here shows '
-                        'in the app on this phone only. After server '
-                        'setup, saving here updates them for all users.',
-                        style: TextStyle(fontSize: 13, height: 1.4),
-                      ),
-                    ),
-                  ]),
+          if (backendUnavailable) ...[
+            const InfoBanner(
+              margin: EdgeInsets.zero,
+              message: 'Admin backend is not configured in this build, '
+                  'so branding cannot be changed. The live logo and app '
+                  'name (or the defaults) are shown below. Complete '
+                  'server setup to save changes for all users.',
             ),
             const SizedBox(height: 14),
           ],
@@ -554,7 +506,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
             label: 'Save app name',
             trailing: Icons.check_circle_outline,
             loading: _savingName,
-            onPressed: _busy ? null : _saveName,
+            onPressed: (_busy || backendUnavailable) ? null : _saveName,
           ),
           const SizedBox(height: 10),
           OutlineButtonX(
@@ -562,7 +514,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
             label:
                 _resettingName ? 'Resetting...' : 'Reset to default app name',
             icon: Icons.restart_alt_outlined,
-            onPressed: _busy ? null : _resetName,
+            onPressed: (_busy || backendUnavailable) ? null : _resetName,
           ),
           const SizedBox(height: 12),
           Container(
@@ -640,13 +592,14 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
             label: 'Save and apply logo',
             trailing: Icons.check_circle_outline,
             loading: _saving,
-            onPressed: (_picked == null || _busy) ? null : _save,
+            onPressed:
+                (_picked == null || _busy || backendUnavailable) ? null : _save,
           ),
           const SizedBox(height: 10),
           OutlineButtonX(
             label: _resetting ? 'Resetting...' : 'Reset to default logo',
             icon: Icons.restart_alt_outlined,
-            onPressed: _busy ? null : _reset,
+            onPressed: (_busy || backendUnavailable) ? null : _reset,
           ),
           const SizedBox(height: 18),
           Container(

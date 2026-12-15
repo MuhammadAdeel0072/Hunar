@@ -34,7 +34,7 @@ const int maxServices = 20;
 /// live list exists (deactivated/renamed categories cannot be
 /// re-saved), and caps the result at [maxCategories].
 ///
-/// When [live] is empty (nothing seeded yet, or offline) the
+/// When [live] is empty (no live categories configured yet, or offline) the
 /// selection is kept as-is: the caller is showing the labelled
 /// bundled fallback list, and there is no live list to check
 /// against. Rules still bound the stored list to 1..10 on submit.

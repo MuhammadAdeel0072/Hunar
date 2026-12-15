@@ -1,21 +1,14 @@
-/// Initial categories (SRS Appendix A). The live list comes from Firestore `categories`
-/// (admin editable, SRS FR-CAT-02). This is the offline/first-run fallback.
+/// Service categories are live, administrator-managed data
+/// (Firestore `categories`, SRS FR-CAT-001..004): professionals select
+/// from the live list, never from hardcoded trades, and only physical
+/// services may be offered (FR-CAT-005).
+///
+/// There is therefore NO bundled/static category catalogue: the old
+/// hardcoded list was not SRS-approved static config (it even included
+/// the non-physical "Tutor") and silently substituted for an empty or
+/// unreachable live list. When no live categories exist, callers must
+/// show an empty/error state with retry — never invented categories.
 class Category {
   const Category(this.name, this.asset);
   final String name, asset;
 }
-
-const fallbackCategories = [
-  Category('Electrician', 'assets/images/cat_electrician.png'),
-  Category('Plumber', 'assets/images/cat_plumber.png'),
-  Category('AC Repair', 'assets/images/cat_acrepair.png'),
-  Category('Mechanic', 'assets/images/cat_mechanic.png'),
-  Category('Painter', 'assets/images/cat_painter.png'),
-  Category('Carpenter', 'assets/images/cat_carpenter.png'),
-  Category('Cleaning', 'assets/images/cat_cleaning.png'),
-  Category('Tutor', 'assets/images/cat_tutor.png'),
-  Category('Tailor', 'assets/images/cat_tailor.png'),
-  Category('Cook', 'assets/images/cat_cook.png'),
-  Category('Gardener', 'assets/images/cat_gardener.png'),
-  Category('More', 'assets/images/cat_more.png'),
-];

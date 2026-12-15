@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 
-/// Shared three-state UI (v5.1.1): real data / friendly empty / demo fallback.
+/// Shared load-state UI: live data / friendly empty / error with retry.
 ///
-/// A backend that is empty or not set up yet must never dead-end a screen
-/// with "Could not load X" on the user's phone. Errors are logged with their
-/// real code in debug builds only; the user sees a plain English
-/// explanation, a Retry button, and clearly-labelled demo content.
+/// A backend that is empty or unreachable must never be papered over with
+/// demo/seed/sample content. Errors are logged with their real code in
+/// debug builds only; the user sees a plain English explanation and a
+/// Retry button. The former demo widgets below are deprecated no-op /
+/// error shims kept only so feature/admin callers compile during the
+/// staged demo removal — they render no demo content or entry point.
 
 void logLoadError(String where, Object error) {
   if (kDebugMode) debugPrint('[$where] load failed: $error');
@@ -22,24 +24,6 @@ String describeLoadError(Object error) {
   if (error is FirebaseException) return 'Code: ${error.code}';
   final text = '$error';
   return text.length > 90 ? 'Code: ${text.substring(0, 90)}…' : 'Code: $text';
-}
-
-/// Small amber "Demo" pill shown on every demo item.
-class DemoBadge extends StatelessWidget {
-  const DemoBadge({super.key});
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-            color: const Color(0xFFFFF3D6),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: const Color(0xFFE8C877))),
-        child: const Text('Demo',
-            style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF9A6B00))),
-      );
 }
 
 /// Amber notice banner with an optional Retry action.
@@ -81,57 +65,13 @@ class InfoBanner extends StatelessWidget {
       );
 }
 
-/// Banner above demo content explaining what demo mode is. Pass [message]
-/// when the reason is known (offline vs. no live workers yet) so the banner
-/// never claims the server is unconfigured when it is actually live.
-class DemoBanner extends StatelessWidget {
-  const DemoBanner({super.key, this.onRetry, this.message});
-  final VoidCallback? onRetry;
-  final String? message;
-  @override
-  Widget build(BuildContext context) => InfoBanner(
-        onRetry: onRetry,
-        message: message ??
-            'Demo mode: sample data is shown until server setup is complete.',
-      );
-}
-
-/// Heading for the clearly separated demo section that sits BELOW the real
-/// section / real empty state. Demo rows are never mixed into the real list.
-class DemoSectionHeader extends StatelessWidget {
-  const DemoSectionHeader({super.key, this.compact = false});
-  final bool compact;
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 0 : 16, 14, compact ? 0 : 16, 8),
-        child: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Text('Demo workers',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                SizedBox(width: 8),
-                DemoBadge(),
-              ]),
-              SizedBox(height: 4),
-              Text(
-                'Sample workers so you can preview the app. They are not real '
-                'people, and chats with them are demo chats.',
-                style:
-                    TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
-              ),
-            ]),
-      );
-}
-
 /// The REAL section when there are no live workers to show (v5.1.8).
 ///
 /// [connected] true means the server answered and simply has no approved
 /// workers for this category/area yet; false means the server could not be
 /// reached or the read failed ([errorLabel] carries the code). Either way
-/// this card is shown first, with real next actions, and any demo workers
-/// appear in their own labelled section below it.
+/// this card is shown with real next actions and a retry; no demo
+/// workers are substituted below it.
 class NoLiveWorkersCard extends StatelessWidget {
   const NoLiveWorkersCard({
     super.key,
@@ -183,8 +123,7 @@ class NoLiveWorkersCard extends StatelessWidget {
                   'yourself.'
               : 'The live server could not be reached, so live workers '
                   'cannot be shown right now. Check your internet '
-                  'connection and retry. Demo workers are shown below '
-                  'only as a preview.',
+                  'connection and retry.',
           style: const TextStyle(
               color: AppColors.textSecondary, fontSize: 13, height: 1.45),
         ),
@@ -226,13 +165,11 @@ class FriendlyEmpty extends StatelessWidget {
     required this.subtitle,
     this.actionLabel,
     this.onAction,
-    this.demoLabel,
-    this.onDemo,
   });
   final IconData icon;
   final String title, subtitle;
-  final String? actionLabel, demoLabel;
-  final VoidCallback? onAction, onDemo;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -263,14 +200,33 @@ class FriendlyEmpty extends StatelessWidget {
                   icon: const Icon(Icons.arrow_forward, size: 18),
                   label: Text(actionLabel!)),
             ],
-            if (demoLabel != null && onDemo != null) ...[
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                  onPressed: onDemo,
-                  icon: const Icon(Icons.play_circle_outline, size: 18),
-                  label: Text(demoLabel!)),
-            ],
           ]),
         ),
+      );
+}
+
+/// Full-screen load failure: plain explanation, optional error code,
+/// and Retry. This (with [FriendlyEmpty] for a genuinely empty live
+/// result) replaces every former demo fallback.
+class LoadErrorState extends StatelessWidget {
+  const LoadErrorState({
+    super.key,
+    this.title = 'Could not load',
+    this.subtitle = 'Live data could not be loaded right now. '
+        'Check your internet connection and retry.',
+    this.errorLabel,
+    this.onRetry,
+  });
+  final String title, subtitle;
+  final String? errorLabel;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => FriendlyEmpty(
+        icon: Icons.cloud_off_outlined,
+        title: title,
+        subtitle: errorLabel == null ? subtitle : '$subtitle\n$errorLabel',
+        actionLabel: onRetry == null ? null : 'Retry',
+        onAction: onRetry,
       );
 }

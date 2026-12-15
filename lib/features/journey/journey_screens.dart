@@ -12,8 +12,6 @@ import '../../core/data/notifications.dart';
 import '../profile/local_profile.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/data/providers.dart';
-import '../../core/demo/demo_store.dart';
-import '../../core/models/models.dart';
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -39,7 +37,6 @@ Widget _workerHeader({
   required int reviews,
   required bool available,
   required bool verified,
-  bool isDemo = false,
   String? photoData,
   String? photoUrl,
 }) =>
@@ -65,9 +62,6 @@ Widget _workerHeader({
                 padding: EdgeInsets.only(left: 4),
                 child:
                     Icon(Icons.verified, size: 18, color: AppColors.primary)),
-          if (isDemo)
-            const Padding(
-                padding: EdgeInsets.only(left: 6), child: DemoBadge()),
         ]),
         Text('$service • $area',
             style: const TextStyle(color: AppColors.textSecondary)),
@@ -90,140 +84,41 @@ Widget _workerHeader({
     ]);
 
 /// SCR-037/038/039/040 Worker profile, portfolio, reviews, services.
-class WorkerProfileScreen extends ConsumerWidget {
+class WorkerProfileScreen extends ConsumerStatefulWidget {
   const WorkerProfileScreen({super.key, required this.workerId});
   final String workerId;
+  @override
+  ConsumerState<WorkerProfileScreen> createState() => _WorkerProfileState();
+}
 
-  Widget _demoProfile(BuildContext context, WidgetRef ref, Worker w,
-          {VoidCallback? onRetry}) =>
-      Scaffold(
-        appBar: AppBar(
-            leading: const AppBackButton(fallback: '/home'),
-            title: const Text('Worker profile'),
-            actions: [FavouriteButton(workerId: w.id)]),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          DemoBanner(onRetry: onRetry),
-          const SizedBox(height: 12),
-          _workerHeader(
-              name: w.name,
-              service: w.service,
-              area: w.areaLabel,
-              rating: w.rating,
-              reviews: w.reviewCount,
-              available: w.available,
-              verified: w.verified,
-              isDemo: true,
-              photoData: w.photoData,
-              photoUrl: w.photoUrl),
-          const SizedBox(height: 16),
-          Card(
-              child: ListTile(
-            title: const Text('Base fee'),
-            trailing: Text(pkr(w.baseFee),
-                style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary)),
-            subtitle: Text(
-                'Covers up to ${w.radiusKm.round()} km from ${w.areaLabel}'),
-          )),
-          const SizedBox(height: 14),
-          const Text('About',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-          const SizedBox(height: 4),
-          Text('${w.name} provides ${w.service} services in ${w.areaLabel}. '
-              'This is a demo profile; the real profile will appear after server setup.'),
-          const SizedBox(height: 14),
-          const Row(children: [
-            Text('Portfolio · Work photos',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-            SizedBox(width: 8),
-            DemoBadge(),
-          ]),
-          const SizedBox(height: 8),
-          GridView.count(
-            crossAxisCount: 3,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            children: [
-              for (final icon in [
-                Icons.build_outlined,
-                Icons.home_repair_service_outlined,
-                Icons.handyman_outlined
-              ])
-                Container(
-                  decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(14)),
-                  child: Icon(icon, size: 34, color: AppColors.primary),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Row(children: [
-            Text('Reviews',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-            SizedBox(width: 8),
-            DemoBadge(),
-          ]),
-          const SizedBox(height: 6),
-          for (final r in demoReviews)
-            Card(
-                child: ListTile(
-              leading: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.star, size: 15, color: AppColors.accent),
-                Text(' ${r.$2}'),
-              ]),
-              title: Text(r.$1),
-              subtitle: Text(r.$3),
-            )),
-          const SizedBox(height: 80),
-        ]),
-        bottomNavigationBar:
-            _profileActions(context, ref, w.id, w.name, service: w.service),
-      );
-
-  Widget _profileActions(
-          BuildContext context, WidgetRef ref, String id, String name,
-          {String? service}) =>
-      BottomBarButton(
-        child: Row(children: [
-          Expanded(
-              child: OutlineButtonX(
-                  label: 'Chat',
-                  icon: Icons.chat_bubble_outline,
-                  onPressed: () => openChat(context, id, otherName: name))),
-          const SizedBox(width: 10),
-          Expanded(
-              flex: 2,
-              child: PrimaryButton(
-                  label: 'Request this worker',
-                  onPressed: () {
-                    if (service != null) {
-                      ref.read(selectedCategoryProvider.notifier).state =
-                          service;
-                    }
-                    ref.read(requestDraftProvider.notifier).state = ref
-                        .read(requestDraftProvider)
-                        .copyWith(targetWorkerId: id, category: service);
-                    context.push('/request/new');
-                  })),
-        ]),
-      );
+class _WorkerProfileState extends ConsumerState<WorkerProfileScreen> {
+  int _retry = 0;
+  int _reviewsRetry = 0;
+  String get workerId => widget.workerId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (isDemoId(workerId) || !firebaseReady) {
-      return _demoProfile(
-          context, ref, demoWorkerById(workerId) ?? demoWorkers.first);
+  Widget build(BuildContext context) {
+    if (!firebaseReady) {
+      return Scaffold(
+        appBar: AppBar(
+            leading: const AppBackButton(fallback: '/home'),
+            title: const Text('Worker profile')),
+        body: FriendlyEmpty(
+          icon: Icons.cloud_off_outlined,
+          title: 'Profile could not be loaded',
+          subtitle:
+              'The server is not available right now. Check your connection and try again.',
+          actionLabel: 'Retry',
+          onAction: () => setState(() => _retry++),
+        ),
+      );
     }
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/home'),
           title: const Text('Worker profile')),
       body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        key: ValueKey(_retry),
         stream: _db.collection('workers').doc(workerId).snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
@@ -231,12 +126,10 @@ class WorkerProfileScreen extends ConsumerWidget {
             return FriendlyEmpty(
               icon: Icons.cloud_off_outlined,
               title: 'Could not load profile',
-              subtitle:
-                  'Check your internet connection or the server setup and try again.'
-                  '\nCode: ${snap.error}',
-              actionLabel: 'Try again',
-              onAction: () =>
-                  context.pushReplacement('/worker-profile/$workerId'),
+              subtitle: 'Check your internet connection and try again.'
+                  '\n${describeLoadError(snap.error!)}',
+              actionLabel: 'Retry',
+              onAction: () => setState(() => _retry++),
             );
           }
           if (!snap.hasData) {
@@ -330,6 +223,7 @@ class WorkerProfileScreen extends ConsumerWidget {
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: 6),
             StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              key: ValueKey(_reviewsRetry),
               stream: _db
                   .collection('reviews')
                   .where('workerId', isEqualTo: workerId)
@@ -339,7 +233,27 @@ class WorkerProfileScreen extends ConsumerWidget {
                   .limit(20)
                   .snapshots(),
               builder: (context, rs) {
-                if (rs.hasError) logLoadError('reviews', rs.error!);
+                if (rs.hasError) {
+                  logLoadError('reviews', rs.error!);
+                  return Row(children: [
+                    Expanded(
+                      child: Text(
+                          'Reviews could not be loaded. ${describeLoadError(rs.error!)}',
+                          style:
+                              const TextStyle(color: AppColors.textSecondary)),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() => _reviewsRetry++),
+                      child: const Text('Retry'),
+                    ),
+                  ]);
+                }
+                if (!rs.hasData) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
                 final docs = rs.data?.docs ?? [];
                 if (docs.isEmpty) {
                   return const Text('No reviews yet.',
@@ -370,8 +284,8 @@ class WorkerProfileScreen extends ConsumerWidget {
   }
 }
 
-/// Bottom actions for a real worker profile, with the worker's real
-/// name/trade from Firestore (v5.1.5 — was empty name + stale category).
+/// Bottom actions for a worker profile, with the worker's real
+/// name/trade from Firestore. Hidden until the profile loads.
 class _RealProfileActions extends ConsumerWidget {
   const _RealProfileActions({required this.workerId});
   final String workerId;
@@ -380,9 +294,13 @@ class _RealProfileActions extends ConsumerWidget {
       StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: _db.collection('workers').doc(workerId).snapshots(),
         builder: (context, snap) {
+          if (snap.hasError) {
+            logLoadError('worker profile actions', snap.error!);
+          }
           final m = snap.data?.data();
-          final name = (m?['displayName'] as String?) ?? 'Worker';
-          final service = m?['mainTrade'] as String?;
+          if (m == null) return const SizedBox.shrink();
+          final name = (m['displayName'] as String?) ?? 'Worker';
+          final service = m['mainTrade'] as String?;
           return BottomBarButton(
             child: Row(children: [
               FavouriteButton(workerId: workerId),
@@ -421,7 +339,6 @@ Widget _offerCard({
   int? etaMinutes,
   required String status,
   int? counterPrice,
-  bool isDemo = false,
   VoidCallback? onAccept,
   VoidCallback? onCounter,
   VoidCallback? onChat,
@@ -438,9 +355,6 @@ Widget _offerCard({
                   child: Text(workerName,
                       style: const TextStyle(
                           fontWeight: FontWeight.w700, fontSize: 16))),
-              if (isDemo)
-                const Padding(
-                    padding: EdgeInsets.only(left: 6), child: DemoBadge()),
             ])),
             Text(pkr(price),
                 style: const TextStyle(
@@ -518,8 +432,8 @@ Future<int?> _counterDialog(BuildContext context) async {
 }
 
 /// SCR-054/056 Offers on one of my requests; accept creates the booking.
-/// v5.1.1: backend error -> labelled demo offers (accept/counter work
-/// on-phone); empty -> friendly state with demo preview option.
+/// Backend errors show a genuine error with retry; no sample offers are
+/// ever substituted.
 class OffersScreen extends StatefulWidget {
   const OffersScreen({super.key, required this.requestId});
   final String requestId;
@@ -528,7 +442,6 @@ class OffersScreen extends StatefulWidget {
 }
 
 class _OffersState extends State<OffersScreen> {
-  bool _showDemo = false;
   int _retry = 0;
   int _limit = 50;
 
@@ -568,12 +481,18 @@ class _OffersState extends State<OffersScreen> {
           snaps[d.id] = (await tx.get(d.reference)).data() ?? {};
         }
         final plan = winnerSelectionPlan(
-          offers: [
-            for (final e in snaps.entries) (id: e.key, data: e.value)
-          ],
+          offers: [for (final e in snaps.entries) (id: e.key, data: e.value)],
           winnerOfferId: offer.id,
         );
         final winner = snaps[offer.id]!;
+        if ((await tx.get(bookingRef)).exists) {
+          throw StateError('Booking already exists for this request.');
+        }
+        final winnerId = winner['workerId'] as String? ?? '';
+        if (winnerId.isEmpty || winnerId == _uid ||
+            winner['requestId'] != widget.requestId) {
+          throw StateError('Winning bid is invalid.');
+        }
         tx.set(
             bookingRef,
             bookingDocShape(
@@ -581,7 +500,7 @@ class _OffersState extends State<OffersScreen> {
               customerId: _uid!,
               workerId: winner['workerId'] as String? ?? '',
               workerName: winner['workerName'] as String? ?? '',
-              category: winner['category'] as String? ?? '',
+              category: req['category'] as String? ?? winner['category'] as String? ?? '',
               agreedPrice: agreedBidPrice(winner),
               offerId: offer.id,
               scheduledAt: req['scheduledAt'],
@@ -615,75 +534,24 @@ class _OffersState extends State<OffersScreen> {
     }
   }
 
-  Widget _demoOffers({VoidCallback? onRetry}) => ListenableBuilder(
-        listenable: DemoStore.instance,
-        builder: (context, _) {
-          // Pending-only: accepted/declined demo offers never return.
-          final pending = DemoStore.instance.pendingOffers(
-              category: DemoStore.instance
-                  .requests()
-                  .where((r) => r.id == widget.requestId)
-                  .firstOrNull
-                  ?.category);
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 16),
-            children: [
-              DemoBanner(onRetry: onRetry),
-              const SizedBox(height: 8),
-              if (pending.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                      'No pending offers. Accepted and declined offers do not come back.',
-                      textAlign: TextAlign.center),
-                ),
-              for (final o in pending)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: _offerCard(
-                    workerName: o.workerName,
-                    price: o.price,
-                    message: o.message,
-                    etaMinutes: o.etaMinutes,
-                    status: o.status,
-                    counterPrice: o.counterPrice,
-                    isDemo: true,
-                    onChat: () =>
-                        openChat(context, o.workerId, otherName: o.workerName),
-                    onCounter: () async {
-                      final price = await _counterDialog(context);
-                      if (price != null) {
-                        DemoStore.instance.counterOffer(o, price);
-                        if (context.mounted) {
-                          _snack(context, 'Demo counter-offer sent.');
-                        }
-                      }
-                    },
-                    onAccept: () {
-                      final booking = DemoStore.instance.acceptOffer(o);
-                      context.go('/booking/${booking.id}');
-                    },
-                    onDecline: () {
-                      DemoStore.instance.declineOffer(o);
-                      _snack(context, 'Demo offer declined.');
-                    },
-                  ),
-                ),
-            ],
-          );
-        },
-      );
-
   Widget _realOffers() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         key: ValueKey(_retry),
         stream: _db
             .collection('offers')
             .where('requestId', isEqualTo: widget.requestId)
+            .limit(_limit)
             .snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
             logLoadError('offers', snap.error!);
-            return _demoOffers(onRetry: () => setState(() => _retry++));
+            return FriendlyEmpty(
+              icon: Icons.cloud_off_outlined,
+              title: 'Offers could not be loaded',
+              subtitle:
+                  'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+              actionLabel: 'Retry',
+              onAction: () => setState(() => _retry++),
+            );
           }
           if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
@@ -701,8 +569,7 @@ class _OffersState extends State<OffersScreen> {
                     .compareTo((b.data()['price'] as num?) ?? 0)));
           if (docs.isEmpty && snap.data!.docs.isNotEmpty) {
             // Offers existed but every one is decided (accepted /
-            // declined): show the empty state, never resurrect them
-            // and never fall back to demo offers here.
+            // declined): show the empty state, never resurrect them.
             return const FriendlyEmpty(
               icon: Icons.handshake_outlined,
               title: 'No pending offers',
@@ -711,16 +578,11 @@ class _OffersState extends State<OffersScreen> {
             );
           }
           if (docs.isEmpty) {
-            // No real offers yet: say so plainly. Demo offers are an
-            // explicit opt-in, never mixed into the real list, so a
-            // live request is never mistaken for demo data (v5.1.8).
-            return FriendlyEmpty(
+            return const FriendlyEmpty(
               icon: Icons.handshake_outlined,
               title: 'No offers yet',
               subtitle:
                   'Workers near you were notified. Offers will appear here live as soon as they arrive.',
-              demoLabel: 'View demo offers',
-              onDemo: () => setState(() => _showDemo = true),
             );
           }
           return ListView.separated(
@@ -728,6 +590,12 @@ class _OffersState extends State<OffersScreen> {
             itemCount: docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (context, i) {
+              if (i >= docs.length) {
+                return TextButton(
+                  onPressed: () => setState(() => _limit += 50),
+                  child: const Text('Load more'),
+                );
+              }
               final d = docs[i];
               final o = d.data();
               return _offerCard(
@@ -781,44 +649,69 @@ class _OffersState extends State<OffersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (isDemoId(widget.requestId) || _showDemo || !firebaseReady) {
-      return Scaffold(
-          appBar: AppBar(
-              leading: const AppBackButton(fallback: '/home'),
-              title: const Text('Offers')),
-          body: _demoOffers(
-              onRetry: _showDemo
-                  ? () => setState(() {
-                        _showDemo = false;
-                        _retry++;
-                      })
-                  : null));
-    }
     return Scaffold(
         appBar: AppBar(
             leading: const AppBackButton(fallback: '/home'),
             title: const Text('Offers')),
-        body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: _db.collection('requests').doc(widget.requestId).snapshots(),
-          builder: (context, reqSnap) {
-            // Once the request is booked/cancelled/finished, its offers
-            // are decided as a whole: never show the remaining pending
-            // offers again on reopen (v5.1.7). Firestore rules do not
-            // let the customer mark other workers' offers declined, so
-            // the request status is the persisted decision here.
-            final reqStatus = reqSnap.data?.data()?['status'] as String?;
-            if (const {'booked', 'cancelled', 'completed', 'expired'}
-                .contains(reqStatus)) {
-              return const FriendlyEmpty(
-                icon: Icons.handshake_outlined,
-                title: 'No pending offers',
+        body: !firebaseReady
+            ? FriendlyEmpty(
+                icon: Icons.cloud_off_outlined,
+                title: 'Offers could not be loaded',
                 subtitle:
-                    'This request is already decided. Accepted and declined offers do not come back.',
-              );
-            }
-            return _realOffers();
-          },
-        ));
+                    'The server is not available right now. Check your connection and try again.',
+                actionLabel: 'Retry',
+                onAction: () => setState(() => _retry++),
+              )
+            : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                key: ValueKey(_retry),
+                stream: _db
+                    .collection('requests')
+                    .doc(widget.requestId)
+                    .snapshots(),
+                builder: (context, reqSnap) {
+                  if (reqSnap.hasError) {
+                    logLoadError('offers request', reqSnap.error!);
+                    return FriendlyEmpty(
+                      icon: Icons.cloud_off_outlined,
+                      title: 'Offers could not be loaded',
+                      subtitle:
+                          'Check your internet connection and try again.\n${describeLoadError(reqSnap.error!)}',
+                      actionLabel: 'Retry',
+                      onAction: () => setState(() => _retry++),
+                    );
+                  }
+                  if (!reqSnap.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (!reqSnap.data!.exists) {
+                    return FriendlyEmpty(
+                      icon: Icons.inbox_outlined,
+                      title: 'Request not found',
+                      subtitle:
+                          'This request no longer exists or is not available to your account.',
+                      actionLabel: 'Back to my requests',
+                      onAction: () => context.go('/requests'),
+                    );
+                  }
+                  // Once the request is booked/cancelled/finished, its
+                  // offers are decided as a whole: never show the
+                  // remaining pending offers again on reopen (v5.1.7).
+                  // Firestore rules do not let the customer mark other
+                  // workers' offers declined, so the request status is
+                  // the persisted decision here.
+                  final reqStatus = reqSnap.data?.data()?['status'] as String?;
+                  if (const {'booked', 'cancelled', 'completed', 'expired'}
+                      .contains(reqStatus)) {
+                    return const FriendlyEmpty(
+                      icon: Icons.handshake_outlined,
+                      title: 'No pending offers',
+                      subtitle:
+                          'This request is already decided. Accepted and declined offers do not come back.',
+                    );
+                  }
+                  return _realOffers();
+                },
+              ));
   }
 }
 
@@ -898,7 +791,8 @@ class _BookingDetailState extends State<BookingDetailScreen> {
             'updatedAt': FieldValue.serverTimestamp(),
           });
           tx.set(
-              _db.collection('walletTransactions')
+              _db
+                  .collection('walletTransactions')
                   .doc(ledgerDocId(widget.bookingId, ledgerType)),
               {
                 'workerId': workerId,
@@ -915,7 +809,8 @@ class _BookingDetailState extends State<BookingDetailScreen> {
               });
           if (status == 'completed') {
             tx.set(
-                _db.collection('walletTransactions')
+                _db
+                    .collection('walletTransactions')
                     .doc(ledgerDocId(widget.bookingId, 'earnings_record')),
                 {
                   'workerId': workerId,
@@ -934,22 +829,18 @@ class _BookingDetailState extends State<BookingDetailScreen> {
           'status': status,
           'statusUpdatedAt': FieldValue.serverTimestamp(),
           if (status == 'booked') 'acceptedAt': FieldValue.serverTimestamp(),
-          if (status == 'declined')
-            'declinedAt': FieldValue.serverTimestamp(),
+          if (status == 'declined') 'declinedAt': FieldValue.serverTimestamp(),
           if (status == 'cancelled')
             'cancelledAt': FieldValue.serverTimestamp(),
           if (status == 'completed')
             'completedAt': FieldValue.serverTimestamp(),
-          if (status == 'disputed')
-            'disputedAt': FieldValue.serverTimestamp(),
+          if (status == 'disputed') 'disputedAt': FieldValue.serverTimestamp(),
           if (status == 'booked') 'commissionPaisa': commission,
           if (status == 'booked') 'commissionBps': bps,
-          if (ledgerType == 'commission_reserve')
-            'commissionState': 'reserved',
+          if (ledgerType == 'commission_reserve') 'commissionState': 'reserved',
           if (ledgerType == 'commission_deduction')
             'commissionState': 'deducted',
-          if (ledgerType == 'commission_release')
-            'commissionState': 'released',
+          if (ledgerType == 'commission_release') 'commissionState': 'released',
           ...extra,
         });
       });
@@ -965,15 +856,19 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     } catch (e) {
       logLoadError('booking status', e);
       if (mounted) {
-        _snack(context, e.toString().contains('insufficient') ? 'Insufficient wallet balance to reserve commission. Top up your wallet first.' : 'Could not update the booking.\nCode: $e');
+        _snack(
+            context,
+            e.toString().contains('insufficient')
+                ? 'Insufficient wallet balance to reserve commission. Top up your wallet first.'
+                : 'Could not update the booking.\nCode: $e');
       }
     } finally {
       _busy = false;
     }
   }
 
-  Future<void> _updateBooking(Map<String, dynamic> fields,
-      String message) async {
+  Future<void> _updateBooking(
+      Map<String, dynamic> fields, String message) async {
     if (_busy) return;
     _busy = true;
     try {
@@ -1010,10 +905,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     final proposed =
         DateTime(date.year, date.month, date.day, time.hour, time.minute);
     if (!rescheduleProposalValid(
-        status: _status,
-        current: _scheduledAt,
-        proposed: proposed,
-        now: now)) {
+        status: _status, current: _scheduledAt, proposed: proposed, now: now)) {
       _snack(context, 'Choose a different future date and time.');
       return;
     }
@@ -1032,10 +924,8 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     required int price,
     required String status,
     required bool isCustomer,
-    required bool isDemo,
     required void Function(String) setStatus,
     VoidCallback? onChat,
-    VoidCallback? onRetry,
     DateTime? scheduledAt,
     DateTime? proposedScheduledAt,
     bool proposedByMe = false,
@@ -1046,7 +936,6 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     VoidCallback? onDispute,
   }) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        if (isDemo) DemoBanner(onRetry: onRetry),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Column(children: [
@@ -1057,9 +946,6 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                     child: Text(category,
                         style: const TextStyle(
                             fontWeight: FontWeight.w700, fontSize: 17))),
-                if (isDemo)
-                  const Padding(
-                      padding: EdgeInsets.only(left: 6), child: DemoBadge()),
               ]),
               subtitle: Text(
                   '${isCustomer ? workerName : 'Customer'} • Status: ${statusLabel(status)}'
@@ -1162,34 +1048,20 @@ class _BookingDetailState extends State<BookingDetailScreen> {
         ),
       ]);
 
-  Widget _demoBooking({VoidCallback? onRetry}) => ListenableBuilder(
-        listenable: DemoStore.instance,
-        builder: (context, _) {
-          final b = DemoStore.instance.bookingById(widget.bookingId) ??
-              DemoStore.instance.bookings().first;
-          return _bookingBody(
-            category: b.category,
-            workerName: b.workerName,
-            price: b.price,
-            status: b.status,
-            isCustomer: true,
-            isDemo: true,
-            onRetry: onRetry,
-            setStatus: (s) => DemoStore.instance.setBookingStatus(b.id, s),
-            onChat: () => openChat(context,
-                'demo_w_${b.workerName.split(' ').first.toLowerCase()}',
-                otherName: b.workerName),
-          );
-        },
-      );
-
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
             leading: const AppBackButton(fallback: '/home'),
             title: const Text('Booking')),
-        body: isDemoId(widget.bookingId) || !firebaseReady
-            ? _demoBooking()
+        body: !firebaseReady
+            ? FriendlyEmpty(
+                icon: Icons.cloud_off_outlined,
+                title: 'Booking could not be loaded',
+                subtitle:
+                    'The server is not available right now. Check your connection and try again.',
+                actionLabel: 'Retry',
+                onAction: () => setState(() => _retry++),
+              )
             : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                 key: ValueKey(_retry),
                 stream: _db
@@ -1199,8 +1071,14 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 builder: (context, snap) {
                   if (snap.hasError) {
                     logLoadError('booking', snap.error!);
-                    return _demoBooking(
-                        onRetry: () => setState(() => _retry++));
+                    return FriendlyEmpty(
+                      icon: Icons.cloud_off_outlined,
+                      title: 'Booking could not be loaded',
+                      subtitle:
+                          'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+                      actionLabel: 'Retry',
+                      onAction: () => setState(() => _retry++),
+                    );
                   }
                   if (!snap.hasData) {
                     return const Center(child: CircularProgressIndicator());
@@ -1223,8 +1101,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                   _category = m['category'] as String? ?? '';
                   _status = status;
                   _isCustomer = isCustomer;
-                  DateTime? ts(Object? v) =>
-                      v is Timestamp ? v.toDate() : null;
+                  DateTime? ts(Object? v) => v is Timestamp ? v.toDate() : null;
                   _scheduledAt = ts(m['scheduledAt']);
                   _completedAt = ts(m['completedAt']);
                   return _bookingBody(
@@ -1233,7 +1110,6 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                     price: ((m['agreedPrice'] as num?) ?? 0).toInt(),
                     status: status,
                     isCustomer: isCustomer,
-                    isDemo: false,
                     setStatus: (st) => _setStatus(st),
                     scheduledAt: _scheduledAt,
                     proposedScheduledAt: ts(m['proposedScheduledAt']),
@@ -1257,16 +1133,14 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                           title: const Text('Raise dispute'),
                           content: TextField(
                               controller: ctrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'Reason')),
+                              decoration:
+                                  const InputDecoration(labelText: 'Reason')),
                           actions: [
                             TextButton(
-                                onPressed: () =>
-                                    Navigator.pop(context, false),
+                                onPressed: () => Navigator.pop(context, false),
                                 child: const Text('Cancel')),
                             FilledButton(
-                                onPressed: () =>
-                                    Navigator.pop(context, true),
+                                onPressed: () => Navigator.pop(context, true),
                                 child: const Text('Submit dispute')),
                           ],
                         ),
@@ -1274,26 +1148,36 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       if (ok == true && validDisputeReason(ctrl.text)) {
                         try {
                           final batch = _db.batch();
-                          batch.update(_db.collection('bookings').doc(widget.bookingId), {
-                            'status': 'disputed',
-                            'disputedAt': FieldValue.serverTimestamp(),
-                            'disputeReason': ctrl.text.trim(),
-                            'statusUpdatedAt': FieldValue.serverTimestamp(),
-                          });
-                          batch.set(_db.collection('disputes').doc(disputeDocId(widget.bookingId)), {
-                            'bookingId': widget.bookingId,
-                            'customerId': _uid,
-                            'workerId': m['workerId'],
-                            'reason': ctrl.text.trim(),
-                            'status': 'open',
-                            'commissionState': 'deducted_frozen',
-                            'createdAt': FieldValue.serverTimestamp(),
-                          });
+                          batch.update(
+                              _db.collection('bookings').doc(widget.bookingId),
+                              {
+                                'status': 'disputed',
+                                'disputedAt': FieldValue.serverTimestamp(),
+                                'disputeReason': ctrl.text.trim(),
+                                'statusUpdatedAt': FieldValue.serverTimestamp(),
+                              });
+                          batch.set(
+                              _db
+                                  .collection('disputes')
+                                  .doc(disputeDocId(widget.bookingId)),
+                              {
+                                'bookingId': widget.bookingId,
+                                'customerId': _uid,
+                                'workerId': m['workerId'],
+                                'reason': ctrl.text.trim(),
+                                'status': 'open',
+                                'commissionState': 'deducted_frozen',
+                                'createdAt': FieldValue.serverTimestamp(),
+                              });
                           await batch.commit();
-                          if (mounted) _snack(context, 'Dispute submitted for admin review.');
+                          if (mounted)
+                            _snack(
+                                context, 'Dispute submitted for admin review.');
                         } catch (e) {
                           logLoadError('dispute', e);
-                          if (mounted) _snack(context, 'Could not submit dispute (window may have closed).');
+                          if (mounted)
+                            _snack(context,
+                                'Could not submit dispute (window may have closed).');
                         }
                       }
                     },
@@ -1322,10 +1206,9 @@ class _ReviewState extends State<ReviewScreen> {
   bool _busy = false;
 
   Future<void> _submit() async {
-    if (isDemoId(widget.bookingId)) {
-      DemoStore.instance.addReview(widget.bookingId, _rating, _text.text);
-      _snack(context, 'Thank you! Demo review saved.');
-      context.go('/requests');
+    if (!firebaseReady || _uid == null) {
+      _snack(context,
+          'Sign in and check your connection, then try again. Nothing was saved.');
       return;
     }
     setState(() => _busy = true);
@@ -1333,8 +1216,12 @@ class _ReviewState extends State<ReviewScreen> {
       if (!validReview(_rating, _text.text)) throw StateError('invalid review');
       final booking =
           await _db.collection('bookings').doc(widget.bookingId).get();
+      if (!booking.exists) throw StateError('booking not found');
       final b = booking.data() ?? {};
-      if (!reviewEligible(status: '${b['status']}', isCustomer: b['customerId'] == _uid, alreadyReviewed: b['reviewed'] == true)) {
+      if (!reviewEligible(
+          status: '${b['status']}',
+          isCustomer: b['customerId'] == _uid,
+          alreadyReviewed: b['reviewed'] == true)) {
         throw StateError('not eligible');
       }
       final me = await _db.collection('users').doc(_uid).get();
@@ -1374,7 +1261,6 @@ class _ReviewState extends State<ReviewScreen> {
         body: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(children: [
-            if (isDemoId(widget.bookingId)) const DemoBadge(),
             const SizedBox(height: 8),
             const Text('How was the work?',
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
@@ -1415,37 +1301,8 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsState extends State<NotificationsScreen> {
-  bool _showDemo = false;
   int _retry = 0;
   int _limit = 50;
-
-  Widget _demoList({VoidCallback? onRetry}) => ListView(
-        padding: const EdgeInsets.only(bottom: 16),
-        children: [
-          DemoBanner(onRetry: onRetry),
-          const SizedBox(height: 8),
-          for (final n in DemoStore.instance.notifications())
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Card(
-                child: ListTile(
-                  onTap: () => context.push('/requests'),
-                  leading: const Icon(Icons.notifications_outlined,
-                      color: AppColors.primary),
-                  title: Row(children: [
-                    Flexible(
-                        child: Text(n.title,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700))),
-                    const Padding(
-                        padding: EdgeInsets.only(left: 6), child: DemoBadge()),
-                  ]),
-                  subtitle: Text(n.body),
-                ),
-              ),
-            ),
-        ],
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -1458,132 +1315,138 @@ class _NotificationsState extends State<NotificationsScreen> {
             if (me != null)
               TextButton(
                 onPressed: () async {
-                  final snap = await _db
-                      .collection('notifications')
-                      .where('userId', isEqualTo: me)
-                      .where('read', isEqualTo: false)
-                      .limit(400)
-                      .get();
-                  final batch = _db.batch();
-                  for (final d in snap.docs) {
-                    batch.update(d.reference, {
-                      'read': true,
-                      'readAt': FieldValue.serverTimestamp(),
-                    });
+                  try {
+                    final snap = await _db
+                        .collection('notifications')
+                        .where('userId', isEqualTo: me)
+                        .where('read', isEqualTo: false)
+                        .limit(400)
+                        .get();
+                    final batch = _db.batch();
+                    for (final d in snap.docs) {
+                      batch.update(d.reference, {
+                        'read': true,
+                        'readAt': FieldValue.serverTimestamp(),
+                      });
+                    }
+                    await batch.commit();
+                  } catch (e) {
+                    logLoadError('mark all notifications read', e);
+                    if (context.mounted) {
+                      _snack(context,
+                          'Could not mark notifications as read. Check your connection and try again.');
+                    }
                   }
-                  await batch.commit();
                 },
                 child: const Text('Mark all read'),
               ),
           ]),
-      body: _showDemo
-          ? _demoList(
-              onRetry: () => setState(() {
-                    _showDemo = false;
-                    _retry++;
-                  }))
-          : me == null
-              ? FriendlyEmpty(
-                  icon: Icons.notifications_none,
-                  title: 'Sign in for notifications',
-                  subtitle: 'Sign in to see notifications.',
-                  actionLabel: 'Login',
-                  onAction: () => context.go('/login'),
-                  demoLabel: 'View demo notifications',
-                  onDemo: () => setState(() => _showDemo = true),
-                )
-              : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
-                  stream: _db
-                      .collection('notifications')
-                      .where('userId', isEqualTo: me)
-                      .orderBy('createdAt', descending: true)
-                      .limit(_limit)
-                      .snapshots(),
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      logLoadError('notifications', snap.error!);
-                      return _demoList(onRetry: () => setState(() => _retry++));
-                    }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    final prefs = {
-                      'notifyOffers': LocalProfile.instance.notifyOffers,
-                      'notifyChat': LocalProfile.instance.notifyChat,
-                      'notifyBookings': LocalProfile.instance.notifyBookings,
-                    };
-                    final docs = [...snap.data!.docs]
-                        .where((d) => notificationAllowed(
-                            prefs, d.data()['type'] as String? ?? ''))
-                        .toList()
-                      ..sort((a, b) {
-                        DateTime at(Map<String, dynamic> m) =>
-                            m['createdAt'] is Timestamp
-                                ? (m['createdAt'] as Timestamp).toDate()
-                                : DateTime.fromMillisecondsSinceEpoch(0);
-                        return at(b.data()).compareTo(at(a.data()));
-                      });
-                    if (docs.isEmpty) {
-                      return FriendlyEmpty(
-                        icon: Icons.notifications_none,
-                        title: 'No notifications yet',
-                        subtitle:
-                            'News about new offers and bookings will appear here.',
-                        demoLabel: 'View demo notifications',
-                        onDemo: () => setState(() => _showDemo = true),
+      body: me == null
+          ? FriendlyEmpty(
+              icon: Icons.notifications_none,
+              title: 'Sign in for notifications',
+              subtitle: 'Sign in to see notifications.',
+              actionLabel: 'Login',
+              onAction: () => context.go('/login'),
+            )
+          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              key: ValueKey(_retry),
+              stream: _db
+                  .collection('notifications')
+                  .where('userId', isEqualTo: me)
+                  .orderBy('createdAt', descending: true)
+                  .limit(_limit)
+                  .snapshots(),
+              builder: (context, snap) {
+                if (snap.hasError) {
+                  logLoadError('notifications', snap.error!);
+                  return FriendlyEmpty(
+                    icon: Icons.cloud_off_outlined,
+                    title: 'Notifications could not be loaded',
+                    subtitle:
+                        'Check your internet connection and try again.\n${describeLoadError(snap.error!)}',
+                    actionLabel: 'Retry',
+                    onAction: () => setState(() => _retry++),
+                  );
+                }
+                if (!snap.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final prefs = {
+                  'notifyOffers': LocalProfile.instance.notifyOffers,
+                  'notifyChat': LocalProfile.instance.notifyChat,
+                  'notifyBookings': LocalProfile.instance.notifyBookings,
+                };
+                final docs = [...snap.data!.docs]
+                    .where((d) => notificationAllowed(
+                        prefs, d.data()['type'] as String? ?? ''))
+                    .toList()
+                  ..sort((a, b) {
+                    DateTime at(Map<String, dynamic> m) =>
+                        m['createdAt'] is Timestamp
+                            ? (m['createdAt'] as Timestamp).toDate()
+                            : DateTime.fromMillisecondsSinceEpoch(0);
+                    return at(b.data()).compareTo(at(a.data()));
+                  });
+                if (docs.isEmpty) {
+                  return const FriendlyEmpty(
+                    icon: Icons.notifications_none,
+                    title: 'No notifications yet',
+                    subtitle:
+                        'News about new offers and bookings will appear here.',
+                  );
+                }
+                return ListView.separated(
+                  padding: const EdgeInsets.all(16),
+                  itemCount:
+                      docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (context, i) {
+                    if (i >= docs.length) {
+                      return TextButton(
+                        onPressed: () => setState(() => _limit += 50),
+                        child: const Text('Load more'),
                       );
                     }
-                    return ListView.separated(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: docs.length + (snap.data!.docs.length >= _limit ? 1 : 0),
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                      itemBuilder: (context, i) {
-                        if (i >= docs.length) {
-                          return TextButton(
-                            onPressed: () => setState(() => _limit += 50),
-                            child: const Text('Load more'),
-                          );
-                        }
-                        final n = docs[i].data();
-                        final unread = n['read'] != true;
-                        return Card(
-                          child: ListTile(
-                            onTap: () async {
-                              if (unread) {
-                                try {
-                                  await docs[i].reference.update({
-                                    'read': true,
-                                    'readAt': FieldValue.serverTimestamp(),
-                                  });
-                                } catch (e) {
-                                  logLoadError('mark notification read', e);
-                                }
-                              }
-                              if (!context.mounted) return;
-                              context.push(notificationDeepLink(n));
-                            },
-                            leading: Icon(
-                                unread
-                                    ? Icons.notifications_active_outlined
-                                    : Icons.notifications_outlined,
-                                color: AppColors.primary),
-                            title: Text(n['title'] as String? ?? 'Notification',
-                                style: TextStyle(
-                                    fontWeight: unread
-                                        ? FontWeight.w800
-                                        : FontWeight.w600)),
-                            subtitle: Text(n['body'] as String? ?? ''),
-                            trailing: unread
-                                ? const Icon(Icons.circle,
-                                    size: 10, color: AppColors.primary)
-                                : null,
-                          ),
-                        );
-                      },
+                    final n = docs[i].data();
+                    final unread = n['read'] != true;
+                    return Card(
+                      child: ListTile(
+                        onTap: () async {
+                          if (unread) {
+                            try {
+                              await docs[i].reference.update({
+                                'read': true,
+                                'readAt': FieldValue.serverTimestamp(),
+                              });
+                            } catch (e) {
+                              logLoadError('mark notification read', e);
+                            }
+                          }
+                          if (!context.mounted) return;
+                          context.push(notificationDeepLink(n));
+                        },
+                        leading: Icon(
+                            unread
+                                ? Icons.notifications_active_outlined
+                                : Icons.notifications_outlined,
+                            color: AppColors.primary),
+                        title: Text(n['title'] as String? ?? 'Notification',
+                            style: TextStyle(
+                                fontWeight: unread
+                                    ? FontWeight.w800
+                                    : FontWeight.w600)),
+                        subtitle: Text(n['body'] as String? ?? ''),
+                        trailing: unread
+                            ? const Icon(Icons.circle,
+                                size: 10, color: AppColors.primary)
+                            : null,
+                      ),
                     );
                   },
-                ),
+                );
+              },
+            ),
     );
   }
 }
@@ -1593,56 +1456,57 @@ class AllCategoriesScreen extends ConsumerWidget {
   const AllCategoriesScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final live = ref.watch(categoriesProvider).valueOrNull ?? const [];
+    final categories = ref.watch(categoriesProvider);
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/home'),
           title: const Text('All services')),
-      body: GridView.count(
-        crossAxisCount: 3,
-        padding: const EdgeInsets.all(14),
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-        childAspectRatio: 0.92,
-        children: [
-          for (final name in (live.isNotEmpty
-              ? live
-              : const [
-                  'Electrician',
-                  'Plumber',
-                  'AC Repair',
-                  'Mechanic',
-                  'Painter',
-                  'Carpenter',
-                  'Cleaning',
-                  'Tutor',
-                  'Tailor',
-                  'Cook',
-                  'Gardener'
-                ]))
-            GestureDetector(
-              onTap: () {
-                ref.read(selectedCategoryProvider.notifier).state = name;
-                context.push('/search');
-              },
-              child: Container(
-                decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border)),
-                child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.handyman_outlined,
-                          size: 34, color: AppColors.primary),
-                      const SizedBox(height: 8),
-                      Text(name,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                    ]),
+      body: categories.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => LoadErrorState(
+            title: 'Services could not be loaded',
+            errorLabel: describeLoadError(e),
+            onRetry: () => ref.invalidate(categoriesProvider)),
+        data: (live) => live.isEmpty
+            ? const FriendlyEmpty(
+                icon: Icons.handyman_outlined,
+                title: 'No services yet',
+                subtitle:
+                    'No service categories have been configured yet.')
+            : GridView.count(
+                crossAxisCount: 3,
+                padding: const EdgeInsets.all(14),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 0.92,
+                children: [
+                  for (final name in live)
+                    GestureDetector(
+                      onTap: () {
+                        ref.read(selectedCategoryProvider.notifier).state =
+                            name;
+                        context.push('/search');
+                      },
+                      child: Container(
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: AppColors.border)),
+                        child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.handyman_outlined,
+                                  size: 34, color: AppColors.primary),
+                              const SizedBox(height: 8),
+                              Text(name,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600)),
+                            ]),
+                      ),
+                    ),
+                ],
               ),
-            ),
-        ],
       ),
     );
   }

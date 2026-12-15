@@ -1,10 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:hunar_near_me/core/demo/demo_store.dart';
 import 'package:hunar_near_me/features/chat/chat_models.dart';
 import 'package:hunar_near_me/features/chat/chat_screens.dart';
 import 'package:hunar_near_me/features/journey/journey_screens.dart';
@@ -12,9 +13,8 @@ import 'package:hunar_near_me/features/journey/journey_screens.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() async {
+  setUp(() {
     SharedPreferences.setMockInitialValues({});
-    await DemoStore.instance.resetForTest();
   });
 
   group('chat room identity (FR-CHAT-01)', () {
@@ -130,40 +130,56 @@ void main() {
     });
   });
 
-  group('demo thread actions', () {
-    test('send + reply + react + star + delete persist in store', () async {
-      final store = DemoStore.instance;
-      store.sendDemoMessage('demo_chat_bilal', 'The fan needs repairing',
-          replyToText: 'Hello');
-      final chat = store.chatById('demo_chat_bilal')!;
-      final mine = chat.messages.last;
-      expect(mine.text, 'The fan needs repairing');
-      expect(mine.replyToText, 'Hello');
-      store.mutateDemoMessage('demo_chat_bilal', mine, (d) {
-        d.reactions['me'] = '❤️';
-        d.starred = true;
-      });
-      expect(store.chatById('demo_chat_bilal')!.messages.last.starred, isTrue);
-      store.mutateDemoMessage(
-          'demo_chat_bilal', mine, (d) => d.deletedForEveryone = true);
+  group('thread actions (live document shapes)', () {
+    test('send shape carries reply; react/star/delete fields exist', () {
+      final m = messageDocShape(
+        senderId: 'cust1',
+        type: 'text',
+        text: 'The fan needs repairing',
+        replyToId: 'm0',
+        replyToText: 'Hello',
+        clientId: 'c1',
+      );
+      expect(m['text'], 'The fan needs repairing');
+      expect(m['replyToText'], 'Hello');
+      expect(m['reactions'], isEmpty);
+      expect(m['starredBy'], isEmpty);
+      expect(m['deletedFor'], isEmpty);
+      expect(m['deletedForEveryone'], isFalse);
+      // Deleted messages preview as deleted, never as their text.
       expect(
-          store.chatById('demo_chat_bilal')!.messages.last.deletedForEveryone,
-          isTrue);
+          messagePreview({'type': 'text', 'text': 'secret',
+            'deletedForEveryone': true}),
+          'This message was deleted');
     });
 
-    test('pin/mute/archive/block/unread', () {
-      final store = DemoStore.instance;
-      expect(store.demoUnread('demo_chat_nadeem'), greaterThan(0));
-      store.markDemoChatRead('demo_chat_nadeem');
-      expect(store.demoUnread('demo_chat_nadeem'), 0);
-      store.togglePinChat('demo_chat_bilal');
-      store.toggleMuteChat('demo_chat_bilal');
-      store.toggleArchiveChat('demo_chat_sana');
-      store.toggleBlockChat('demo_chat_sana');
-      expect(store.isPinnedChat('demo_chat_bilal'), isTrue);
-      expect(store.isMutedChat('demo_chat_bilal'), isTrue);
-      expect(store.isArchivedChat('demo_chat_sana'), isTrue);
-      expect(store.isBlockedChat('demo_chat_sana'), isTrue);
+    test('pin/mute/archive/block/unread are per-user live fields', () {
+      final d = chatDocShape(me: 'cust1', otherUid: 'work9');
+      for (final k in [
+        'pinnedBy',
+        'mutedBy',
+        'archivedBy',
+        'blockedBy',
+      ]) {
+        expect(d[k], isEmpty, reason: k);
+      }
+      expect(d['unreadCounts'], {'cust1': 0, 'work9': 0});
+      // The live screen toggles exactly these fields on Firestore
+      // and resets only my unread count when the thread is read.
+      final screens =
+          File('lib/features/chat/chat_screens.dart').readAsStringSync();
+      for (final field in [
+        "'pinnedBy'",
+        "'mutedBy'",
+        "'archivedBy'",
+        "'blockedBy'",
+        "'unreadCounts.\$me': 0",
+        "'reactions.\$_uid'",
+        "'starredBy'",
+        "'deletedForEveryone': true",
+      ]) {
+        expect(screens, contains(field), reason: field);
+      }
     });
   });
 
@@ -171,36 +187,41 @@ void main() {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(home: child));
+    await tester.pumpWidget(
+        ProviderScope(child: MaterialApp(home: child)));
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('360x740 chat inbox renders, no overflow', (tester) async {
+  testWidgets('360x740 chat inbox: backend unavailable, no sample chats',
+      (tester) async {
     await pumpAt(tester, const ChatInboxScreen());
     expect(find.text('Chats'), findsWidgets);
+    expect(find.text('Chats could not be loaded'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Bilal Hussain'), findsNothing);
+    expect(find.textContaining('Demo'), findsNothing);
     expect(tester.takeException(), isNull);
     await expectLater(find.byType(ChatInboxScreen),
         matchesGoldenFile('goldens/chat_inbox_360.png'));
   });
 
-  testWidgets('360x740 demo chat thread: send message, auto-reply arrives',
-      (tester) async {
-    await pumpAt(tester, const ChatRoomScreen(chatId: 'demo_chat_bilal'));
-    expect(find.text('Bilal Hussain'), findsWidgets);
-    await tester.enterText(find.byType(TextField).last, 'Can you come tomorrow?');
-    await tester.pump();
-    await tester.tap(find.byIcon(Icons.send));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Can you come tomorrow?'), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1800));
-    expect(find.textContaining('Demo reply'), findsWidgets);
+  testWidgets(
+      '360x740 chat thread without backend: could-not-load state, '
+      'no auto-reply', (tester) async {
+    await pumpAt(tester, const ChatRoomScreen(chatId: 'cust1_work9'));
+    expect(find.text('Chat could not be loaded'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Bilal Hussain'), findsNothing);
+    expect(find.textContaining('Demo reply'), findsNothing);
+    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
     expect(tester.takeException(), isNull);
     await expectLater(find.byType(ChatRoomScreen),
         matchesGoldenFile('goldens/chat_thread_360.png'));
   });
 
-  testWidgets('tap Chat on worker profile opens a working thread',
-      (tester) async {
+  testWidgets(
+      'worker profile without backend: profile could not be loaded, '
+      'no chat thread is faked', (tester) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -208,7 +229,7 @@ void main() {
       GoRoute(
           path: '/',
           builder: (_, __) =>
-              const WorkerProfileScreen(workerId: 'demo_w_bilal')),
+              const WorkerProfileScreen(workerId: 'worker_fixture_1')),
       GoRoute(
           path: '/chat/:id',
           builder: (_, s) => ChatRoomScreen(chatId: s.pathParameters['id']!)),
@@ -217,21 +238,22 @@ void main() {
     await tester.pumpWidget(
         ProviderScope(child: MaterialApp.router(routerConfig: router)));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byIcon(Icons.chat_bubble_outline));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 800));
-    expect(find.byType(ChatRoomScreen), findsOneWidget);
-    expect(find.text('Bilal Hussain'), findsWidgets);
+    expect(find.text('Profile could not be loaded'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Bilal Hussain'), findsNothing);
+    expect(find.byIcon(Icons.chat_bubble_outline), findsNothing);
+    expect(find.byType(ChatRoomScreen), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('long-press message opens actions with react/reply/delete',
+  testWidgets(
+      'chat thread without backend has no message actions to open',
       (tester) async {
-    await pumpAt(tester, const ChatRoomScreen(chatId: 'demo_chat_bilal'));
-    await tester.longPress(find.textContaining('electrician').first);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Reply'), findsOneWidget);
-    expect(find.text('Delete for me'), findsOneWidget);
-    expect(find.text('❤️'), findsOneWidget);
+    await pumpAt(tester, const ChatRoomScreen(chatId: 'cust1_work9'));
+    expect(find.text('Chat could not be loaded'), findsOneWidget);
+    expect(find.text('Reply'), findsNothing);
+    expect(find.text('Delete for me'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

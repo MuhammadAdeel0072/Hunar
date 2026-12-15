@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hunar_near_me/core/models/models.dart';
 
 import 'package:hunar_near_me/features/auth/auth_screens.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    // Branding clears legacy on-device copies via SharedPreferences.
+    SharedPreferences.setMockInitialValues({});
+  });
+
   testWidgets('golden: welcome, register and OTP at 360x740', (tester) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1.0;

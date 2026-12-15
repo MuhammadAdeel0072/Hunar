@@ -47,18 +47,13 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   bool _verified = true, _loading = false, _locating = false;
   LatLng? _myPosition; // set only after a successful GPS fix
   double? _accuracy;
-  final _search = TextEditingController(), _note = TextEditingController();
+  final _search = TextEditingController(), _note = TextEditingController(),
+      _manual = TextEditingController();
+  int _reverseGen = 0;
   final _searchFocus = FocusNode();
   bool _showSuggestions = false;
   String _query = '';
 
-  static const shortcuts = {
-    'Johar Town': LatLng(31.4697, 74.2728),
-    'DHA': LatLng(31.4800, 74.4000),
-    'Gulberg': LatLng(31.5204, 74.3587),
-    'F-7 Islamabad': LatLng(33.7215, 73.0540),
-    'Clifton Karachi': LatLng(24.8138, 67.0300),
-  };
 
   @override
   void initState() {
@@ -73,6 +68,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   void dispose() {
     _search.dispose();
     _note.dispose();
+    _manual.dispose();
     _searchFocus.dispose();
     super.dispose();
   }
@@ -94,23 +90,28 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   }
 
   Future<void> _reverse() async {
+    final gen = ++_reverseGen;
+    final point = _center;
     if (mounted) setState(() => _loading = true);
-    try {
-      final p =
-          (await placemarkFromCoordinates(_center.latitude, _center.longitude))
-              .first;
-      final parts = [p.street, p.subLocality, p.locality]
-          .where((e) => e != null && e.isNotEmpty)
-          .toList();
-      _address = parts.join(', ');
-      _area = p.subLocality?.isNotEmpty == true
-          ? p.subLocality!
-          : (p.locality ?? '');
-      _verified = _address.isNotEmpty;
-    } catch (_) {
-      _address = '';
-      _area = '';
-      _verified = false; // rural / unmapped area
+    // Nominatim first: platform geocoding is unavailable on web,
+    // which previously produced "Address not found" for valid pins.
+    final geo = await reverseGeocode(point);
+    if (gen != _reverseGen) return; // stale: pin moved again
+    if (geo != null) {
+      _address = geo.address; _area = geo.area; _verified = true;
+    } else {
+      try {
+        final pm = (await placemarkFromCoordinates(
+                point.latitude, point.longitude)).first;
+        if (gen != _reverseGen) return;
+        _address = [pm.street, pm.subLocality, pm.locality]
+            .where((e) => e != null && e.isNotEmpty).join(', ');
+        _area = pm.subLocality?.isNotEmpty == true
+            ? pm.subLocality! : (pm.locality ?? '');
+        _verified = _address.isNotEmpty;
+      } catch (_) {
+        _address = ''; _area = ''; _verified = false;
+      }
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -188,7 +189,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
     final point = LocationPoint(
         lat: _center.latitude,
         lng: _center.longitude,
-        address: _address,
+        address: resolveLocationAddress(geocoded: _address, manual: _manual.text),
         areaLabel: _area,
         landmark: _note.text.trim(),
         verified: _verified);
@@ -352,7 +353,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                           child: ListView(
                             scrollDirection: Axis.horizontal,
                             children: [
-                              for (final e in shortcuts.entries)
+                              for (final e in (ref.watch(popularAreasProvider).valueOrNull ?? const <String, LatLng>{}).entries)
                                 Padding(
                                   padding: const EdgeInsets.only(right: 8),
                                   child: ActionChip(
@@ -423,6 +424,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                   child: SuggestionDropdown(
                     query: _query,
                     centre: _center,
+                    popularAreas: ref.watch(popularAreasProvider).valueOrNull ?? const {},
                     onPlace: _goToPlace,
                     onCurrentLocation: () {
                       _searchFocus.unfocus();
@@ -456,8 +458,10 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                               _loading
                                   ? 'Finding address…'
                                   : (_address.isEmpty
-                                      ? 'The pinned location will be saved. '
-                                          'Address not found.'
+                                      ? 'Pinned location selected '
+                                          '(${_center.latitude.toStringAsFixed(5)}, '
+                                          '${_center.longitude.toStringAsFixed(5)}). '
+                                          'Enter the address manually below (optional).'
                                       : _address),
                               style: const TextStyle(
                                   fontWeight: FontWeight.w700, fontSize: 15))),
@@ -477,6 +481,13 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                                   fontSize: 12,
                                   color: AppColors.textSecondary))),
                     const SizedBox(height: 10),
+                    if (_address.isEmpty && !_loading) ...[
+                      TextField(
+                          controller: _manual,
+                          decoration: const InputDecoration(
+                              hintText: 'Address (manual entry, optional)')),
+                      const SizedBox(height: 10),
+                    ],
                     TextField(
                         controller: _note,
                         decoration: const InputDecoration(

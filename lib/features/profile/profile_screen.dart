@@ -118,7 +118,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
       );
       return ListView(padding: const EdgeInsets.all(16), children: [
         if (loadFailed) ...[
-          // The signed-in account below is real, never demo: say plainly
+          // The signed-in account below is real, say plainly
           // that the live profile document could not be loaded (v5.1.8).
           InfoBanner(
             margin: EdgeInsets.zero,
@@ -132,7 +132,7 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
           ),
           const SizedBox(height: 12),
         ],
-        // Header: the user's OWN name/photo (v5.1.5), never demo data.
+        // Header: the user's OWN name/photo (v5.1.5), from the account.
         ListenableBuilder(
           listenable: LocalProfile.instance,
           builder: (_, __) {
@@ -467,7 +467,8 @@ class HelpScreen extends StatelessWidget {
           )),
           Card(
               child: ListTile(
-            leading: const Icon(Icons.confirmation_number_outlined, color: AppColors.primary),
+            leading: const Icon(Icons.confirmation_number_outlined,
+                color: AppColors.primary),
             title: const Text('Support tickets'),
             subtitle: const Text('Submit and track a support ticket'),
             trailing: const Icon(Icons.chevron_right),

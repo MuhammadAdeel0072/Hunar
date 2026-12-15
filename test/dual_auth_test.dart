@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/models/models.dart';
 import 'package:hunar_near_me/features/auth/add_mobile_screen.dart';
 import 'package:hunar_near_me/features/auth/auth_repository.dart';
@@ -236,6 +237,11 @@ class Harness {
   ProviderScope scope(Widget child) => ProviderScope(overrides: [
         authRepoProvider.overrideWithValue(repo),
         emailServiceProvider.overrideWithValue(service),
+        // Live admin categories as an isolated fixture: worker
+        // signup professions come from Firestore, with no bundled
+        // fallback list.
+        categoriesProvider.overrideWith(
+            (ref) => Stream.value(const ['Electrician', 'Plumber'])),
       ], child: child);
 }
 

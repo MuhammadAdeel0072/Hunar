@@ -48,7 +48,6 @@ class Worker {
       required this.radiusKm,
       required this.available,
       required this.verified,
-      this.isDemo = false,
       this.photoUrl,
       this.photoData,
       this.categories = const [],
@@ -60,8 +59,6 @@ class Worker {
   final double rating, lat, lng, radiusKm;
   final int reviewCount, baseFee;
   final bool available, verified;
-  /// True only for on-phone demo seed data (v5.1.1); UI must label it.
-  final bool isDemo;
   final String? photoUrl;
   /// Synced profile photo (base64 JPEG data URI, v5.1.11).
   final String? photoData;
@@ -80,7 +77,7 @@ class Worker {
       areaLabel: areaLabel ?? this.areaLabel, rating: rating,
       reviewCount: reviewCount, baseFee: baseFee,
       lat: lat ?? this.lat, lng: lng ?? this.lng, radiusKm: radiusKm,
-      available: available, verified: verified, isDemo: isDemo,
+      available: available, verified: verified,
       photoUrl: photoUrl, photoData: photoData, categories: categories,
       status: status, experienceYears: experienceYears, bio: bio,
       services: services);

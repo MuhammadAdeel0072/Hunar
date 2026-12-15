@@ -17,11 +17,13 @@
 const bool kAdminBuild =
     bool.fromEnvironment('ADMIN_BUILD', defaultValue: true);
 
-/// Dev-only gallery of the 176 generated design screens (/gallery,
-/// /screen/:id — including the generated admin SCRs). Off in both
-/// release builds so the registry tree-shakes out; enable only for
-/// design review with `--dart-define=SHOW_GALLERY=true`.
-const bool kShowGallery = bool.fromEnvironment('SHOW_GALLERY');
+/// The generated prototype gallery (/gallery, /screen/:id) is removed
+/// from production routing: no route references the `lib/screens`
+/// registry, and this flag is permanently false — a
+/// `--dart-define=SHOW_GALLERY=true` no longer re-enables it. Kept
+/// only so existing callers/tests compile during the staged removal.
+@Deprecated('Prototype gallery removed from routing; always false')
+const bool kShowGallery = false;
 
 /// Launcher / app-bar label for this build.
 String get appLabel => 'Hunar Near Me';

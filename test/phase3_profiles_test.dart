@@ -261,7 +261,7 @@ void main() {
       await pumpScreen(
           tester, ['Electrician', 'Plumber', 'Solar Panel Installation']);
       // Admin-created category is selectable without an app update;
-      // the bundled fallback label is not shown.
+      // no bundled/starter list is substituted for the live list.
       expect(find.widgetWithText(FilterChip, 'Solar Panel Installation'),
           findsOneWidget);
       expect(find.textContaining('Starter list'), findsNothing);
@@ -282,11 +282,18 @@ void main() {
       expect(find.text('Profile incomplete'), findsOneWidget);
     });
 
-    testWidgets('empty live list shows the labelled starter fallback',
-        (tester) async {
+    testWidgets(
+        'empty live list is a genuine empty state: no bundled '
+        'categories are substituted', (tester) async {
       await pumpScreen(tester, const []);
-      expect(find.textContaining('Starter list'), findsOneWidget);
-      expect(find.widgetWithText(FilterChip, 'Electrician'), findsOneWidget);
+      expect(find.byType(FilterChip), findsNothing);
+      expect(find.widgetWithText(FilterChip, 'Electrician'), findsNothing);
+      expect(find.widgetWithText(FilterChip, 'Plumber'), findsNothing);
+      expect(
+          find.textContaining('No service categories are available yet'),
+          findsOneWidget);
+      // The profile still reports the missing category honestly.
+      expect(find.textContaining('At least one category'), findsOneWidget);
     });
   });
 }

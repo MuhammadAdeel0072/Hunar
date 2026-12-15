@@ -20,7 +20,7 @@ import 'admin_core.dart';
 ///
 /// The admin account is a separate e-mail + password account. The
 /// first SuperAdmin is claimed once with an owner setup code checked
-/// on the server (`claimSuperAdmin`); no setup code or demo
+/// on the server (`claimSuperAdmin`); no setup code or sample
 /// credential is ever hardcoded or shown in the UI.
 
 /// Seam so tests can drive the flow with a fake (no Firebase).
@@ -204,8 +204,8 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
         // dashboard must never open password-only.
         setState(() => _error =
             'Authenticator verification is unavailable, so Admin access '
-            'is blocked. The dashboard never opens with password only. '
-            'See docs/PHASE_2_AUTHENTICATION.md.\nCode: ${e.code}');
+                'is blocked. The dashboard never opens with password only. '
+                'See docs/PHASE_2_AUTHENTICATION.md.\nCode: ${e.code}');
       } else {
         setState(() => _error = e.message);
       }
@@ -254,8 +254,12 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
             if (_step == _LoginStep.form) ...[
               _adminAuthHeader('Admin login',
                   'For the owner only. Sign in with your separate admin email and password.'),
-              if (!adminBackendReady) ...[
-                const DemoBanner(),
+              if (!adminBackendReady && widget.gateway == null) ...[
+                const InfoBanner(
+                    margin: EdgeInsets.zero,
+                    message: 'Admin backend is not configured in this '
+                        'build, so Admin sign-in is unavailable. '
+                        'Complete server setup first.'),
                 const SizedBox(height: 14),
               ],
               _fieldLabel('Admin email'),
@@ -280,7 +284,10 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
                   label: 'Admin login',
                   trailing: Icons.arrow_forward,
                   loading: _busy,
-                  onPressed: _busy ? null : _login),
+                  onPressed:
+                      (_busy || (!adminBackendReady && widget.gateway == null))
+                          ? null
+                          : _login),
               const SizedBox(height: 14),
               const Divider(),
               const Text('Setting up Admin for the first time?',
@@ -439,8 +446,12 @@ class _OwnerSetupState extends ConsumerState<OwnerSetupScreen> {
                 'This happens only once. Enter your admin email, a new separate '
                     'admin password, and the owner setup code. After this, '
                     'setup is closed permanently.'),
-            if (!adminBackendReady) ...[
-              const DemoBanner(),
+            if (!adminBackendReady && widget.gateway == null) ...[
+              const InfoBanner(
+                  margin: EdgeInsets.zero,
+                  message: 'Admin backend is not configured in this '
+                      'build, so Owner setup is unavailable. '
+                      'Complete server setup first.'),
               const SizedBox(height: 14),
             ],
             _fieldLabel('Admin email'),
@@ -485,7 +496,10 @@ class _OwnerSetupState extends ConsumerState<OwnerSetupScreen> {
                 label: 'Claim SuperAdmin',
                 trailing: Icons.arrow_forward,
                 loading: _busy,
-                onPressed: _busy ? null : _submit),
+                onPressed:
+                    (_busy || (!adminBackendReady && widget.gateway == null))
+                        ? null
+                        : _submit),
             const SizedBox(height: 10),
             TextButton(
                 onPressed: () => context.go('/admin-login'),
@@ -517,7 +531,7 @@ class _TotpEnrollState extends ConsumerState<TotpEnrollScreen> {
   int _secondsToNextCode = 0;
 
   AdminAuthGateway get _gw => widget.gateway ?? FirebaseAdminAuthGateway();
-  bool get _demo => !adminBackendReady && widget.gateway == null;
+  bool get _backendUnavailable => !adminBackendReady && widget.gateway == null;
 
   @override
   void initState() {
@@ -532,12 +546,23 @@ class _TotpEnrollState extends ConsumerState<TotpEnrollScreen> {
   }
 
   Future<void> _start() async {
-    if (_demo) {
+    if (mounted) {
       setState(() {
-        _loading = false;
-        _secret = 'DEMOKEYDEMOKEYDEMOKEYDEMOKEYDEMO';
-        _otpauthUri = 'otpauth://totp/Hunar%20Admin:demo?secret=DEMO';
+        _loading = true;
+        _error = null;
       });
+    }
+    if (_backendUnavailable) {
+      // No server-issued secret exists, so none is shown: enrollment
+      // is unavailable until the backend is configured.
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Admin backend is not configured in this build, so '
+              'authenticator enrollment is unavailable. Complete '
+              'server setup first.';
+        });
+      }
       return;
     }
     try {
@@ -637,147 +662,150 @@ class _TotpEnrollState extends ConsumerState<TotpEnrollScreen> {
             title: const Text('Authenticator setup')),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_backupCodes == null) ...[
-                        _adminAuthHeader(
-                            'Set up your authenticator',
-                            'In Google Authenticator (or any authenticator app), '
-                                'use "Enter a setup key" to enter this key, then '
-                                'confirm the app 6-digit code here.'),
-                        if (_demo) ...[
-                          const DemoBanner(),
-                          const SizedBox(height: 14),
-                        ],
-                        Row(children: [
-                          const Text('Setup key',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w600, fontSize: 13)),
-                          if (_demo) ...[
-                            const SizedBox(width: 8),
-                            const DemoBadge(),
-                          ],
-                        ]),
-                        const SizedBox(height: 6),
-                        Card(
-                          child: ListTile(
-                            title: SelectableText(_groupedSecret,
-                                style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 1.2)),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.copy_outlined),
-                              onPressed: _secret == null
-                                  ? null
-                                  : () => _copy('Setup key', _secret!),
-                            ),
-                          ),
-                        ),
-                        if (_otpauthUri != null) ...[
-                          const SizedBox(height: 12),
-                          _fieldLabel('otpauth link (advanced)'),
-                          Card(
-                            child: ListTile(
-                              title: SelectableText(_otpauthUri!,
-                                  style: const TextStyle(
-                                      fontSize: 11.5, fontFamily: 'monospace')),
-                              trailing: IconButton(
-                                icon: const Icon(Icons.copy_outlined),
-                                onPressed: () =>
-                                    _copy('otpauth link', _otpauthUri!),
+            : _backupCodes == null && _secret == null
+                ? AdminLoadError(
+                    title: 'Authenticator setup unavailable',
+                    message: _error ??
+                        'The server did not issue a setup key. '
+                            'Please try again.',
+                    onRetry: _start)
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (_backupCodes == null) ...[
+                            _adminAuthHeader(
+                                'Set up your authenticator',
+                                'In Google Authenticator (or any authenticator app), '
+                                    'use "Enter a setup key" to enter this key, then '
+                                    'confirm the app 6-digit code here.'),
+                            const Row(children: [
+                              Text('Setup key',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13)),
+                            ]),
+                            const SizedBox(height: 6),
+                            Card(
+                              child: ListTile(
+                                title: SelectableText(_groupedSecret,
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 1.2)),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.copy_outlined),
+                                  onPressed: _secret == null
+                                      ? null
+                                      : () => _copy('Setup key', _secret!),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        _fieldLabel('Authenticator 6-digit code'),
-                        AppField(
-                            controller: _code,
-                            hint: '123456',
-                            icon: Icons.pin_outlined,
-                            keyboard: TextInputType.number),
-                        if (_error != null) ...[
-                          const SizedBox(height: 12),
-                          Text(_error!,
-                              style: const TextStyle(color: AppColors.danger)),
-                        ],
-                        const SizedBox(height: 18),
-                        PrimaryButton(
-                            label: _demo
-                                ? 'Demo — confirmation will work after server setup'
-                                : 'Confirm authenticator',
-                            trailing: Icons.check,
-                            loading: _busy,
-                            onPressed: (_busy || _demo) ? null : _confirm),
-                      ] else ...[
-                        _adminAuthHeader(
-                            'Save your backup codes',
-                            'These codes are shown only once. If you lose your phone, '
-                                'they are how you open the dashboard. Write them down somewhere safe; '
-                                'screenshots are not possible on Admin screens.'),
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Wrap(
-                              spacing: 18,
-                              runSpacing: 12,
-                              children: [
-                                for (final c in _backupCodes!)
-                                  SelectableText(c,
+                            if (_otpauthUri != null) ...[
+                              const SizedBox(height: 12),
+                              _fieldLabel('otpauth link (advanced)'),
+                              Card(
+                                child: ListTile(
+                                  title: SelectableText(_otpauthUri!,
                                       style: const TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700)),
-                              ],
+                                          fontSize: 11.5,
+                                          fontFamily: 'monospace')),
+                                  trailing: IconButton(
+                                    icon: const Icon(Icons.copy_outlined),
+                                    onPressed: () =>
+                                        _copy('otpauth link', _otpauthUri!),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+                            _fieldLabel('Authenticator 6-digit code'),
+                            AppField(
+                                controller: _code,
+                                hint: '123456',
+                                icon: Icons.pin_outlined,
+                                keyboard: TextInputType.number),
+                            if (_error != null) ...[
+                              const SizedBox(height: 12),
+                              Text(_error!,
+                                  style:
+                                      const TextStyle(color: AppColors.danger)),
+                            ],
+                            const SizedBox(height: 18),
+                            PrimaryButton(
+                                label: 'Confirm authenticator',
+                                trailing: Icons.check,
+                                loading: _busy,
+                                onPressed: _busy ? null : _confirm),
+                          ] else ...[
+                            _adminAuthHeader(
+                                'Save your backup codes',
+                                'These codes are shown only once. If you lose your phone, '
+                                    'they are how you open the dashboard. Write them down somewhere safe; '
+                                    'screenshots are not possible on Admin screens.'),
+                            Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Wrap(
+                                  spacing: 18,
+                                  runSpacing: 12,
+                                  children: [
+                                    for (final c in _backupCodes!)
+                                      SelectableText(c,
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w700)),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        OutlineButtonX(
-                            label: 'Copy backup codes',
-                            icon: Icons.copy_outlined,
-                            onPressed: () => _copy(
-                                'Backup codes', _backupCodes!.join('\n'))),
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          value: _savedCodes,
-                          onChanged: (v) =>
-                              setState(() => _savedCodes = v ?? false),
-                          title: const Text('I have saved my backup codes'),
-                        ),
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                              color: const Color(0xFFFFF3D6),
-                              borderRadius: BorderRadius.circular(12)),
-                          child: Text(
-                            _secondsToNextCode > 0
-                                ? 'Important: the code just used to confirm '
-                                    'cannot be used again. '
-                                    'Wait for the NEXT authenticator code — '
-                                    '$_secondsToNextCode seconds remaining.'
-                                : 'A new authenticator code is now available. '
-                                    'Enter that new code on the next screen.',
-                            style: const TextStyle(fontSize: 13, height: 1.4),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        PrimaryButton(
-                            label: _secondsToNextCode > 0
-                                ? 'Wait for the next code ($_secondsToNextCode s)'
-                                : 'Enter the code for the dashboard',
-                            trailing: Icons.arrow_forward,
-                            onPressed: (_savedCodes && _secondsToNextCode == 0)
-                                ? () => context.go('/admin-totp', extra: true)
-                                : null),
-                      ],
-                    ]),
-              ),
+                            const SizedBox(height: 10),
+                            OutlineButtonX(
+                                label: 'Copy backup codes',
+                                icon: Icons.copy_outlined,
+                                onPressed: () => _copy(
+                                    'Backup codes', _backupCodes!.join('\n'))),
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              value: _savedCodes,
+                              onChanged: (v) =>
+                                  setState(() => _savedCodes = v ?? false),
+                              title: const Text('I have saved my backup codes'),
+                            ),
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF3D6),
+                                  borderRadius: BorderRadius.circular(12)),
+                              child: Text(
+                                _secondsToNextCode > 0
+                                    ? 'Important: the code just used to confirm '
+                                        'cannot be used again. '
+                                        'Wait for the NEXT authenticator code — '
+                                        '$_secondsToNextCode seconds remaining.'
+                                    : 'A new authenticator code is now available. '
+                                        'Enter that new code on the next screen.',
+                                style:
+                                    const TextStyle(fontSize: 13, height: 1.4),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            PrimaryButton(
+                                label: _secondsToNextCode > 0
+                                    ? 'Wait for the next code ($_secondsToNextCode s)'
+                                    : 'Enter the code for the dashboard',
+                                trailing: Icons.arrow_forward,
+                                onPressed: (_savedCodes &&
+                                        _secondsToNextCode == 0)
+                                    ? () =>
+                                        context.go('/admin-totp', extra: true)
+                                    : null),
+                          ],
+                        ]),
+                  ),
       );
 }
 

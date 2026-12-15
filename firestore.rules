@@ -762,6 +762,23 @@ service cloud.firestore {
         && photoValueOk(request.resource.data.get('participantPhotos', {})
              .get(request.auth.uid, ''))
         && chatMembersOnly(request.resource.data)
+        // Booking/request linkage may only point at a booking or bid
+        // between these same two participants (losing bidders cannot
+        // attach an unrelated bookingId to keep messaging).
+        && (request.resource.data.get('bookingId', '')
+              == resource.data.get('bookingId', '')
+            || (request.resource.data.get('bookingId', '') != ''
+              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
+                   == resource.data.customerId
+              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+                   == resource.data.workerId))
+        && (request.resource.data.get('requestId', '')
+              == resource.data.get('requestId', '')
+            || (request.resource.data.get('requestId', '') != ''
+              && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId
+                   == resource.data.customerId
+              && get(/databases/$(db)/documents/offers/$(request.resource.data.requestId + '_' + resource.data.workerId)).data.status
+                   in ['pending', 'countered', 'accepted']))
         // Nobody may attribute the last message to the other side.
         && (!('lastSenderId' in request.resource.data.diff(resource.data)
                 .affectedKeys())
@@ -785,7 +802,11 @@ service cloud.firestore {
           && isParticipant(parentChat())
           // Losing/closed bids reject new messages (FR-CHAT-001);
           // the winner's booking chat continues.
-          && (parentChat().get('bookingId', '') != ''
+          && ((parentChat().get('bookingId', '') != ''
+              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.customerId
+                   == parentChat().customerId
+              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.workerId
+                   == parentChat().workerId)
               || parentChat().get('requestId', '') == ''
               || get(/databases/$(db)/documents/offers/$(parentChat().requestId + '_' + parentChat().workerId)).data.status
                    in ['pending', 'countered', 'accepted'])

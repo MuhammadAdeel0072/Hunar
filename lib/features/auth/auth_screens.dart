@@ -174,7 +174,10 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Stack(children: [
-                    Image.asset(category.asset, width: 60, height: 60),
+                    category.asset.isEmpty
+                        ? const Icon(Icons.handyman_outlined,
+                            size: 60, color: AppColors.primary)
+                        : Image.asset(category.asset, width: 60, height: 60),
                     if (selected)
                       const Positioned(
                         top: 0,
@@ -259,8 +262,8 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 crossAxisSpacing: 10,
                 childAspectRatio: 0.92,
                 children: [
-                  for (final category in fallbackCategories)
-                    _categoryCard(category),
+                  for (final name in ref.watch(categoriesProvider).valueOrNull ?? const <String>[])
+                    _categoryCard(Category(name, '')),
                 ],
               ),
             ),
@@ -538,10 +541,12 @@ class _SignupState extends State<SignupScreen> {
                                   color: AppColors.textSecondary),
                               hintText: 'Choose your profession'),
                           items: [
-                            for (final c in fallbackCategories
-                                .where((c) => c.name != 'More'))
+                            for (final name in ref
+                                    .watch(categoriesProvider)
+                                    .valueOrNull ??
+                                const <String>[])
                               DropdownMenuItem(
-                                  value: c.name, child: Text(c.name))
+                                  value: name, child: Text(name))
                           ],
                           onChanged: (v) => setState(() => _trade = v),
                           validator: (v) =>

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/data/categories.dart';
+import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
 import 'auth_repository.dart';
@@ -145,9 +145,11 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
                               color: AppColors.textSecondary),
                           hintText: 'Choose your profession'),
                       items: [
-                        for (final c in fallbackCategories
-                            .where((c) => c.name != 'More'))
-                          DropdownMenuItem(value: c.name, child: Text(c.name))
+                        for (final name in ref
+                                .watch(categoriesProvider)
+                                .valueOrNull ??
+                            const <String>[])
+                          DropdownMenuItem(value: name, child: Text(name))
                       ],
                       onChanged: (v) => setState(() => _trade = v),
                       validator: (v) =>

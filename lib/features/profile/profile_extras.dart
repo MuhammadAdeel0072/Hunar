@@ -9,7 +9,6 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/app_config.dart';
 import '../../core/data/providers.dart';
-import '../../core/demo/demo_store.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/connection_status.dart';
@@ -188,7 +187,6 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
             'createdAt': FieldValue.serverTimestamp(),
           });
         }
-        await lp.mirrorPhotoToWorkerDoc();
         synced = true;
         ref.invalidate(myProfileProvider);
       }
@@ -423,79 +421,76 @@ class _SavedAddressesState extends ConsumerState<SavedAddressesScreen> {
   }
 }
 
-/// Favourite workers list.
+/// Favourite workers list (live Firestore workers only; stale ids that
+/// no longer resolve to a live worker are simply not shown).
 class FavouritesScreen extends ConsumerWidget {
   const FavouritesScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Firestore favourites merge in on entry (guarded per account).
     LocalProfile.instance.syncWithFirestore();
+    final workersAsync = ref.watch(workersProvider('All'));
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/profile'),
           title: const Text('Favourite workers')),
-      body: ListenableBuilder(
-        listenable: LocalProfile.instance,
-        builder: (_, __) {
-          final real =
-              ref.watch(workersProvider('All')).valueOrNull ?? const <Worker>[];
-          final byId = <String, Worker>{
-            for (final w in demoWorkers) w.id: w,
-            for (final w in real) w.id: w,
-          };
-          final favs = LocalProfile.instance.favourites
-              .map((id) => byId[id])
-              .whereType<Worker>()
-              .toList();
-          if (favs.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.favorite_border,
-                      size: 52, color: AppColors.textSecondary),
-                  const SizedBox(height: 12),
-                  const Text(
-                      'No favourite workers yet.\nTap the heart button on a '
-                      'worker profile to add one.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textSecondary)),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: 220,
-                    child: PrimaryButton(
-                        label: 'Browse workers',
-                        onPressed: () => context.go('/search')),
-                  ),
-                ]),
-              ),
-            );
-          }
-          // Real and demo favourites are never mixed in one list: live
-          // workers first, demo workers in their own labelled section.
-          final realFavs = favs.where((w) => !w.isDemo).toList();
-          final demoFavs = favs.where((w) => w.isDemo).toList();
-          return ListView(padding: const EdgeInsets.all(16), children: [
-            if (realFavs.isNotEmpty) ...[
+      body: workersAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) {
+          logLoadError('favourite workers', e);
+          return FriendlyEmpty(
+            icon: Icons.cloud_off_outlined,
+            title: 'Favourite workers could not be loaded',
+            subtitle:
+                'Check your internet connection and try again.\n${describeLoadError(e)}',
+            actionLabel: 'Retry',
+            onAction: () => ref.invalidate(workersProvider('All')),
+          );
+        },
+        data: (real) => ListenableBuilder(
+          listenable: LocalProfile.instance,
+          builder: (_, __) {
+            final byId = <String, Worker>{for (final w in real) w.id: w};
+            final favs = LocalProfile.instance.favourites
+                .map((id) => byId[id])
+                .whereType<Worker>()
+                .toList();
+            if (favs.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.favorite_border,
+                        size: 52, color: AppColors.textSecondary),
+                    const SizedBox(height: 12),
+                    const Text(
+                        'No favourite workers yet.\nTap the heart button on a '
+                        'worker profile to add one.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.textSecondary)),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: 220,
+                      child: PrimaryButton(
+                          label: 'Browse workers',
+                          onPressed: () => context.go('/search')),
+                    ),
+                  ]),
+                ),
+              );
+            }
+            return ListView(padding: const EdgeInsets.all(16), children: [
               const Text('Live workers',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               const SizedBox(height: 10),
-              for (final w in realFavs)
+              for (final w in favs)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: WorkerCard(w: w),
                 ),
-            ],
-            if (demoFavs.isNotEmpty) ...[
-              const DemoSectionHeader(compact: true),
-              for (final w in demoFavs)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: WorkerCard(w: w),
-                ),
-            ],
-          ]);
-        },
+            ]);
+          },
+        ),
       ),
     );
   }

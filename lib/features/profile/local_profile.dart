@@ -29,6 +29,7 @@ class LocalProfile extends ChangeNotifier {
   static final LocalProfile instance = LocalProfile._();
   static const _key = 'hunar_local_profile_v1';
   bool _loaded = false;
+  String? _ownerUid;
 
   String name = '';
   String bio = '';
@@ -73,6 +74,7 @@ class LocalProfile extends ChangeNotifier {
       final raw = prefs.getString(_key);
       if (raw != null) {
         final j = jsonDecode(raw) as Map<String, dynamic>;
+        _ownerUid = j['ownerUid'] as String?;
         name = j['name'] as String? ?? '';
         bio = j['bio'] as String? ?? '';
         city = j['city'] as String? ?? '';
@@ -103,6 +105,7 @@ class LocalProfile extends ChangeNotifier {
       await prefs.setString(
           _key,
           jsonEncode({
+            'ownerUid': _ownerUid,
             'name': name,
             'bio': bio,
             'city': city,
@@ -187,23 +190,6 @@ class LocalProfile extends ChangeNotifier {
     }
   }
 
-  /// Mirrors the photo onto the public worker document when one
-  /// exists, so worker cards/profiles show it. A missing worker
-  /// document (customer/Admin account) is not an error.
-  Future<void> mirrorPhotoToWorkerDoc() async {
-    if (!firebaseReady) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
-    try {
-      await FirebaseFirestore.instance.collection('workers').doc(uid).update({
-        'photoData': photoData ?? '',
-        'photoUrl': photoUrl ?? '',
-      });
-    } catch (e) {
-      debugPrint('LocalProfile worker photo mirror pending: $e');
-    }
-  }
-
   /// Uploads the current photo state (set or cleared) to
   /// users/{uid}.photoData and mirrors it to the worker document.
   /// Returns null on success, otherwise the error code to show.
@@ -221,7 +207,6 @@ class LocalProfile extends ChangeNotifier {
     } catch (e) {
       return 'unknown';
     }
-    await mirrorPhotoToWorkerDoc();
     return null;
   }
 
@@ -271,6 +256,13 @@ class LocalProfile extends ChangeNotifier {
     _syncing = true;
     try {
       await ensureLoaded();
+      if (_ownerUid != uid) {
+        _ownerUid = uid;
+        name = bio = city = '';
+        photoBase64 = photoData = photoUrl = null;
+        favourites.clear();
+        addresses.clear();
+      }
       final doc =
           await FirebaseFirestore.instance.collection('users').doc(uid).get();
       final m = doc.data();
@@ -291,9 +283,9 @@ class LocalProfile extends ChangeNotifier {
         notifyBookings = m['notifyBookings'] as bool;
       }
       // Fill identity fields from the account on a fresh device.
-      if (name.isEmpty && m['name'] is String) name = m['name'] as String;
-      if (bio.isEmpty && m['bio'] is String) bio = m['bio'] as String;
-      if (city.isEmpty && m['city'] is String) city = m['city'] as String;
+      if (m['name'] is String) name = m['name'] as String;
+      if (m['bio'] is String) bio = m['bio'] as String;
+      if (m['city'] is String) city = m['city'] as String;
 
       var photoChangedLocally = false;
       var photoNeedsUpload = false;
@@ -338,8 +330,7 @@ class LocalProfile extends ChangeNotifier {
         await pushPhotoToFirestore();
       } else if (photoChangedLocally) {
         // Keep the public worker card in step with the adopted photo.
-        await mirrorPhotoToWorkerDoc();
-      }
+          }
       _syncedForUid = uid;
     } catch (e) {
       debugPrint('LocalProfile syncWithFirestore pending: $e');

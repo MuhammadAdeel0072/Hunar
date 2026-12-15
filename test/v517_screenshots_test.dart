@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:hunar_near_me/core/demo/demo_store.dart';
+import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/theme/app_theme.dart';
 import 'package:hunar_near_me/features/admin/admin_branding.dart';
 import 'package:hunar_near_me/features/admin/admin_screens.dart';
@@ -16,9 +16,15 @@ void _phoneSize(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-Future<void> _shot(WidgetTester tester, Widget home, String golden) async {
+Future<void> _shot(WidgetTester tester, Widget home, String golden,
+    {bool admin = false}) async {
   _phoneSize(tester);
   await tester.pumpWidget(ProviderScope(
+    overrides: [
+      if (admin)
+        adminClaimsProvider
+            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+    ],
     child: MaterialApp(theme: buildTheme(), home: home),
   ));
   // Let the bundled logo asset decode so it is visible in the capture.
@@ -37,9 +43,10 @@ Future<void> _shot(WidgetTester tester, Widget home, String golden) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() async {
+  setUp(() {
     SharedPreferences.setMockInitialValues({});
-    await DemoStore.instance.resetForTest();
+    AdminSession.signOutReset();
+    AdminSession.markUnlocked();
   });
 
   group('v5.1.7 screenshots 360x740', () {
@@ -50,13 +57,15 @@ void main() {
       await _shot(tester, const HelpScreen(), 'v517_support_360.png');
       expect(find.textContaining('0326 2630381'), findsWidgets);
     });
-    testWidgets('admin branding', (tester) async {
-      await _shot(
-          tester, const AdminBrandingScreen(), 'v517_admin_branding_360.png');
+    testWidgets('admin branding backend unavailable', (tester) async {
+      await _shot(tester, const AdminBrandingScreen(),
+          'v517_admin_branding_360.png',
+          admin: true);
     });
-    testWidgets('admin approvals', (tester) async {
+    testWidgets('admin approvals backend unavailable', (tester) async {
       await _shot(tester, const AdminApprovalsScreen(),
-          'v517_admin_approvals_360.png');
+          'v517_admin_approvals_360.png',
+          admin: true);
     });
   });
 }

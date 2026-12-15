@@ -1,6 +1,7 @@
-// v5.1.8 workstream A: real data primary, demo only as a separated
-// labelled section below the real empty/offline state, and an honest
-// live-connection indicator.
+// v5.1.8 workstream A, after demo removal: real data only. Empty,
+// offline and error states are genuine (with retry / real next
+// actions) and no sample workers are ever substituted, plus an
+// honest live-connection indicator.
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -77,7 +78,7 @@ void main() {
       final t = await probeConnection(
           signedIn: true, ping: () => throw TimeoutException('slow'));
       expect(t.isConnected, isFalse);
-      expect(t.headline, 'Offline — showing demo');
+      expect(t.headline, 'Offline — live data unavailable');
       expect(t.detail, 'timeout');
 
       final u = await probeConnection(
@@ -144,7 +145,7 @@ void main() {
       await tester.pump();
       expect(find.text('Connected to live server'), findsOneWidget);
       expect(find.textContaining('come from the server'), findsOneWidget);
-      expect(find.text('Offline — showing demo'), findsNothing);
+      expect(find.text('Offline — live data unavailable'), findsNothing);
     });
 
     testWidgets('offline state with reason', (tester) async {
@@ -158,7 +159,7 @@ void main() {
         child: const MaterialApp(home: Scaffold(body: ConnectionStatusCard())),
       ));
       await tester.pump();
-      expect(find.text('Offline — showing demo'), findsOneWidget);
+      expect(find.text('Offline — live data unavailable'), findsOneWidget);
       expect(find.text('timeout'), findsOneWidget);
     });
 
@@ -177,8 +178,8 @@ void main() {
     });
   });
 
-  group('home real vs demo presentation (v5.1.8)', () {
-    testWidgets('live but empty: real empty state first, demo below',
+  group('home live presentation (v5.1.8)', () {
+    testWidgets('live but empty: genuine empty state, no sample workers',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(_home(
@@ -188,7 +189,7 @@ void main() {
       ));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      // Live categories from Firestore, not only the bundled list.
+      // Live categories from Firestore, not a bundled list.
       expect(find.text('Solar Panel'), findsOneWidget);
       // Home discovery header/categories push the worker section below
       // the 360x740 fold (lazy ListView); scroll it into view first.
@@ -200,21 +201,40 @@ void main() {
           find.textContaining('connected to the live server'), findsOneWidget);
       expect(find.text('Post a request'), findsOneWidget);
       expect(find.text('Become a worker'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
       // The old misleading banner must not claim the server is unconfigured.
       expect(
           find.textContaining('until server setup is complete'), findsNothing);
-      final emptyTop = tester.getTopLeft(find.text('No live workers yet')).dy;
-      await tester.scrollUntilVisible(find.text('Demo workers'), 220,
-          scrollable: find.byType(Scrollable).first);
-      await tester.pump();
-      expect(find.text('Demo workers'), findsOneWidget);
-      expect(find.text('Demo'), findsWidgets);
-      expect(find.text('Bilal Hussain'), findsOneWidget);
-      expect(emptyTop, lessThan(740));
+      // No sample/demo section is substituted below the empty state.
+      expect(find.text('Demo workers'), findsNothing);
+      expect(find.text('Demo'), findsNothing);
+      expect(find.text('Bilal Hussain'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('offline: offline state first, demo below', (tester) async {
+    testWidgets('live categories empty: no bundled categories substituted',
+        (tester) async {
+      _phoneSize(tester);
+      await tester.pumpWidget(_home(
+        workers: const [],
+        connection: const ConnectionStatus.connected(signedIn: true),
+        categories: const [],
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Explore services'), findsOneWidget);
+      expect(find.text('Electrician'), findsNothing);
+      expect(find.text('Plumber'), findsNothing);
+      expect(find.text('Tutor'), findsNothing);
+      await tester.scrollUntilVisible(find.text('No live workers yet'), 220,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
+      expect(find.text('No live workers yet'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('offline: offline state with code and retry, no samples',
+        (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(_home(
         workers: const [],
@@ -229,16 +249,14 @@ void main() {
       await tester.pump();
       expect(find.text('Live workers could not be loaded'), findsOneWidget);
       expect(find.text('Code: timeout'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
       expect(find.text('No live workers yet'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Demo workers'), 220,
-          scrollable: find.byType(Scrollable).first);
-      await tester.pump();
-      expect(find.text('Demo workers'), findsOneWidget);
-      expect(find.text('Bilal Hussain'), findsOneWidget);
+      expect(find.text('Demo workers'), findsNothing);
+      expect(find.text('Bilal Hussain'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('query error: named code, demo below, never mixed',
+    testWidgets('query error: named code and retry, no samples',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(_home(
@@ -255,14 +273,13 @@ void main() {
       await tester.pump();
       expect(find.text('Live workers could not be loaded'), findsOneWidget);
       expect(find.text('Code: permission-denied'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Demo workers'), 220,
-          scrollable: find.byType(Scrollable).first);
-      await tester.pump();
-      expect(find.text('Demo workers'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Demo workers'), findsNothing);
+      expect(find.text('Demo'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('real workers: real only, busy worker visible, no demo',
+    testWidgets('real workers: real only, busy worker visible',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(_home(
@@ -283,13 +300,16 @@ void main() {
     });
   });
 
-  group('map real vs demo presentation (v5.1.8)', () {
-    testWidgets('real workers on map: no demo anywhere', (tester) async {
+  group('map live presentation (v5.1.8)', () {
+    testWidgets('real workers on map: no sample workers anywhere',
+        (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(ProviderScope(
         overrides: [
           connectionStatusProvider.overrideWith(
               (ref) => const ConnectionStatus.connected(signedIn: true)),
+          categoriesProvider
+              .overrideWith((ref) => Stream.value(const ['Electrician'])),
         ],
         child: MaterialApp(
             home: MapSearchScreen(showTiles: false, debugWorkers: [_real()])),
@@ -302,44 +322,67 @@ void main() {
     });
 
     testWidgets(
-        'zero real workers: empty state above demo section, '
-        'demo chat labelled', (tester) async {
+        'zero real workers: genuine empty state with real actions, '
+        'no sample section', (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(ProviderScope(
         overrides: [
           connectionStatusProvider.overrideWith(
               (ref) => const ConnectionStatus.connected(signedIn: true)),
+          categoriesProvider
+              .overrideWith((ref) => Stream.value(const ['Electrician'])),
         ],
         child: const MaterialApp(
             home: MapSearchScreen(showTiles: false, debugWorkers: [])),
       ));
       await tester.pump();
-      // Expand the nearby sheet so the whole real/demo stack is built.
+      // Expand the nearby sheet so the whole empty state is built.
       await tester.drag(find.text('Nearby workers'), const Offset(0, -420));
       await tester.pumpAndSettle();
       expect(find.text('No live workers yet'), findsOneWidget);
-      expect(find.text('Demo workers'), findsOneWidget);
-      final emptyDy = tester.getTopLeft(find.text('No live workers yet')).dy;
-      final demoDy = tester.getTopLeft(find.text('Demo workers')).dy;
-      expect(emptyDy, lessThan(demoDy),
-          reason: 'demo section must sit below the real empty state');
-      // Demo chat is labelled as demo in the worker sheet.
-      await tester.scrollUntilVisible(find.text('Bilal Hussain'), 200,
-          scrollable: find.byType(Scrollable).last);
-      await tester.tap(find.text('Bilal Hussain'));
+      expect(find.text('Post a request'), findsWidgets);
+      expect(find.text('Become a worker'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Demo workers'), findsNothing);
+      expect(find.text('Demo'), findsNothing);
+      expect(find.text('Bilal Hussain'), findsNothing);
+      expect(find.text('Chat (Demo)'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('offline on map: could-not-load state with code',
+        (tester) async {
+      _phoneSize(tester);
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          connectionStatusProvider.overrideWith((ref) =>
+              const ConnectionStatus.offline(
+                  signedIn: true, detail: 'timeout')),
+          categoriesProvider
+              .overrideWith((ref) => Stream.value(const <String>[])),
+        ],
+        child: const MaterialApp(
+            home: MapSearchScreen(showTiles: false, debugWorkers: [])),
+      ));
+      await tester.pump();
+      await tester.drag(find.text('Nearby workers'), const Offset(0, -420));
       await tester.pumpAndSettle();
-      expect(find.text('Chat (Demo)'), findsOneWidget);
+      expect(find.text('Live workers could not be loaded'), findsOneWidget);
+      expect(find.text('Code: timeout'), findsOneWidget);
+      expect(find.text('No live workers yet'), findsNothing);
+      expect(find.text('Demo workers'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
 
-  group('favourites separation (v5.1.8)', () {
-    testWidgets('live and demo favourites in separate sections',
-        (tester) async {
+  group('favourites (v5.1.8)', () {
+    testWidgets(
+        'live favourites only; stale ids that no longer resolve '
+        'to a live worker are not shown', (tester) async {
       _phoneSize(tester);
       LocalProfile.instance.favourites
         ..clear()
-        ..addAll(['real_1', 'demo_w_bilal']);
+        ..addAll(['real_1', 'stale_worker_id']);
       addTearDown(() => LocalProfile.instance.favourites.clear());
       await tester.pumpWidget(ProviderScope(
         overrides: [
@@ -352,11 +395,53 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Live workers'), findsOneWidget);
       expect(find.text('Real Worker'), findsOneWidget);
-      expect(find.text('Demo workers'), findsOneWidget);
-      expect(find.text('Bilal Hussain'), findsOneWidget);
-      final liveDy = tester.getTopLeft(find.text('Live workers')).dy;
-      final demoDy = tester.getTopLeft(find.text('Demo workers')).dy;
-      expect(liveDy, lessThan(demoDy));
+      expect(find.text('Demo workers'), findsNothing);
+      expect(find.text('Bilal Hussain'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('no live favourites: genuine empty state', (tester) async {
+      _phoneSize(tester);
+      LocalProfile.instance.favourites
+        ..clear()
+        ..add('stale_worker_id');
+      addTearDown(() => LocalProfile.instance.favourites.clear());
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          workersProvider
+              .overrideWith((ref, category) => Stream.value([_real()])),
+        ],
+        child: const MaterialApp(home: FavouritesScreen()),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('No favourite workers yet'), findsOneWidget);
+      expect(find.text('Browse workers'), findsOneWidget);
+      expect(find.text('Real Worker'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('favourites load error: error state with retry',
+        (tester) async {
+      _phoneSize(tester);
+      LocalProfile.instance.favourites
+        ..clear()
+        ..add('real_1');
+      addTearDown(() => LocalProfile.instance.favourites.clear());
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          workersProvider.overrideWith((ref, category) =>
+              Stream<List<Worker>>.error(FirebaseException(
+                  plugin: 'cloud_firestore', code: 'permission-denied'))),
+        ],
+        child: const MaterialApp(home: FavouritesScreen()),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+          find.text('Favourite workers could not be loaded'), findsOneWidget);
+      expect(find.textContaining('Code: permission-denied'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
