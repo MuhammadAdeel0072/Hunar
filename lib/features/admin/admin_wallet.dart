@@ -43,7 +43,7 @@ class _WalletFundingListState extends State<WalletFundingList> {
         final ctrl = TextEditingController();
         final ok = await showDialog<bool>(
             context: c,
-            builder: (_) => AlertDialog(
+            builder: (dialogContext) => AlertDialog(
                   title: const Text('Reject funding request'),
                   content: TextField(
                       controller: ctrl,
@@ -51,10 +51,10 @@ class _WalletFundingListState extends State<WalletFundingList> {
                           const InputDecoration(labelText: 'Reason (required)')),
                   actions: [
                     TextButton(
-                        onPressed: () => Navigator.pop(c, false),
+                        onPressed: () => Navigator.pop(dialogContext, false),
                         child: const Text('Cancel')),
                     FilledButton(
-                        onPressed: () => Navigator.pop(c, true),
+                        onPressed: () => Navigator.pop(dialogContext, true),
                         child: const Text('Reject')),
                   ],
                 ));
@@ -65,14 +65,29 @@ class _WalletFundingListState extends State<WalletFundingList> {
       String? toppedWorker;
       try {
         await db.runTransaction((tx) async {
+          // Firestore transactions: ALL reads before ANY write.
+          // The old code updated the funding request first and
+          // then read the wallet, which throws on every approve
+          // ("something went wrong").
           final ref = db.collection('walletFundingRequests').doc(id);
           final snap = await tx.get(ref);
           final m = snap.data() ?? {};
           if (m['status'] != 'pending' || m['method'] != 'bank_transfer') {
             throw StateError('already-decided');
           }
-          final workerId = m['workerId'] as String;
+          final workerId = '${m['workerId'] ?? ''}';
           final amount = ((m['amountPaisa'] as num?) ?? 0).toInt();
+          if (approve && (workerId.isEmpty || amount <= 0)) {
+            throw StateError('invalid-funding-request');
+          }
+          DocumentSnapshot<Map<String, dynamic>>? wallet;
+          DocumentSnapshot<Map<String, dynamic>>? ledger;
+          if (approve) {
+            wallet = await tx.get(db.collection('wallets').doc(workerId));
+            ledger = await tx
+                .get(db.collection('walletTransactions').doc('${id}_credit'));
+            if (ledger.exists) throw StateError('already-decided');
+          }
           tx.update(ref, {
             'status': approve ? 'approved' : 'rejected',
             'reviewerId': adminUid,
@@ -81,26 +96,28 @@ class _WalletFundingListState extends State<WalletFundingList> {
           });
           if (approve) {
             final walletRef = db.collection('wallets').doc(workerId);
-            final wallet = await tx.get(walletRef);
-            final before = WalletBalances.from(wallet.data());
+            final before = WalletBalances.from(wallet?.data());
             topUp = applyTopUp(
                 availablePaisa: before.availablePaisa, amountPaisa: amount);
             toppedWorker = workerId;
             final b = before.credit(amount);
-            tx.set(walletRef, {
-              'workerId': workerId,
-              'availablePaisa': b.availablePaisa,
-              'reservedPaisa': b.reservedPaisa,
-              'currency': 'PKR',
-              'updatedAt': FieldValue.serverTimestamp(),
-            });
+            tx.set(
+                walletRef,
+                {
+                  'workerId': workerId,
+                  'availablePaisa': b.availablePaisa,
+                  'reservedPaisa': b.reservedPaisa,
+                  'currency': 'PKR',
+                  'updatedAt': FieldValue.serverTimestamp(),
+                },
+                SetOptions(merge: true));
             tx.set(db.collection('walletTransactions').doc('${id}_credit'), {
               'workerId': workerId,
               'type': 'bank_topup',
               'amountPaisa': amount,
               'currency': 'PKR',
               'status': 'completed',
-              'reference': m['reference'],
+              'reference': '${m['reference'] ?? ''}',
               'fundingRequestId': id,
               'actorId': adminUid,
               'createdAt': FieldValue.serverTimestamp(),
@@ -131,9 +148,17 @@ class _WalletFundingListState extends State<WalletFundingList> {
       } catch (e) {
         if (c.mounted) {
           ScaffoldMessenger.of(c).showSnackBar(SnackBar(
-              content: Text(e is StateError
-                  ? 'This request was already decided.'
-                  : friendlyAdminError(e))));
+              content: Text(switch (e) {
+                StateError(message: 'already-decided') =>
+                  'This payment was already decided.',
+                StateError(message: 'invalid-funding-request') =>
+                  'This payment has no valid worker or amount, so it cannot be approved.',
+                FirebaseException(code: 'permission-denied') =>
+                  'Payment not ${approve ? 'approved' : 'rejected'}: your Admin account needs the payments module, or the published Firestore rules are older than the app. Publish the current firestore.rules and try again.',
+                FirebaseException(code: 'failed-precondition') =>
+                  'Payment could not be processed because its state changed. Refresh and try again.',
+                _ => friendlyAdminError(e),
+              })));
         }
       }
     } finally {
@@ -199,11 +224,15 @@ class _WalletFundingListState extends State<WalletFundingList> {
                   IconButton(
                       icon: const Icon(Icons.check),
                       tooltip: 'Approve',
-                      onPressed: () => _decide(context, d.id, true)),
+                      onPressed: _deciding.contains(d.id)
+                          ? null
+                          : () => _decide(context, d.id, true)),
                   IconButton(
                       icon: const Icon(Icons.close),
                       tooltip: 'Reject',
-                      onPressed: () => _decide(context, d.id, false)),
+                      onPressed: _deciding.contains(d.id)
+                          ? null
+                          : () => _decide(context, d.id, false)),
                 ]),
               );
             }).toList());

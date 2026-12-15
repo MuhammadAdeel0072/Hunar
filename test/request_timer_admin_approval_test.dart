@@ -5,7 +5,7 @@ import 'package:hunar_near_me/core/data/request_age.dart';
 void main() {
   group('waiting elapsed timer', () {
     final t0 = DateTime(2026, 12, 15, 14);
-    test('counts up and caps at 15 min, never remaining', () {
+    test('counts up, then no-one-accepted state, never remaining', () {
       expect(
           waitingAgeLabel(t0, t0.add(const Duration(seconds: 30))), '30s ago');
       expect(
@@ -13,9 +13,9 @@ void main() {
       expect(waitingAgeLabel(t0, t0.add(const Duration(minutes: 14))),
           '14 min ago');
       expect(waitingAgeLabel(t0, t0.add(const Duration(minutes: 15))),
-          '15 min ago');
+          'No one accepted this request');
       expect(
-          waitingAgeLabel(t0, t0.add(const Duration(hours: 23))), '15 min ago');
+          waitingAgeLabel(t0, t0.add(const Duration(hours: 23))), 'No one accepted this request');
     });
     test('customer request screens show no countdown', () {
       final src =

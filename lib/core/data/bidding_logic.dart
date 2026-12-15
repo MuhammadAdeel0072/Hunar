@@ -159,3 +159,51 @@ String bidTimeRemaining(DateTime? expiresAt, DateTime now) {
   if (left.inHours >= 1) return '${left.inHours}h ${left.inMinutes % 60}m left';
   return '${left.inMinutes}m left';
 }
+
+/// Specific reason a worker cannot offer, mirroring firestore.rules
+/// offer-create gates exactly (approved status, category match,
+/// notified list, open + unexpired, not own request, verified
+/// e-mail, maintenance off). Null = eligible. Used as a preflight
+/// so the worker sees the real reason instead of a generic
+/// permission-denied guess.
+String? offerEligibilityReason({
+  required Map<String, dynamic> worker,
+  required Map<String, dynamic> request,
+  required String workerId,
+  required DateTime now,
+  bool emailVerified = true,
+  bool maintenanceMode = false,
+}) {
+  if (maintenanceMode) {
+    return 'Offer not sent: Hunar is under maintenance right now. Try again later.';
+  }
+  if (!emailVerified) {
+    return 'Offer not sent: verify your e-mail first, then send the offer.';
+  }
+  if (worker['status'] != 'approved') {
+    return 'Offer not sent: your worker profile is '
+        '${worker['status'] ?? 'not approved'} — Admin approval is required before offering.';
+  }
+  if (request['customerId'] == workerId) {
+    return 'Offer not sent: this is your own request.';
+  }
+  if (request['status'] != 'open') {
+    return 'Offer not sent: this request is ${request['status'] ?? 'closed'}, not open.';
+  }
+  if (requestExpired(request, now)) {
+    return 'Offer not sent: this request has expired.';
+  }
+  final category = '${request['category'] ?? ''}';
+  if (!workerOffersCategory(worker, category)) {
+    return 'Offer not sent: this request is for $category, which is not '
+        'in your profile categories (${worker['mainTrade'] ?? ''}). '
+        'Add $category in Worker Profile.';
+  }
+  final notified = request['notifiedWorkerIds'];
+  if (notified is! List || !notified.contains(workerId)) {
+    return 'Offer not sent: you were not in this request\'s notified '
+        'worker list (approved/available after it was posted, or outside '
+        'the service area). Ask the customer to repost, or wait for new requests.';
+  }
+  return null;
+}

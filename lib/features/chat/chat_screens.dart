@@ -383,7 +383,7 @@ class _ChatInboxState extends State<ChatInboxScreen> {
     final me = _uid;
     return Scaffold(
       appBar: AppBar(
-          leading: AppBackButton(fallback: widget.workerMode ? '/worker' : '/home'),
+          automaticallyImplyLeading: false,
           title: const Text('Chats'),
           actions: [
             IconButton(
