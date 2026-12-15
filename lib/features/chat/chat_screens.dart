@@ -130,6 +130,23 @@ Future<void> openChat(BuildContext context, String otherUid,
       } catch (_) {}
     }
     if (snap != null) {
+      // Repair missing/generic names so inbox search by the person's
+      // real name works (older chats could store '' or 'Customer').
+      final storedNames =
+          (snap.data()['participantNames'] as Map?) ?? const {};
+      final repairs = <String, dynamic>{
+        if (otherName.trim().isNotEmpty &&
+            ((storedNames[otherUid] as String?)?.trim().isEmpty ?? true))
+          'participantNames.$otherUid': otherName.trim(),
+        if (LocalProfile.instance.name.trim().isNotEmpty &&
+            ((storedNames[me] as String?)?.trim().isEmpty ?? true))
+          'participantNames.$me': LocalProfile.instance.name.trim(),
+      };
+      if (repairs.isNotEmpty) {
+        try {
+          await ref.update(repairs);
+        } catch (_) {}
+      }
       // Keep my name/photo entry current for the other side.
       final photos = (snap.data()['participantPhotos'] as Map?) ?? const {};
       final mine = LocalProfile.instance.photoData ?? '';
@@ -216,12 +233,14 @@ class _InboxRow {
     required this.muted,
     required this.archived,
     this.photoData,
+    this.searchNames = const [],
   });
   final String id, title, subtitle;
   final DateTime time;
   final int unread;
   final bool pinned, muted, archived;
   final String? photoData;
+  final List<String> searchNames;
 }
 
 /// SCR-074 Chat inbox: search, pin/mute/archive, unread badges (FR-CHAT-20).
@@ -244,10 +263,14 @@ class _ChatInboxState extends State<ChatInboxScreen> {
     final q = _query.trim().toLowerCase();
     final filtered = rows
         .where((r) =>
-            (_showArchived || !r.archived) &&
-            (q.isEmpty ||
-                r.title.toLowerCase().contains(q) ||
-                r.subtitle.toLowerCase().contains(q)))
+            // Searching looks through archived chats too, otherwise a
+            // person whose chat was archived can never be found by name.
+            (_showArchived || !r.archived || q.isNotEmpty) &&
+            chatSearchMatches(
+                title: r.title,
+                subtitle: r.subtitle,
+                query: q,
+                alsoNames: r.searchNames))
         .toList()
       ..sort((a, b) {
         if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
@@ -460,9 +483,19 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                           final other =
                               ((m['participants'] as List?) ?? const [])
                                   .firstWhere((p) => p != me, orElse: () => '');
-                          final title =
-                              (names[other] as String?)?.isNotEmpty == true
-                                  ? names[other] as String
+                          final storedName =
+                              (names[other] as String?)?.trim() ?? '';
+                          final fallbackName = [
+                            m['workerName'],
+                            m['customerName'],
+                            m['name'],
+                          ].whereType<String>().firstWhere(
+                              (n) => n.trim().isNotEmpty,
+                              orElse: () => '');
+                          final title = storedName.isNotEmpty
+                              ? storedName
+                              : fallbackName.trim().isNotEmpty
+                                  ? fallbackName.trim()
                                   : 'Chat';
                           final ts = m['lastMessageAt'] ?? m['updatedAt'];
                           final unread =
@@ -484,6 +517,14 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                             pinned: has('pinnedBy'),
                             muted: has('mutedBy'),
                             archived: has('archivedBy'),
+                            searchNames: [
+                              for (final v in names.values)
+                                if (v is String) v,
+                              if (m['workerName'] is String)
+                                m['workerName'] as String,
+                              if (m['customerName'] is String)
+                                m['customerName'] as String,
+                            ],
                           );
                         }).toList();
                         return _list(_sorted(rows));
@@ -570,6 +611,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   DateTime? _recordStart;
   Timer? _recordTimer;
   int _recordSecs = 0;
+  String _recordMime = 'audio/webm';
+  String _recordExt = '.webm';
   String? _playingId;
   final List<_QueuedMedia> _uploads = [];
   Timer? _typingTimer;
@@ -843,27 +886,42 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         logLoadError('voice stop', e);
       }
       _recordTimer?.cancel();
-      final secs = _recordSecs;
+      final elapsedMs = _recordStart == null
+          ? _recordSecs * 1000
+          : DateTime.now().difference(_recordStart!).inMilliseconds;
       setState(() {
         _recording = false;
         _recordSecs = 0;
       });
-      if (path == null || secs < 1) {
-        if (mounted && secs >= 1) {
-          _snack(context, 'Voice note could not be saved. Try again.');
+      if (path == null || path.isEmpty) {
+        if (mounted) {
+          _snack(context,
+              'Voice note could not be recorded. Check microphone permission for this site and try again.');
+        }
+        return;
+      }
+      if (elapsedMs < 500) {
+        if (mounted) {
+          _snack(context, 'Voice note too short. Tap mic, speak, then tap stop.');
         }
         return;
       }
       try {
         // Mobile: file path. Web: blob URL. XFile reads both.
         final bytes = await XFile(path).readAsBytes();
+        if (bytes.isEmpty) {
+          if (mounted) {
+            _snack(context,
+                'Voice note was empty. Check microphone permission and try again.');
+          }
+          return;
+        }
         await _queueMedia(
             bytes,
             'voice',
-            'voice_${DateTime.now().millisecondsSinceEpoch}'
-                '${kIsWeb ? '.webm' : '.m4a'}',
-            kIsWeb ? 'audio/webm' : 'audio/mp4',
-            durationMs: secs * 1000);
+            'voice_${DateTime.now().millisecondsSinceEpoch}$_recordExt',
+            _recordMime,
+            durationMs: elapsedMs);
       } catch (e) {
         logLoadError('voice read', e);
         if (mounted) {
@@ -877,32 +935,63 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           'You have blocked this user. Unblock them to send a message.');
       return;
     }
+    // Some browsers throw on the permissions query itself; that must
+    // not block recording - start() prompts via getUserMedia anyway.
+    var permitted = true;
     try {
-      if (!await _rec.hasPermission()) {
-        if (mounted) {
-          _snack(context,
-              'Microphone permission is needed for voice notes. Allow it in your browser/device settings.');
-        }
-        return;
-      }
-      // Web records Opus/WebM; mobile AAC. Low bitrate keeps a
-      // 2-minute note under the Firestore message size limit.
-      final path = kIsWeb
-          ? ''
-          : '${(await getTemporaryDirectory()).path}'
-              '/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-      await _rec.start(
-          RecordConfig(
-              encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
-              bitRate: 32000,
-              sampleRate: 16000,
-              numChannels: 1),
-          path: path);
+      permitted = await _rec.hasPermission();
     } catch (e) {
-      logLoadError('voice start', e);
+      logLoadError('voice permission query', e);
+    }
+    if (!permitted) {
       if (mounted) {
         _snack(context,
-            'Microphone could not start. Check permission and try again.');
+            'Microphone permission is needed for voice notes. Allow it in your browser/device settings.');
+      }
+      return;
+    }
+    // Web: Opus/WebM first, AAC fallback (Safari has no Opus). The web
+    // recorder swallows start errors internally, so verify it is
+    // actually recording before showing the recording UI. No forced
+    // sample rate on web: device constraints can reject it.
+    const attempts = kIsWeb
+        ? [
+            (AudioEncoder.opus, 'audio/webm', '.webm'),
+            (AudioEncoder.aacLc, 'audio/mp4', '.m4a'),
+          ]
+        : [(AudioEncoder.aacLc, 'audio/mp4', '.m4a')];
+    var started = false;
+    Object? lastError;
+    for (final (encoder, mime, ext) in attempts) {
+      try {
+        if (kIsWeb && !await _rec.isEncoderSupported(encoder)) continue;
+        final path = kIsWeb
+            ? ''
+            : '${(await getTemporaryDirectory()).path}'
+                '/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        await _rec.start(
+            RecordConfig(
+                encoder: encoder,
+                bitRate: 32000,
+                sampleRate: kIsWeb ? 48000 : 16000,
+                numChannels: 1),
+            path: path);
+        if (await _rec.isRecording()) {
+          _recordMime = mime;
+          _recordExt = ext;
+          started = true;
+          break;
+        }
+      } catch (e) {
+        lastError = e;
+        logLoadError('voice start $encoder', e);
+      }
+    }
+    if (!started) {
+      if (lastError != null) logLoadError('voice start', lastError);
+      if (mounted) {
+        _snack(context,
+            'Microphone could not start. Allow microphone for this site in browser settings, then try again.');
       }
       return;
     }
@@ -929,7 +1018,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     try {
       final bytes = bytesFromMediaDataUri(m.mediaUrl);
       if (bytes != null) {
-        await _play.play(BytesSource(Uint8List.fromList(bytes)));
+        await _play.stop();
+        await _play.play(BytesSource(Uint8List.fromList(bytes),
+            mimeType: voicePlaybackMime(
+                mediaMime: m.raw?['mediaMime'] as String?,
+                mediaUrl: m.mediaUrl)));
       } else if (m.mediaUrl != null && m.mediaUrl!.startsWith('http')) {
         await _play.play(UrlSource(m.mediaUrl!)); // legacy Storage URL
       } else {

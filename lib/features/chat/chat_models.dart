@@ -250,3 +250,40 @@ String formatDurationMs(int ms) {
   final s = (ms / 1000).round();
   return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 }
+
+/// Normalised chat-search text: case/space-insensitive so typing the
+/// first letter of a name (e.g. "I" for Iqtedar) matches immediately.
+String normalizeChatSearch(String v) =>
+    v.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+/// True when [query] matches the chat title, last message, or any
+/// stored participant name (a chat whose display title fell back to
+/// "Chat" must still be findable by the person's real name).
+bool chatSearchMatches({
+  required String title,
+  required String subtitle,
+  required String query,
+  Iterable<String> alsoNames = const [],
+}) {
+  final q = normalizeChatSearch(query);
+  if (q.isEmpty) return true;
+  final haystacks = [title, subtitle, ...alsoNames];
+  return haystacks.any((h) => normalizeChatSearch(h).contains(q));
+}
+
+/// MIME type embedded in a base64 media data URI, if any.
+String? mimeFromMediaDataUri(String? v) {
+  if (!isMediaDataUri(v)) return null;
+  final semi = v!.indexOf(';');
+  if (semi <= 5) return null;
+  final mime = v.substring(5, semi).trim();
+  return mime.isEmpty ? null : mime;
+}
+
+/// MIME type to hand the audio player for a voice note. Web recorders
+/// produce WebM/Opus; playing those bytes as the player's default
+/// audio/mpeg can fail silently, so the stored type must be passed.
+String voicePlaybackMime({String? mediaMime, String? mediaUrl}) =>
+    (mediaMime != null && mediaMime.isNotEmpty)
+        ? mediaMime
+        : mimeFromMediaDataUri(mediaUrl) ?? 'audio/webm';
