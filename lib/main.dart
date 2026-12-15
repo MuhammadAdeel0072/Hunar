@@ -10,6 +10,7 @@ import 'core/build_flags.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/notification_banner.dart';
+import 'features/splash/splash_screen.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -28,11 +29,17 @@ class FirebaseBootstrap extends ConsumerStatefulWidget {
 
 class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
   bool? _firebaseReady;
+  bool _splashElapsed = false;
 
   @override
   void initState() {
     super.initState();
     _initializeFirebase();
+    // Let the splash animation play once, without adding a long delay:
+    // whichever finishes last (startup or ~1.1s) opens the app.
+    Future<void>.delayed(SplashScreen.minDuration, () {
+      if (mounted) setState(() => _splashElapsed = true);
+    });
   }
 
   Future<void> _initializeFirebase() async {
@@ -57,7 +64,7 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
 
   @override
   Widget build(BuildContext context) {
-    if (_firebaseReady != null) {
+    if (_firebaseReady != null && _splashElapsed) {
       // Even when Firebase could not start, the app opens: Welcome shows an
       // honest "Phone verification is not set up yet" banner instead of a
       // dead-end error screen.
@@ -68,34 +75,7 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
       debugShowCheckedModeBanner: false,
       locale: const Locale('en'),
       theme: buildTheme(),
-      home: const Scaffold(
-        body: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircleAvatar(
-                  radius: 34,
-                  backgroundColor: Color(0xFFE8F5EE),
-                  child: Icon(Icons.handyman_outlined,
-                      size: 34, color: Color(0xFF0A5C35)),
-                ),
-                SizedBox(height: 18),
-                BrandingAppName(
-                    textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                SizedBox(height: 6),
-                Text('Skilled help near you',
-                    style: TextStyle(color: Color(0xFF6B7280))),
-                SizedBox(height: 24),
-                CircularProgressIndicator(),
-              ],
-            ),
-          ),
-        ),
-      ),
+      home: const SplashScreen(),
     );
   }
 }
