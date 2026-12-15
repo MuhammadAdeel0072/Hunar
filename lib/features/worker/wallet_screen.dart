@@ -121,7 +121,7 @@ class _WalletState extends State<WalletScreen> {
                       child: ListTile(
                     title: Text('Available: ${rs(b.availablePaisa)}'),
                     subtitle: Text(
-                        'Reserved commission: ${rs(b.reservedPaisa)}\nTotal: ${rs(b.totalPaisa)}\nCustomers pay you directly; this wallet only covers Hunar commission.'),
+                        '${b.availablePaisa < 0 ? 'Registration fee due: ${rs(-b.availablePaisa)} — your first top-up covers it and the remainder stays in your wallet.\n' : ''}Reserved commission: ${rs(b.reservedPaisa)}\nTotal: ${rs(b.totalPaisa)}\nCustomers pay you directly; this wallet only covers Hunar commission.'),
                   ));
                 },
               ),

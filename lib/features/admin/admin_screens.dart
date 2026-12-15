@@ -454,6 +454,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
   /// Real items decided in this session: hidden immediately
   /// (optimistic), restored if the backend call fails (v5.1.7).
   final Set<String> _hidden = {};
+  final Set<String> _busy = {};
 
   bool _matches(Map<String, dynamic> m) =>
       _q.isEmpty ||
@@ -480,7 +481,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
       if (!ok || !mounted) return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
-    setState(() => _hidden.add('${m['id']}'));
+    setState(() { _hidden.add('${m['id']}'); _busy.add('${m['id']}'); });
     final ok = await adminCall(context, 'approveWorker', {'workerId': m['id']},
         doneMessage: override ? 'Worker approved anyway.' : 'Worker approved.',
         auditDetails: {
@@ -488,16 +489,16 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           'feeOverride': override,
           'feeStatusAtApproval': '${m['feeStatus'] ?? 'unpaid'}',
         });
-    if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
+    if (mounted) setState(() { _busy.remove('${m['id']}'); if (!ok) _hidden.remove('${m['id']}'); });
   }
 
   Future<void> _requestInfo(Map<String, dynamic> m) async {
     if (!await ensureStepUp(context) || !mounted) return;
-    setState(() => _hidden.add('${m['id']}'));
+    setState(() { _hidden.add('${m['id']}'); _busy.add('${m['id']}'); });
     final ok = await adminCall(
         context, 'requestWorkerInfo', {'workerId': m['id']},
         doneMessage: 'Missing-information request sent to the worker.');
-    if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
+    if (mounted) setState(() { _busy.remove('${m['id']}'); if (!ok) _hidden.remove('${m['id']}'); });
   }
 
   Future<void> _reject(Map<String, dynamic> m) async {
@@ -506,18 +507,31 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
         hint: 'The worker will see this reason');
     if (reason == null || !mounted) return;
     if (!await ensureStepUp(context) || !mounted) return;
-    setState(() => _hidden.add('${m['id']}'));
+    setState(() { _hidden.add('${m['id']}'); _busy.add('${m['id']}'); });
     final ok = await adminCall(
         context, 'rejectWorker', {'workerId': m['id'], 'reason': reason},
         doneMessage: 'Application rejected.');
-    if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
+    if (mounted) setState(() { _busy.remove('${m['id']}'); if (!ok) _hidden.remove('${m['id']}'); });
   }
+
+  Widget _chip(IconData icon, String label) => Chip(
+        avatar: Icon(icon, size: 15),
+        label: Text(label, style: const TextStyle(fontSize: 11.5)),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
 
   Widget _card(Map<String, dynamic> m) {
     final name = adminStr(m, 'displayName', 'Worker');
+    final busy = _busy.contains('${m['id']}');
+    final categories = (m['categories'] as List?)
+            ?.map((e) => '$e')
+            .where((e) => e.isNotEmpty)
+            .join(', ') ??
+        '';
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             PhotoAvatar(
@@ -543,14 +557,33 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           // Fee state is always visible before deciding (v5.1.10):
           // Paid / Pending / Unpaid, amount, method and date when a
           // payment exists.
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            _chip(Icons.work_outline, adminStr(m, 'mainTrade', 'Trade')),
+            if (adminStr(m, 'areaLabel').isNotEmpty)
+              _chip(Icons.place_outlined, adminStr(m, 'areaLabel')),
+            if (m['experienceYears'] != null)
+              _chip(Icons.timeline_outlined,
+                  '${m['experienceYears']} yrs experience'),
+            if (m['ratingAvg'] != null)
+              _chip(Icons.star_outline,
+                  '${adminNum(m, 'ratingAvg')} (${adminNum(m, 'reviewCount').toInt()})'),
+          ]),
+          if (categories.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Services: $categories',
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.textSecondary)),
+            ),
           AdminWorkerFeeLine(worker: m),
           AdminContactLine(uid: '${m['id']}'),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Row(children: [
             Expanded(
                 child: FilledButton.icon(
                     icon: const Icon(Icons.check, size: 18),
-                    onPressed: () => _approve(m),
+                    onPressed: busy ? null : () => _approve(m),
                     label: Text(approvalNeedsFeeOverride(m)
                         ? 'Approve anyway'
                         : 'Approve'))),
@@ -558,7 +591,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
             Expanded(
                 child: OutlinedButton.icon(
                     icon: const Icon(Icons.info_outline, size: 18),
-                    onPressed: () => _requestInfo(m),
+                    onPressed: busy ? null : () => _requestInfo(m),
                     label: const Text('Request info'))),
             const SizedBox(width: 10),
             Expanded(
@@ -566,7 +599,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                     icon: const Icon(Icons.close, size: 18),
                     style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.danger),
-                    onPressed: () => _reject(m),
+                    onPressed: busy ? null : () => _reject(m),
                     label: const Text('Reject'))),
           ]),
         ]),
@@ -665,6 +698,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
   String _q = '';
   int _retry = 0;
   final Set<String> _hidden = {};
+  final Set<String> _busy = {};
 
   bool _matches(Map<String, dynamic> m) =>
       _q.isEmpty ||
@@ -674,14 +708,14 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
 
   Future<void> _verify(Map<String, dynamic> m) async {
     if (!await ensureStepUp(context) || !mounted) return;
-    setState(() => _hidden.add('${m['id']}'));
+    setState(() { _hidden.add('${m['id']}'); _busy.add('${m['id']}'); });
     final ok = await adminCall(context, 'verifyPayment', {'paymentId': m['id']},
         doneMessage: 'Payment verified.',
         auditDetails: {
           'paymentId': '${m['id']}',
           'workerId': '${m['workerId'] ?? ''}'
         });
-    if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
+    if (mounted) setState(() { _busy.remove('${m['id']}'); if (!ok) _hidden.remove('${m['id']}'); });
   }
 
   Future<void> _reject(Map<String, dynamic> m) async {
@@ -689,7 +723,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
         title: 'Reject payment?', hint: 'The worker will see this reason');
     if (reason == null || !mounted) return;
     if (!await ensureStepUp(context) || !mounted) return;
-    setState(() => _hidden.add('${m['id']}'));
+    setState(() { _hidden.add('${m['id']}'); _busy.add('${m['id']}'); });
     final ok = await adminCall(
         context, 'rejectPayment', {'paymentId': m['id'], 'reason': reason},
         doneMessage: 'Payment rejected.',
@@ -697,7 +731,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
           'paymentId': '${m['id']}',
           'workerId': '${m['workerId'] ?? ''}'
         });
-    if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
+    if (mounted) setState(() { _busy.remove('${m['id']}'); if (!ok) _hidden.remove('${m['id']}'); });
   }
 
   Widget _card(Map<String, dynamic> m) {
@@ -758,7 +792,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                     icon: const Icon(Icons.close, size: 18),
                     style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.danger),
-                    onPressed: () => _reject(m),
+                    onPressed: _busy.contains('${m['id']}') ? null : () => _reject(m),
                     label: const Text('Reject'))),
           ]),
         ]),

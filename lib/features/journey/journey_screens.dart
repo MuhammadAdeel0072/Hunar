@@ -941,6 +941,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     VoidCallback? onAcceptReschedule,
     VoidCallback? onRejectReschedule,
     VoidCallback? onDispute,
+    Map<String, String> details = const {},
   }) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
         Padding(
@@ -965,6 +966,36 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       fontSize: 17,
                       color: AppColors.primary)),
             )),
+            if (details.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Card(
+                  child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Order information',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 15)),
+                      const SizedBox(height: 8),
+                      for (final e in details.entries)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                    width: 130,
+                                    child: Text(e.key,
+                                        style: const TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 12.5))),
+                                Expanded(child: Text(e.value)),
+                              ]),
+                        ),
+                    ]),
+              )),
+            ],
             const SizedBox(height: 14),
             if (onChat != null)
               OutlineButtonX(
@@ -1122,6 +1153,34 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                     proposedScheduledAt: ts(m['proposedScheduledAt']),
                     proposedByMe: m['proposedBy'] == _uid,
                     completedAt: _completedAt,
+                    details: {
+                      'Order ID': widget.bookingId,
+                      'Service': '${m['category'] ?? '-'}',
+                      'Customer': '${m['customerName'] ?? 'Customer'}',
+                      'Professional': '${m['workerName'] ?? 'Worker'}',
+                      'Status': statusLabel(status),
+                      'Agreed price':
+                          pkr(((m['agreedPrice'] as num?) ?? 0)),
+                      if (m['commissionPaisa'] != null)
+                        'Commission':
+                            'Rs. ${(((m['commissionPaisa'] as num) / 100)).toStringAsFixed(2)}',
+                      if (m['description'] != null &&
+                          '${m['description']}'.isNotEmpty)
+                        'Description': '${m['description']}',
+                      if (m['areaLabel'] != null)
+                        'Area': '${m['areaLabel']}',
+                      if (m['address'] != null &&
+                          '${m['address']}'.isNotEmpty)
+                        'Address': '${m['address']}',
+                      if (_scheduledAt != null)
+                        'Scheduled': '${_scheduledAt!.toLocal()}',
+                      if (ts(m['createdAt']) != null)
+                        'Booked on': '${ts(m['createdAt'])!.toLocal()}',
+                      if (_completedAt != null)
+                        'Completed': '${_completedAt!.toLocal()}',
+                      if (ts(m['cancelledAt']) != null)
+                        'Cancelled': '${ts(m['cancelledAt'])!.toLocal()}',
+                    },
                     onProposeReschedule: _proposeReschedule,
                     onAcceptReschedule: () => _updateBooking({
                       'scheduledAt': m['proposedScheduledAt'],

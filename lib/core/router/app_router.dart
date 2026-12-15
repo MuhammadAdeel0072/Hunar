@@ -21,6 +21,7 @@ import '../../features/request/request_screens.dart';
 import '../../features/worker/worker_screens.dart';
 import '../../features/worker/wallet_screen.dart';
 import '../../features/admin/admin_wallet.dart';
+import '../../features/admin/admin_worker_reports.dart';
 import '../build_flags.dart';
 
 /// Real routes for the wired journeys.
@@ -170,6 +171,9 @@ List<RouteBase> adminRoutes() => [
           builder: (_, __) => const AdminBrandingScreen()),
       GoRoute(
           path: '/admin/audit', builder: (_, __) => const AdminAuditScreen()),
+      GoRoute(
+          path: '/admin/worker-reports',
+          builder: (_, __) => const AdminWorkerReportsScreen()),
       GoRoute(
           path: '/admin/wallet', builder: (_, __) => const AdminWalletScreen()),
     ];

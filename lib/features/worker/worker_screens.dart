@@ -1256,16 +1256,41 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (context, i) {
                     final b = docs[i].data();
+                    String when(Object? v) {
+                      try {
+                        final d = (v as dynamic).toDate() as DateTime;
+                        return d.toLocal().toIso8601String().substring(0, 16).replaceFirst('T', ' ');
+                      } catch (_) {
+                        return '';
+                      }
+                    }
+                    final date = when(b['completedAt']) .isNotEmpty
+                        ? when(b['completedAt'])
+                        : when(b['scheduledAt']).isNotEmpty
+                            ? when(b['scheduledAt'])
+                            : when(b['createdAt']);
                     return Card(
                       child: ListTile(
+                        leading: const Icon(Icons.receipt_long_outlined,
+                            color: AppColors.primary),
                         title: Text(b['category'] as String? ?? 'Job',
                             style:
                                 const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text('Status: ${statusLabel(b['status'])}'),
-                        trailing: Text(pkr((b['agreedPrice'] as num?) ?? 0),
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.primary)),
+                        subtitle: Text(
+                            '${b['customerName'] ?? 'Customer'} • ${statusLabel(b['status'])}'
+                            '${date.isEmpty ? '' : '\n$date'}'
+                            '${b['areaLabel'] == null ? '' : ' • ${b['areaLabel']}'}'),
+                        isThreeLine: date.isNotEmpty,
+                        trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(pkr((b['agreedPrice'] as num?) ?? 0),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primary)),
+                              const Icon(Icons.chevron_right, size: 18),
+                            ]),
                         onTap: () => context.push('/booking/${docs[i].id}'),
                       ),
                     );

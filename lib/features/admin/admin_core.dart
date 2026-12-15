@@ -17,6 +17,7 @@ import '../../core/data/journey_logic.dart'
         statusLabel,
         workerApprovable;
 import '../../core/data/providers.dart';
+import '../../core/data/registration_fee.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -299,11 +300,79 @@ Future<Map<String, dynamic>> adminDirectAction(
             approvedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(),
             approvedBy: me);
-        await ref.update(fields);
+        // Registration-fee flow: approve first, then charge the fee
+        // to the worker wallet ledger so the balance goes negative
+        // by the fee; the first top-up covers it and only the
+        // remainder is spendable. Deterministic ledger id +
+        // transaction check make the charge exactly-once.
+        final workerId = need('workerId');
+        final settings =
+            await db.collection('settings').doc('fees').get();
+        final feePaisa = registrationFeePaisa(settings.data());
+        final charge = shouldChargeRegistrationFee(w, feePaisa: feePaisa);
+        var feeCharged = false;
+        try {
+          await db.runTransaction((tx) async {
+            final ledgerRef = db
+                .collection('walletTransactions')
+                .doc(registrationFeeLedgerId(workerId));
+            final walletRef = db.collection('wallets').doc(workerId);
+            var alreadyCharged = false;
+            var available = 0;
+            var reserved = 0;
+            if (charge) {
+              alreadyCharged = (await tx.get(ledgerRef)).exists;
+              final wallet = await tx.get(walletRef);
+              available =
+                  ((wallet.data()?['availablePaisa'] as num?) ?? 0).toInt();
+              reserved =
+                  ((wallet.data()?['reservedPaisa'] as num?) ?? 0).toInt();
+            }
+            tx.update(ref, fields);
+            if (charge && !alreadyCharged) {
+              tx.set(walletRef, {
+                'workerId': workerId,
+                'availablePaisa': availableAfterRegistrationFee(
+                    availablePaisa: available, feePaisa: feePaisa),
+                'reservedPaisa': reserved,
+                'currency': 'PKR',
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+              tx.set(ledgerRef, {
+                'workerId': workerId,
+                'type': 'registration_fee',
+                'amountPaisa': feePaisa,
+                'currency': 'PKR',
+                'status': 'completed',
+                'reference': 'registration_fee',
+                'actorId': me,
+                'createdAt': FieldValue.serverTimestamp(),
+              });
+              feeCharged = true;
+            }
+          });
+        } on FirebaseException catch (e) {
+          if (e.code != 'permission-denied' || !charge) rethrow;
+          // Published rules do not yet allow a negative wallet /
+          // registration_fee ledger type. Approve honestly without
+          // the charge and say so; never fake the ledger entry.
+          await ref.update(fields);
+          return {
+            'ok': true,
+            'feeOverride': fields['feeOverride'],
+            'feeStatusAtApproval': fields['feeStatusAtApproval'],
+            'note': 'Registration fee ledger pending: publish the '
+                'updated Firestore rules, then the fee can be charged.',
+          };
+        }
         return {
           'ok': true,
           'feeOverride': fields['feeOverride'],
           'feeStatusAtApproval': fields['feeStatusAtApproval'],
+          if (feeCharged)
+            'note': 'Registration fee Rs. ${feePaisa ~/ 100} charged '
+                'to the worker wallet (balance is negative until '
+                'the first top-up).',
         };
       case 'requestWorkerInfo':
         final ref = db.collection('workers').doc(need('workerId'));
