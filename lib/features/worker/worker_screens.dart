@@ -106,8 +106,10 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                 final status = m['status'] as String? ?? 'draft';
                 final fee = feeStatusInfo(m);
                 return HunarPullToRefresh(
+                    // Real reload: bump the stream key so the worker
+                    // document re-subscribes instead of a no-op rebuild.
                     onRefresh: () async {
-                      if (mounted) setState(() {});
+                      if (mounted) setState(() => _retry++);
                     },
                     child: ListView(
                         physics: const AlwaysScrollableScrollPhysics(),

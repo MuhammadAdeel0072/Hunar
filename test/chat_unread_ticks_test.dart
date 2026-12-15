@@ -97,4 +97,45 @@ void main() {
     expect(screens, contains("await _chatRef.update({'unreadCounts.\$me': 0})"),
         reason: 'opening a chat clears its unread count');
   });
+  group('delivered pass not gated on unreadCounts (live regression)', () {
+    test('incoming last message triggers pass even with unread 0', () {
+      expect(
+          chatNeedsDeliveredPass({
+            'lastSenderId': 'customer',
+            'unreadCounts': {'worker': 0}
+          }, 'worker'),
+          isTrue);
+      expect(
+          chatNeedsDeliveredPass({
+            'unreadCounts': {'worker': 2}
+          }, 'worker'),
+          isTrue);
+      expect(chatNeedsDeliveredPass({'lastSenderId': 'worker'}, 'worker'),
+          isFalse);
+      expect(chatNeedsDeliveredPass({}, 'worker'), isFalse);
+    });
+    test('badge/presence streams self-heal and send is atomic', () {
+      final badge = File('lib/core/widgets/chat_badge.dart').readAsStringSync();
+      expect(badge, contains('authStateChanges'));
+      expect(badge, contains('Timer(const Duration(seconds: 3)'));
+      final host =
+          File('lib/core/widgets/presence_host.dart').readAsStringSync();
+      expect(host, contains('chatNeedsDeliveredPass'));
+      expect(host, contains('_subscribeChats'));
+      expect(host, isNot(contains('chatUnreadFor(data, me) <= 0')));
+      final chat =
+          File('lib/features/chat/chat_screens.dart').readAsStringSync();
+      expect(chat, contains('batch.commit()'));
+      expect(chat, contains("unreadCounts.\$other"));
+    });
+    test('voice replay: mime params stripped, fresh player per play', () {
+      expect(
+          voicePlaybackMime(mediaMime: 'audio/webm;codecs=opus'), 'audio/webm');
+      expect(voicePlaybackMime(mediaMime: 'Audio/MP4'), 'audio/mp4');
+      final chat =
+          File('lib/features/chat/chat_screens.dart').readAsStringSync();
+      expect(chat, contains('Fresh player per play'));
+      expect(chat, contains('ReleaseMode.stop'));
+    });
+  });
 }

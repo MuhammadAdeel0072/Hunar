@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,8 @@ void main() {
     final indicator =
         tester.widget<RefreshIndicator>(find.byType(RefreshIndicator));
     expect(indicator.color, AppColors.primary);
+    expect(indicator.triggerMode, RefreshIndicatorTriggerMode.anywhere);
+    expect(indicator.displacement, greaterThanOrEqualTo(48));
 
     await tester.fling(find.text('Top'), const Offset(0, 400), 1000);
     await tester.pump();
@@ -41,6 +44,25 @@ void main() {
         File('lib/core/widgets/pull_to_refresh.dart').readAsStringSync();
     expect(source, contains('ClampingScrollPhysics'));
     expect(source, contains('buildOverscrollIndicator'));
+  });
+
+  test('web mouse/trackpad drag can pull (laptop dashboard)', () {
+    const behavior = HunarScrollBehavior();
+    expect(behavior.dragDevices, contains(PointerDeviceKind.mouse));
+    expect(behavior.dragDevices, contains(PointerDeviceKind.trackpad));
+    expect(behavior.dragDevices, contains(PointerDeviceKind.touch));
+    final worker =
+        File('lib/features/worker/worker_screens.dart').readAsStringSync();
+    expect(worker, contains('setState(() => _retry++)'),
+        reason: 'dashboard pull must really reload its stream');
+  });
+
+  test('booking banner stream self-heals and survives auth re-emit', () {
+    final banner =
+        File('lib/core/widgets/notification_banner.dart').readAsStringSync();
+    expect(banner, contains('_subscribe(uid)'));
+    expect(banner, contains('user?.uid == _uid'));
+    expect(banner, contains('_seen[doc.id] == signature'));
   });
 
   test('main customer/worker/admin lists use pull-to-refresh', () {

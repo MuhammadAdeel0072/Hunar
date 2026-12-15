@@ -286,10 +286,15 @@ String? mimeFromMediaDataUri(String? v) {
 /// MIME type to hand the audio player for a voice note. Web recorders
 /// produce WebM/Opus; playing those bytes as the player's default
 /// audio/mpeg can fail silently, so the stored type must be passed.
-String voicePlaybackMime({String? mediaMime, String? mediaUrl}) =>
-    (mediaMime != null && mediaMime.isNotEmpty)
-        ? mediaMime
-        : mimeFromMediaDataUri(mediaUrl) ?? 'audio/webm';
+String voicePlaybackMime({String? mediaMime, String? mediaUrl}) {
+  final raw = (mediaMime != null && mediaMime.isNotEmpty)
+      ? mediaMime
+      : mimeFromMediaDataUri(mediaUrl) ?? 'audio/webm';
+  // Strip parameters (e.g. "audio/webm;codecs=opus"): blob/player
+  // MIME handling rejects the parameterised form on some browsers,
+  // which made replay fail after a successful first play.
+  return raw.split(';').first.trim().toLowerCase();
+}
 
 /// Unread messages for [me] in one chat document (never negative).
 int chatUnreadFor(Map<String, dynamic> chat, String me) {
@@ -329,3 +334,14 @@ bool shouldMarkDelivered({
   required List<dynamic> deliveredTo,
 }) =>
     senderId != null && senderId != me && !deliveredTo.contains(me);
+
+/// Whether the recipient-side host should run a delivered-marking
+/// pass for this chat. Deliberately NOT gated on unreadCounts alone:
+/// if the sender's unread increment was missed (legacy chat, partial
+/// send), an incoming last message must still earn two grey ticks
+/// while the recipient app is open.
+bool chatNeedsDeliveredPass(Map<String, dynamic> chat, String me) {
+  if (chatUnreadFor(chat, me) > 0) return true;
+  final lastSender = chat['lastSenderId'];
+  return lastSender is String && lastSender.isNotEmpty && lastSender != me;
+}
