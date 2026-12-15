@@ -169,7 +169,9 @@ String plainCallableError(String? code, String? serverMessage) {
     case 'deadline-exceeded':
       return 'Could not reach the server. Check your connection and try again.';
     default:
-      return '${serverMessage ?? 'Something went wrong. Please try again.'}';
+      return (serverMessage == null || serverMessage == 'internal')
+        ? 'Something went wrong. Please try again.'
+        : serverMessage;
   }
 }
 
@@ -384,12 +386,18 @@ Future<Map<String, dynamic>> adminDirectAction(
             'reviewerId': me,
             'reviewedAt': FieldValue.serverTimestamp(),
           });
-          batch.update(workerRef, {
-            'feeStatus': 'verified',
-            if (['draft', 'pending', 'rejected'].contains(w['status']))
-              'status': 'under_review',
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
+          // Rules only allow the worker fee transition from
+          // 'pending'; when the worker doc was never marked pending
+          // the payment itself still verifies (no restriction).
+          if (w['feeStatus'] == 'pending') {
+            batch.update(workerRef, {
+              'feeStatus': 'verified',
+              'status': ['draft', 'pending', 'rejected'].contains(w['status'])
+                  ? 'under_review'
+                  : w['status'],
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+          }
         } else {
           batch.update(ref, {
             'status': 'rejected',
@@ -397,10 +405,13 @@ Future<Map<String, dynamic>> adminDirectAction(
             'reviewerId': me,
             'reviewedAt': FieldValue.serverTimestamp(),
           });
-          batch.update(workerRef, {
-            'feeStatus': 'rejected',
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
+          if (w['feeStatus'] == 'pending') {
+            batch.update(workerRef, {
+              'feeStatus': 'rejected',
+              'status': w['status'],
+              'updatedAt': FieldValue.serverTimestamp(),
+            });
+          }
         }
         await batch.commit();
         return {'ok': true};
@@ -587,15 +598,14 @@ Future<Map<String, dynamic>> adminDirectAction(
 /// A permission refusal from a deployed function is never bypassed.
 Future<Map<String, dynamic>> adminCallableOrDirect(
     String fn, Map<String, dynamic> data) async {
-  try {
-    return await adminCallable(fn, data);
-  } on AdminCallException catch (e) {
-    if ((e.code == 'not-found' || e.code == 'unavailable') &&
-        adminDirectActions.contains(fn)) {
-      return adminDirectAction(fn, data);
-    }
-    rethrow;
+  // Spark pilot: Cloud Functions are not deployed, and calling one
+  // returns a raw 'internal' error instead of not-found. Direct
+  // rules-gated actions therefore run directly; claims + Firestore
+  // rules remain the authority on every write.
+  if (adminDirectActions.contains(fn)) {
+    return adminDirectAction(fn, data);
   }
+  return adminCallable(fn, data);
 }
 
 /// Fire-and-report variant for module actions: shows Done / the plain
