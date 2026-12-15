@@ -124,7 +124,16 @@ ServiceParseResult parseServicesStrict(String text) {
 /// and [services] should come from [parseServicesStrict]; any
 /// service without a name or with a price <= 0 also counts as
 /// missing here as a second line of defence.
+/// Valid contact phone: Pakistani mobile (03xxxxxxxxx / +923xxxxxxxxx)
+/// or international +<10-15 digits>. Spaces/dashes ignored.
+bool isValidContactPhone(String raw) {
+  final v = raw.replaceAll(RegExp(r'[\s-]'), '');
+  return RegExp(r'^(\+92|0)3\d{9}$').hasMatch(v) ||
+      RegExp(r'^\+\d{10,15}$').hasMatch(v);
+}
+
 List<String> missingProfileFields({
+  String contactPhone = '',
   required String displayName,
   required List<String> categories,
   required String areaLabel,
@@ -135,6 +144,9 @@ List<String> missingProfileFields({
   required List<Map<String, dynamic>> services,
 }) {
   final missing = <String>[];
+  if (!isValidContactPhone(contactPhone)) {
+    missing.add('Contact phone number (e.g. 03xx-xxxxxxx)');
+  }
   if (displayName.trim().length < 3) {
     missing.add('Display name (at least 3 characters)');
   }
@@ -171,6 +183,7 @@ List<String> missingProfileFields({
 
 /// True when [missingProfileFields] would return an empty list.
 bool isProfileComplete({
+  String contactPhone = '',
   required String displayName,
   required List<String> categories,
   required String areaLabel,
@@ -181,6 +194,7 @@ bool isProfileComplete({
   required List<Map<String, dynamic>> services,
 }) =>
     missingProfileFields(
+      contactPhone: contactPhone,
       displayName: displayName,
       categories: categories,
       areaLabel: areaLabel,
@@ -190,3 +204,31 @@ bool isProfileComplete({
       baseFee: baseFee,
       services: services,
     ).isEmpty;
+
+/// Missing mandatory fields from stored documents: worker profile
+/// fields from `workers/{uid}`, contact phone from the private
+/// `users/{uid}` document (never the public worker document).
+/// Used by the Admin approval gate and missing-info request.
+List<String> missingWorkerFieldsFromDocs(
+    Map<String, dynamic> worker, Map<String, dynamic>? user) {
+  final cats = (worker['categories'] as List?)
+          ?.whereType<String>()
+          .where((c) => c.trim().isNotEmpty)
+          .toList() ??
+      const <String>[];
+  final mainTrade = '${worker['mainTrade'] ?? ''}'.trim();
+  return missingProfileFields(
+    contactPhone: '${user?['mobile'] ?? ''}',
+    displayName: '${worker['displayName'] ?? ''}',
+    categories: cats.isNotEmpty ? cats : [if (mainTrade.isNotEmpty) mainTrade],
+    areaLabel: '${worker['areaLabel'] ?? ''}',
+    bio: '${worker['bio'] ?? ''}',
+    experienceYears: (worker['experienceYears'] as num?)?.toInt(),
+    radiusKm: (worker['radiusKm'] as num?)?.toDouble(),
+    baseFee: (worker['baseFee'] as num?)?.toInt(),
+    services: ((worker['services'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((s) => s.map((k, v) => MapEntry('$k', v)))
+        .toList(),
+  );
+}

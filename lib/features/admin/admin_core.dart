@@ -20,6 +20,8 @@ import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../worker/profile_completeness.dart'
+    show missingWorkerFieldsFromDocs;
 
 /// Shared admin plumbing: session lock, role gate, password
 /// session/claims checks for sensitive actions, callable wrapper and the
@@ -234,6 +236,7 @@ Future<Map<String, dynamic>> adminCallable(
 /// enforce the module claim and the state transition.
 const adminDirectActions = {
   'approveWorker',
+  'requestWorkerInfo',
   'rejectWorker',
   'verifyPayment',
   'rejectPayment',
@@ -278,6 +281,15 @@ Future<Map<String, dynamic>> adminDirectAction(
           throw AdminCallException('failed-precondition',
               'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).');
         }
+        // Mandatory-information gate: approval only when the profile
+        // is complete, including private contact phone on users/{uid}.
+        final userDoc = await db.collection('users').doc(need('workerId')).get();
+        final missing = missingWorkerFieldsFromDocs(w, userDoc.data());
+        if (missing.isNotEmpty) {
+          throw AdminCallException('failed-precondition',
+              'Cannot approve yet. Missing: ${missing.join('; ')}. '
+              'Use Request information so the worker can complete it.');
+        }
         // v5.1.10: an unverified fee never blocks approval. The
         // override is recorded on the worker document (feeOverride +
         // fee state at approval) and audit-logged by the caller.
@@ -291,6 +303,45 @@ Future<Map<String, dynamic>> adminDirectAction(
           'feeOverride': fields['feeOverride'],
           'feeStatusAtApproval': fields['feeStatusAtApproval'],
         };
+      case 'requestWorkerInfo':
+        final ref = db.collection('workers').doc(need('workerId'));
+        final w = (await ref.get()).data();
+        if (w == null) {
+          throw AdminCallException('not-found', 'Worker not found.');
+        }
+        if (!['under_review', 'pending', 'draft'].contains(w['status'])) {
+          throw AdminCallException('failed-precondition',
+              'Information can only be requested while the application is awaiting review.');
+        }
+        final userDoc =
+            await db.collection('users').doc(need('workerId')).get();
+        final missing = missingWorkerFieldsFromDocs(w, userDoc.data());
+        final detail = missing.isEmpty
+            ? (data['reason'] as String? ?? 'Please review and update your profile information.')
+            : 'Missing information: ${missing.join('; ')}.';
+        // Reuses the published-rules reject transition (status +
+        // rejectReason) so the worker sees it on their profile and
+        // can edit + resubmit; no rules change needed. A clear
+        // notification lists exactly what is missing.
+        final batch = db.batch();
+        batch.update(ref, {
+          'status': 'rejected',
+          'rejectReason': detail,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        batch.set(
+            db.collection('notifications').doc(),
+            notificationDocShape(
+              userId: need('workerId'),
+              senderId: me,
+              type: 'verification_update',
+              title: 'Profile information needed',
+              body: '$detail Open Worker Profile, add the missing '
+                  'information, then resubmit for review.',
+              createdAt: FieldValue.serverTimestamp(),
+            ));
+        await batch.commit();
+        return {'ok': true, 'missing': missing};
       case 'rejectWorker':
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
@@ -408,7 +459,7 @@ Future<Map<String, dynamic>> adminDirectAction(
           throw AdminCallException(
               'not-found', 'Booking not found.');
         }
-        if (!['booked', 'on_the_way', 'in_progress'].contains(b['status'])) {
+        if (!['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress'].contains(b['status'])) {
           throw AdminCallException('failed-precondition',
               'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.');
         }

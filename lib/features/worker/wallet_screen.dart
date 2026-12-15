@@ -89,7 +89,7 @@ class _WalletState extends State<WalletScreen> {
           ? safepayBlockedReason
           : 'Funding request submitted for admin verification. Balance unchanged until approved.');
     } catch (e) {
-      _snack('Could not submit (duplicate reference?). Code: $e');
+      _snack('Could not submit (duplicate reference?).');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

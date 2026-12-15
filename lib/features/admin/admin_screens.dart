@@ -491,6 +491,15 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
     if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
   }
 
+  Future<void> _requestInfo(Map<String, dynamic> m) async {
+    if (!await ensureStepUp(context) || !mounted) return;
+    setState(() => _hidden.add('${m['id']}'));
+    final ok = await adminCall(
+        context, 'requestWorkerInfo', {'workerId': m['id']},
+        doneMessage: 'Missing-information request sent to the worker.');
+    if (!ok && mounted) setState(() => _hidden.remove('${m['id']}'));
+  }
+
   Future<void> _reject(Map<String, dynamic> m) async {
     final reason = await promptReason(context,
         title: 'Reject ${adminStr(m, 'displayName')}?',
@@ -545,6 +554,12 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                     label: Text(approvalNeedsFeeOverride(m)
                         ? 'Approve anyway'
                         : 'Approve'))),
+            const SizedBox(width: 10),
+            Expanded(
+                child: OutlinedButton.icon(
+                    icon: const Icon(Icons.info_outline, size: 18),
+                    onPressed: () => _requestInfo(m),
+                    label: const Text('Request info'))),
             const SizedBox(width: 10),
             Expanded(
                 child: OutlinedButton.icon(
@@ -919,11 +934,16 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
-    await FirebaseFirestore.instance
-        .collection('categories')
-        .doc('${m['id']}')
-        .update({'active': value});
-    await auditAdmin('category_toggle');
+    try {
+      await FirebaseFirestore.instance
+          .collection('categories')
+          .doc('${m['id']}')
+          .update({'active': value});
+      await auditAdmin('category_toggle');
+    } catch (e) {
+      logLoadError('admin category toggle', e);
+      if (mounted) adminSnack(context, friendlyAdminError(e));
+    }
   }
 
   Future<void> _move(
@@ -936,14 +956,19 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
       return;
     }
     if (!await ensureStepUp(context) || !mounted) return;
-    final batch = FirebaseFirestore.instance.batch();
-    final col = FirebaseFirestore.instance.collection('categories');
-    batch.update(col.doc('${rows[index]['id']}'),
-        {'sortOrder': adminNum(rows[other], 'sortOrder', other + 1)});
-    batch.update(col.doc('${rows[other]['id']}'),
-        {'sortOrder': adminNum(rows[index], 'sortOrder', index + 1)});
-    await batch.commit();
-    await auditAdmin('category_reorder');
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      final col = FirebaseFirestore.instance.collection('categories');
+      batch.update(col.doc('${rows[index]['id']}'),
+          {'sortOrder': adminNum(rows[other], 'sortOrder', other + 1)});
+      batch.update(col.doc('${rows[other]['id']}'),
+          {'sortOrder': adminNum(rows[index], 'sortOrder', index + 1)});
+      await batch.commit();
+      await auditAdmin('category_reorder');
+    } catch (e) {
+      logLoadError('admin category reorder', e);
+      if (mounted) adminSnack(context, friendlyAdminError(e));
+    }
   }
 
   Widget _list(List<Map<String, dynamic>> rows) {

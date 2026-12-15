@@ -94,6 +94,7 @@ void main() {
       ],
     }) =>
         missingProfileFields(
+          contactPhone: '03001234567',
           displayName: displayName,
           categories: categories,
           areaLabel: areaLabel,
@@ -124,7 +125,7 @@ void main() {
         baseFee: -1,
         services: const [],
       );
-      expect(m.length, 8);
+      expect(m.length, 8); // phone valid in helper; 8 other gaps
       expect(m.join('\n'), contains('At least one category'));
     });
 
