@@ -702,7 +702,14 @@ bool adminAccessAllowed(
   if (role == 'superAdmin') return true;
   if (superAdminOnly) return false;
   final mods = claims?['adminModules'];
-  return mods is List && mods.contains(module);
+  if (mods is! List) return false;
+  const aliases = {
+    'dashboard': 'analytics',
+    'approvals': 'workers',
+    'bookings': 'requests',
+    'customers': 'users',
+  };
+  return mods.contains(module) || mods.contains(aliases[module]);
 }
 
 /// Role gate. The real protection is on the server (Cloud Functions +
@@ -762,8 +769,8 @@ class _AdminDenied extends StatelessWidget {
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               const Text(
-                  'This account has no admin role. Sign in with your admin email, '
-                  'or run Owner setup if this is the first time.',
+                  'Access denied. Sign in with an account that has Admin '
+                  'custom claims assigned by the platform owner.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),

@@ -104,8 +104,9 @@ String? appRedirect({
 List<RouteBase> adminRoutes() => [
       GoRoute(
           path: '/admin-login', builder: (_, __) => const AdminLoginScreen()),
-      GoRoute(
-          path: '/admin-setup', builder: (_, __) => const OwnerSetupScreen()),
+      // Legacy Owner Setup path: removed; Admin claims are
+      // provisioned owner-side via Admin SDK only.
+      GoRoute(path: '/admin-setup', redirect: (_, __) => '/admin-login'),
       GoRoute(
           path: '/admin/change-password',
           builder: (_, __) => const AdminChangePasswordScreen()),

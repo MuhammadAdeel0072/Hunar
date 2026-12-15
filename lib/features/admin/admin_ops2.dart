@@ -109,7 +109,7 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
 
   @override
   Widget build(BuildContext context) => AdminGate(
-        module: 'support',
+        module: 'moderation',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Review moderation', showBack: true),
           body: !adminBackendReady
@@ -211,7 +211,7 @@ class _AdminReportsState extends State<AdminReportsScreen> {
 
   @override
   Widget build(BuildContext context) => AdminGate(
-        module: 'support',
+        module: 'reports',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Reports', showBack: true),
           body: !adminBackendReady
@@ -356,7 +356,7 @@ class _AdminReportedChatsState extends State<AdminReportedChatsScreen> {
 
   @override
   Widget build(BuildContext context) => AdminGate(
-        module: 'support',
+        module: 'moderation',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Reported chats', showBack: true),
           body: !adminBackendReady

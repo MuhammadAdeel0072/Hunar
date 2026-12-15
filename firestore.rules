@@ -20,6 +20,13 @@ service cloud.firestore {
     // Phase 2: e-mail verification only. A phone token alone never
     // satisfies verification; mobile is optional contact info only.
     function contactVerified() { return emailVerified(); }
+    function maintenanceOn() {
+      return exists(/databases/$(db)/documents/settings/system)
+        && get(/databases/$(db)/documents/settings/system).data.get('maintenanceMode', false) == true;
+    }
+    // Maintenance mode (FR-CONFIG-003): non-admin marketplace
+    // writes are blocked server-side; admins retain access.
+    function notMaintenance() { return isAdmin() || !maintenanceOn(); }
     // Admin power lives only in custom claims, which only Cloud Functions can
     // set (setAdminRole, SuperAdmin only). Nothing a client writes into a
     // document can grant admin access.
@@ -41,8 +48,6 @@ service cloud.firestore {
         : m == 'requests' ? 'bookings'
         : m == 'approvals' ? 'workers'
         : m == 'workers' ? 'approvals'
-        : m == 'support' ? 'announcements'
-        : m == 'announcements' ? 'support'
         : m == 'dashboard' ? 'analytics'
         : m == 'analytics' ? 'dashboard'
         : m;
@@ -360,7 +365,7 @@ service cloud.firestore {
       // and writes it at create. The customer is choosing who may
       // read their own request, so this cannot expose anyone else's
       // data; the list is capped and the count must match it.
-      allow create: if contactVerified()
+      allow create: if notMaintenance() && contactVerified()
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.status == 'open'
         && request.resource.data.get('offerCount', 0) == 0
@@ -457,7 +462,7 @@ service cloud.firestore {
           || get(/databases/$(db)/documents/requests/$(id)).data.customerId == request.auth.uid
           || hasModule('bookings'));
         // Only an approved worker may offer, and only on an open request.
-        allow create: if contactVerified()
+        allow create: if notMaintenance() && contactVerified()
           && request.resource.data.workerId == request.auth.uid
           && request.resource.data.get('status', 'active') == 'active'
           && request.resource.data.get('price', 0) is number
@@ -481,7 +486,7 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid
         || get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
         || hasModule('bookings'));
-      allow create: if contactVerified() && isApprovedWorker()
+      allow create: if notMaintenance() && contactVerified() && isApprovedWorker()
         && request.resource.data.workerId == request.auth.uid
         && id == request.resource.data.requestId + '_' + request.auth.uid
         && request.resource.data.status == 'pending'
@@ -519,7 +524,7 @@ service cloud.firestore {
     match /bookings/{id} {
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
         || resource.data.workerId == request.auth.uid || hasModule('bookings'));
-      allow create: if contactVerified()
+      allow create: if notMaintenance() && contactVerified()
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.status == 'awaiting_acceptance'
         && id == 'booking_' + request.resource.data.requestId
@@ -704,7 +709,7 @@ service cloud.firestore {
           && d.get('typing', {}).keys().hasOnly(d.get('participants', []));
       }
       allow read: if isParticipant(resource.data) || hasModule('support');
-      allow create: if contactVerified()
+      allow create: if notMaintenance() && contactVerified()
         && request.resource.data.keys().hasOnly([
              'participants', 'participantIds', 'participantNames',
              'participantPhotos', 'customerId', 'workerId', 'requestId',
@@ -798,7 +803,7 @@ service cloud.firestore {
         }
         // Participants, plus support admins moderating a reported chat.
         allow read: if isParticipant(parentChat()) || hasModule('support');
-        allow create: if contactVerified()
+        allow create: if notMaintenance() && contactVerified()
           && isParticipant(parentChat())
           // Losing/closed bids reject new messages (FR-CHAT-001);
           // the winner's booking chat continues.
@@ -984,13 +989,12 @@ service cloud.firestore {
         && request.resource.data.get('action', '').size() <= 80;
       allow update, delete: if false;
     }
-    // Announcements: adminSendAnnouncement when Functions are
-    // deployed; on Spark the Admin app writes the announcement and
-    // fans out notification documents itself (support/announcements
-    // module). Recipients only ever see their notification.
+    // Announcements: on Spark the Admin app writes the announcement
+    // and fans out notification documents itself (announcements
+    // module only). Recipients only ever see their notification.
     match /announcements/{id} {
-      allow read: if hasModule('support');
-      allow create: if hasModule('support')
+      allow read: if hasModule('announcements');
+      allow create: if hasModule('announcements')
         && request.resource.data.get('sentBy', '') == request.auth.uid
         && request.resource.data.get('title', '') is string
         && request.resource.data.get('title', '').size() <= 120
@@ -1064,7 +1068,7 @@ service cloud.firestore {
     }
     match /walletFundingRequests/{id} {
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
-      allow create: if contactVerified()
+      allow create: if notMaintenance() && contactVerified()
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.amountPaisa is int
         && request.resource.data.amountPaisa > 0

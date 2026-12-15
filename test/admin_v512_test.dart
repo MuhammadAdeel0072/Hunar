@@ -39,12 +39,10 @@ List<String> _paths(List<RouteBase> routes) =>
 class _FakeGateway implements AdminAuthGateway {
   _FakeGateway({
     this.claims,
-    this.claimError,
     this.changePasswordError,
   });
 
   Map<String, dynamic>? claims;
-  final AdminCallException? claimError;
   final Object? changePasswordError;
   final List<String> calls = [];
   String? changedFrom;
@@ -52,11 +50,6 @@ class _FakeGateway implements AdminAuthGateway {
 
   @override
   Future<Map<String, dynamic>?> signIn(String email, String password) async =>
-      claims;
-
-  @override
-  Future<Map<String, dynamic>?> createOrSignIn(
-          String email, String password) async =>
       claims;
 
   @override
@@ -77,19 +70,6 @@ class _FakeGateway implements AdminAuthGateway {
     claims = null;
   }
 
-  @override
-  Future<Map<String, dynamic>> call(
-      String name, Map<String, dynamic> data) async {
-    calls.add(name);
-    switch (name) {
-      case 'claimSuperAdmin':
-        if (claimError != null) throw claimError!;
-        claims = {'adminRole': 'superAdmin', 'adminModules': <String>[]};
-        return {'ok': true};
-      default:
-        return {'ok': true};
-    }
-  }
 }
 
 Widget _loginApp(_FakeGateway gateway) {
@@ -98,8 +78,8 @@ Widget _loginApp(_FakeGateway gateway) {
         path: '/admin-login',
         builder: (_, __) => AdminLoginScreen(gateway: gateway)),
     GoRoute(
-        path: '/admin-setup',
-        builder: (_, __) => const Scaffold(body: Text('setup stub'))),
+        path: '/forgot-password',
+        builder: (_, __) => const Scaffold(body: Text('reset stub'))),
     GoRoute(
         path: '/admin',
         builder: (_, __) => const Scaffold(body: Text('dashboard stub'))),
@@ -342,7 +322,7 @@ void main() {
   });
 
   group('admin auth screens', () {
-    testWidgets('login renders; no claim shows denial + owner setup',
+    testWidgets('login renders; no claim shows access denied, no owner setup',
         (tester) async {
       _phoneSize(tester);
       await tester.pumpWidget(_loginApp(_FakeGateway(claims: {})));
@@ -354,7 +334,8 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Admin login'));
       await tester.pumpAndSettle();
       expect(find.text('No Admin access'), findsOneWidget);
-      expect(find.text('Run Owner setup'), findsOneWidget);
+      expect(find.textContaining('Access denied'), findsOneWidget);
+      expect(find.textContaining('Owner setup'), findsNothing);
       expect(find.text('dashboard stub'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -506,28 +487,17 @@ void main() {
       expect(AdminSession.role, isNull);
     });
 
-    testWidgets('owner setup: wrong code is a plain error, no code shown',
-        (tester) async {
-      _phoneSize(tester);
-      final gateway = _FakeGateway(
-          claims: {},
-          claimError:
-              AdminCallException('permission-denied', 'server says no'));
-      await tester.pumpWidget(ProviderScope(
-          child: MaterialApp(home: OwnerSetupScreen(gateway: gateway))));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('one-time'), findsWidgets);
-      await tester.enterText(
-          find.byType(TextFormField).at(0), 'owner@example.com');
-      await tester.enterText(find.byType(TextFormField).at(1), 'password123');
-      await tester.enterText(find.byType(TextFormField).at(2), 'password123');
-      await tester.enterText(find.byType(TextFormField).at(3), 'wrong-code');
-      await tester
-          .ensureVisible(find.widgetWithText(FilledButton, 'Claim SuperAdmin'));
-      await tester.tap(find.widgetWithText(FilledButton, 'Claim SuperAdmin'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Wrong setup code'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+    test('module aliases map claim modules to gated screens', () {
+      final claims = {
+        'adminRole': 'operations',
+        'adminModules': ['analytics', 'workers', 'requests', 'moderation']
+      };
+      expect(adminAccessAllowed(claims, 'dashboard', false), isTrue);
+      expect(adminAccessAllowed(claims, 'approvals', false), isTrue);
+      expect(adminAccessAllowed(claims, 'bookings', false), isTrue);
+      expect(adminAccessAllowed(claims, 'payments', false), isFalse);
+      expect(adminAccessAllowed({'adminModules': ['users']}, 'users', false),
+          isFalse);
     });
 
     testWidgets('Welcome has accessible Admin entry', (tester) async {

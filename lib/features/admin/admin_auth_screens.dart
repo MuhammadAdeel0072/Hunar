@@ -11,25 +11,21 @@ import 'admin_core.dart';
 
 /// Admin sign-in flow (private Admin build only):
 ///
-/// AdminLoginScreen → (no admin claim) Owner setup option + denial
+/// AdminLoginScreen → (no admin claim) access denied
 ///                  → (admin claim) dashboard
 ///
 /// Owner-approved 2026-12-15: Admin authentication is Firebase
 /// e-mail/password plus custom claims (`adminRole`/`adminModules`)
 /// only. There is no authenticator-code step, so sign-in works on
-/// Firebase Spark without deployed Cloud Functions. The first
-/// SuperAdmin is claimed once with an owner setup code checked on
-/// the server (`claimSuperAdmin`) or provisioned by the owner with
-/// the Admin SDK; no setup code or sample credential is ever
-/// hardcoded or shown in the UI.
+/// Firebase Spark without deployed Cloud Functions. Admin claims
+/// are provisioned only by the owner with the Firebase Admin SDK;
+/// the app never grants Admin privileges itself.
 
 /// Seam so tests can drive the flow with a fake (no Firebase).
 abstract class AdminAuthGateway {
   /// Signs in and returns the fresh ID-token claims.
   Future<Map<String, dynamic>?> signIn(String email, String password);
 
-  /// Creates the account, or signs in when it already exists.
-  Future<Map<String, dynamic>?> createOrSignIn(String email, String password);
 
   Future<Map<String, dynamic>?> refreshClaims();
 
@@ -38,8 +34,6 @@ abstract class AdminAuthGateway {
   Future<void> changePassword(String currentPassword, String newPassword);
 
   Future<void> signOut();
-
-  Future<Map<String, dynamic>> call(String name, Map<String, dynamic> data);
 }
 
 class FirebaseAdminAuthGateway implements AdminAuthGateway {
@@ -48,22 +42,6 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
     final cred = await FirebaseAuth.instance
         .signInWithEmailAndPassword(email: email.trim(), password: password);
     return await cred.user?.getIdTokenResult(true).then((t) => t.claims);
-  }
-
-  @override
-  Future<Map<String, dynamic>?> createOrSignIn(
-      String email, String password) async {
-    try {
-      final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: email.trim(), password: password);
-      return await cred.user?.getIdTokenResult(true).then((t) => t.claims);
-    } on FirebaseAuthException catch (e) {
-      if (e.code == 'email-already-in-use') {
-        // Account exists: the password typed here must be its password.
-        return await signIn(email, password);
-      }
-      rethrow;
-    }
   }
 
   @override
@@ -92,9 +70,6 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
   @override
   Future<void> signOut() => FirebaseAuth.instance.signOut();
 
-  @override
-  Future<Map<String, dynamic>> call(String name, Map<String, dynamic> data) =>
-      adminCallable(name, data);
 }
 
 String plainAdminAuthError(Object e) {
@@ -125,8 +100,7 @@ String plainAdminAuthError(Object e) {
   return 'Something went wrong. Please try again.\nCode: internal';
 }
 
-/// Strong Admin password policy for password changes and first-time
-/// owner setup. Returns a plain error, or null when acceptable.
+/// Strong Admin password policy for password changes. Returns a plain error, or null when acceptable.
 /// Passwords are only passed to Firebase Auth; they are never
 /// stored in Firestore or logged.
 String? validateAdminPassword(String password) {
@@ -291,29 +265,19 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
                       (_busy || (!adminBackendReady && widget.gateway == null))
                           ? null
                           : _login),
-              const SizedBox(height: 14),
-              const Divider(),
-              const Text('Setting up Admin for the first time?',
-                  style: TextStyle(color: AppColors.textSecondary)),
-              const SizedBox(height: 8),
-              OutlineButtonX(
-                  label: 'Owner setup (first time)',
-                  icon: Icons.key_outlined,
-                  onPressed: () => context.push('/admin-setup')),
+              const SizedBox(height: 10),
+              TextButton(
+                  onPressed: () => context.push('/forgot-password'),
+                  child: const Text('Forgot password?')),
             ] else if (_step == _LoginStep.denied) ...[
               _adminAuthHeader('No Admin access',
                   'This account has no admin role, so the dashboard will not open.'),
               const Text(
-                  'If you are the owner and are setting up for the first time, '
-                  'claim your SuperAdmin account through Owner setup. '
-                  'Only the owner has the setup code.',
+                  'Access denied. Admin privileges are assigned by the '
+                  'platform owner through Firebase custom claims; this app '
+                  'cannot grant them.',
                   style: TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),
-              PrimaryButton(
-                  label: 'Run Owner setup',
-                  trailing: Icons.arrow_forward,
-                  onPressed: () => context.push('/admin-setup')),
-              const SizedBox(height: 10),
               OutlineButtonX(
                   label: 'Sign in with a different email',
                   icon: Icons.swap_horiz,
@@ -326,160 +290,6 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
                   onPressed: () => context.go('/'),
                   child: const Text('Back to app')),
             ],
-          ]),
-        ),
-      );
-}
-
-/// First-time SuperAdmin claim. One-time: the server closes setup
-/// after the first successful claim.
-class OwnerSetupScreen extends ConsumerStatefulWidget {
-  const OwnerSetupScreen({super.key, this.gateway});
-  final AdminAuthGateway? gateway;
-  @override
-  ConsumerState<OwnerSetupScreen> createState() => _OwnerSetupState();
-}
-
-class _OwnerSetupState extends ConsumerState<OwnerSetupScreen> {
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  final _confirm = TextEditingController();
-  final _setupCode = TextEditingController();
-  bool _busy = false;
-  String? _error;
-
-  AdminAuthGateway get _gw => widget.gateway ?? FirebaseAdminAuthGateway();
-
-  Future<void> _submit() async {
-    final email = _email.text.trim();
-    if (!email.contains('@')) {
-      setState(() => _error = 'Enter a valid admin email.');
-      return;
-    }
-    final passwordError = validateAdminPassword(_password.text);
-    if (passwordError != null) {
-      setState(() => _error = passwordError);
-      return;
-    }
-    if (_password.text != _confirm.text) {
-      setState(() => _error = 'The two passwords do not match.');
-      return;
-    }
-    if (_setupCode.text.trim().isEmpty) {
-      setState(() => _error = 'Enter the owner setup code.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await _gw.createOrSignIn(email, _password.text);
-      await _gw.call('claimSuperAdmin', {'setupCode': _setupCode.text.trim()});
-      final claims = await _gw.refreshClaims();
-      _cacheClaims(claims, email);
-      ref.invalidate(adminClaimsProvider);
-      if (!mounted) return;
-      if (claims?['adminRole'] == null) {
-        setState(() => _error =
-            'The claim seems to have gone through, but the role is not visible yet. '
-                'Close the app and sign in to Admin again.');
-        return;
-      }
-      AdminSession.markUnlocked();
-      adminSnack(context, 'SuperAdmin claimed.');
-      context.go('/admin');
-    } on AdminCallException catch (e) {
-      if (!mounted) return;
-      setState(() => _error = switch (e.code) {
-            'permission-denied' =>
-              'Wrong setup code, or setup is already closed.\nCode: permission-denied',
-            'already-exists' ||
-            'failed-precondition' =>
-              'SuperAdmin has already been claimed and setup is closed. '
-                  'Sign in from Admin login.\nCode: already-exists',
-            'resource-exhausted' =>
-              'Too many attempts. Please wait a while and try again.\nCode: resource-exhausted',
-            _ => e.message,
-          });
-    } catch (e) {
-      if (mounted) setState(() => _error = plainAdminAuthError(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-            leading: const AppBackButton(fallback: '/admin-login'),
-            title: const Text('Owner setup')),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _adminAuthHeader(
-                'Owner setup (one-time)',
-                'This happens only once. Enter your admin email, a new separate '
-                    'admin password, and the owner setup code. After this, '
-                    'setup is closed permanently.'),
-            if (!adminBackendReady && widget.gateway == null) ...[
-              const InfoBanner(
-                  margin: EdgeInsets.zero,
-                  message: 'Firebase is not configured in this build, '
-                      'so Owner setup is unavailable.'),
-              const SizedBox(height: 14),
-            ],
-            _fieldLabel('Admin email'),
-            AppField(
-                controller: _email,
-                hint: 'admin@example.com',
-                icon: Icons.email_outlined,
-                keyboard: TextInputType.emailAddress),
-            const SizedBox(height: 14),
-            _fieldLabel('New admin password'),
-            AppField(
-                controller: _password,
-                hint: 'At least 10 characters, letters and numbers',
-                icon: Icons.lock_outline,
-                password: true),
-            const SizedBox(height: 14),
-            _fieldLabel('Re-enter password'),
-            AppField(
-                controller: _confirm,
-                hint: 'Enter the same password again',
-                icon: Icons.lock_outline,
-                password: true),
-            const SizedBox(height: 14),
-            _fieldLabel('Owner setup code'),
-            AppField(
-                controller: _setupCode,
-                hint: 'Enter the setup code here',
-                icon: Icons.key_outlined,
-                password: true),
-            const SizedBox(height: 8),
-            const Text(
-                'The setup code is not written anywhere in the app. Only the owner '
-                'receives it during server setup.',
-                style:
-                    TextStyle(fontSize: 12.5, color: AppColors.textSecondary)),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: const TextStyle(color: AppColors.danger)),
-            ],
-            const SizedBox(height: 18),
-            PrimaryButton(
-                label: 'Claim SuperAdmin',
-                trailing: Icons.arrow_forward,
-                loading: _busy,
-                onPressed:
-                    (_busy || (!adminBackendReady && widget.gateway == null))
-                        ? null
-                        : _submit),
-            const SizedBox(height: 10),
-            TextButton(
-                onPressed: () => context.go('/admin-login'),
-                child: const Text('Back to Admin login')),
           ]),
         ),
       );
