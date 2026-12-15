@@ -582,441 +582,423 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       appBar: AppBar(
           automaticallyImplyLeading: false,
           title: const Text('Worker profile')),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: const EdgeInsets.all(16), children: [
-              // Premium profile header: circle photo, name, contact,
-              // application status — then managed sections below.
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        // Premium profile header: circle photo, name, contact,
+        // application status — then managed sections below.
+        Container(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [AppColors.primary, AppColors.primaryPressed],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x330E7C46),
+                  blurRadius: 18,
+                  offset: Offset(0, 8)),
+            ],
+          ),
+          child: Column(children: [
+            Stack(children: [
               Container(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [AppColors.primary, AppColors.primaryPressed],
-                  ),
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: const [
-                    BoxShadow(
-                        color: Color(0x330E7C46),
-                        blurRadius: 18,
-                        offset: Offset(0, 8)),
-                  ],
-                ),
-                child: Column(children: [
-                  Stack(children: [
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(
-                          color: Colors.white, shape: BoxShape.circle),
-                      child: PhotoAvatar(
-                          name: _name.text,
-                          photoData: _photoData,
-                          photoUrl: _photoUrl,
-                          radius: 46),
+                padding: const EdgeInsets.all(3),
+                decoration: const BoxDecoration(
+                    color: Colors.white, shape: BoxShape.circle),
+                child: PhotoAvatar(
+                    name: _name.text,
+                    photoData: _photoData,
+                    photoUrl: _photoUrl,
+                    radius: 46),
+              ),
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Material(
+                  color: Colors.white,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () async {
+                      await context.push('/edit-profile?actor=worker');
+                      if (mounted) await _load();
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.all(7),
+                      child: Icon(Icons.photo_camera_outlined,
+                          size: 18, color: AppColors.primary),
                     ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Material(
-                        color: Colors.white,
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () async {
-                            await context.push('/edit-profile?actor=worker');
-                            if (mounted) await _load();
-                          },
-                          child: const Padding(
-                            padding: EdgeInsets.all(7),
-                            child: Icon(Icons.photo_camera_outlined,
-                                size: 18, color: AppColors.primary),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ]),
-                  const SizedBox(height: 12),
-                  Text(
-                      _name.text.trim().isEmpty
-                          ? 'Your name'
-                          : _name.text.trim(),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800)),
-                  if (_selectedCategories.isNotEmpty ||
-                      _area.text.trim().isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                        [
-                          if (_selectedCategories.isNotEmpty)
-                            _selectedCategories.join(' • '),
-                          if (_area.text.trim().isNotEmpty) _area.text.trim(),
-                        ].join('  ·  '),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            color: Color(0xFFD9F2E4), fontSize: 13.5)),
-                  ],
-                  const SizedBox(height: 10),
-                  Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _headerChip(
-                            _status == 'approved'
-                                ? Icons.verified_outlined
-                                : Icons.badge_outlined,
-                            _status == 'approved'
-                                ? 'Worker application approved'
-                                : 'Application: ${statusLabel(_status)}'),
-                        _headerChip(
-                            Icons.account_balance_wallet_outlined,
-                            'Registration fee: ${feeStatusInfo({
-                                  'feeStatus': _feeStatus
-                                }).label}'),
-                        if (_reviewCount > 0)
-                          _headerChip(Icons.star_outline,
-                              '${_ratingAvg.toStringAsFixed(1)} (${_reviewCount.toInt()} reviews)'),
-                        _headerChip(
-                            _available ? Icons.circle : Icons.circle_outlined,
-                            _available
-                                ? 'Available for work'
-                                : 'Not available'),
-                      ]),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(14)),
-                    child: Column(children: [
-                      _headerContact(
-                          Icons.phone_outlined,
-                          _phone.text.trim().isEmpty
-                              ? 'Contact number not added'
-                              : _phone.text.trim()),
-                      if (_email.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        _headerContact(Icons.email_outlined, _email),
-                      ],
-                    ]),
-                  ),
-                ]),
-              ),
-              const SizedBox(height: 10),
-              if (_status == 'rejected' && _rejectReason.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Card(
-                    child: ListTile(
-                  leading: const Icon(Icons.feedback_outlined,
-                      color: AppColors.primary),
-                  title: const Text('Admin feedback'),
-                  subtitle: Text('$_rejectReason\nFix the items below, then '
-                      'resubmit for review.'),
-                  isThreeLine: true,
-                )),
-              ],
-              if (_status == 'suspended') ...[
-                const SizedBox(height: 10),
-                const Card(
-                    child: ListTile(
-                  leading: Icon(Icons.block_outlined, color: AppColors.primary),
-                  title: Text('Account suspended'),
-                  subtitle: Text('Your profile is not shown to customers and '
-                      'cannot be resubmitted. Contact support.'),
-                )),
-              ],
-              const SizedBox(height: 10),
-              Card(
-                  child: ListTile(
-                leading: Icon(
-                    missing.isEmpty
-                        ? Icons.check_circle_outline
-                        : Icons.pending_actions_outlined,
-                    color: AppColors.primary),
-                title: Text(missing.isEmpty
-                    ? 'Profile complete'
-                    : 'Profile incomplete'),
-                subtitle: Text(missing.isEmpty
-                    ? (_status == 'approved'
-                        ? 'Your approved profile is complete.'
-                        : 'Ready to submit for admin review.')
-                    : 'To submit for review, add:\n'
-                        '${missing.map((m) => '• $m').join('\n')}'),
-              )),
-              if (_bio.text.trim().length < minBioLength) ...[
-                const SizedBox(height: 10),
-                OutlineButtonX(
-                    label: 'Add About your work description',
-                    icon: Icons.notes_outlined,
-                    onPressed: () async {
-                      final ctx = _bioKey.currentContext;
-                      if (ctx != null) {
-                        await Scrollable.ensureVisible(ctx,
-                            duration: const Duration(milliseconds: 350),
-                            alignment: 0.2);
-                      }
-                      _bioFocus.requestFocus();
-                    }),
-              ],
-              const SizedBox(height: 18),
-              const _ProfileSectionTitle(
-                  icon: Icons.person_outline, title: 'Profile details'),
-              const SizedBox(height: 10),
-              AppField(
-                  controller: _name,
-                  hint: 'Display name',
-                  icon: Icons.person_outline),
-              const SizedBox(height: 10),
-              AppField(
-                  controller: _phone,
-                  hint: isValidContactPhone(_phone.text)
-                      ? 'Contact phone number'
-                      : 'Contact phone number (required, e.g. 03xx-xxxxxxx)',
-                  icon: Icons.phone_outlined,
-                  keyboard: TextInputType.phone),
-              if (!isValidContactPhone(_phone.text))
-                const Padding(
-                  padding: EdgeInsets.only(top: 4),
-                  child: Text(
-                      'Missing: a valid contact phone number is '
-                      'required for Admin approval. It is kept private '
-                      'and only shown to Admin.',
-                      style:
-                          TextStyle(color: AppColors.danger, fontSize: 12.5)),
-                ),
-              const SizedBox(height: 10),
-              if (_email.isNotEmpty)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.email_outlined),
-                  title: Text(_email),
-                  subtitle: const Text('Email (managed by sign-in, read-only)'),
-                ),
-              const SizedBox(height: 10),
-              const _ProfileSectionTitle(
-                  icon: Icons.work_outline, title: 'Trade & service area'),
-              const SizedBox(height: 10),
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Your categories (pick at least one)',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-              ),
-              const SizedBox(height: 6),
-              if (categoriesLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Row(children: [
-                    SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2)),
-                    SizedBox(width: 10),
-                    Text('Loading categories…'),
-                  ]),
-                )
-              else ...[
-                if (live.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 6),
-                    child: Text(
-                        'No service categories are available yet. '
-                        'Please retry later.',
-                        style: TextStyle(
-                            color: AppColors.textSecondary, fontSize: 12.5)),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final c in options)
-                        FilterChip(
-                          label: Text(c),
-                          selected: _selectedCategories.contains(c),
-                          onSelected: (on) => setState(() {
-                            if (on) {
-                              if (_selectedCategories.length >= maxCategories) {
-                                _snack(context,
-                                    'Pick at most $maxCategories categories.');
-                              } else {
-                                _selectedCategories = [
-                                  ..._selectedCategories,
-                                  c
-                                ];
-                              }
-                            } else {
-                              _selectedCategories = _selectedCategories
-                                  .where((x) => x != c)
-                                  .toList();
-                            }
-                          }),
-                        ),
-                    ],
-                  ),
-                ),
-                if (staleSelected.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                        'No longer available: '
-                        '${staleSelected.join(', ')} — removed when '
-                        'you save.',
-                        style: const TextStyle(
-                            color: AppColors.textSecondary, fontSize: 12.5)),
-                  ),
-              ],
-              const SizedBox(height: 10),
-              AppField(
-                  controller: _area,
-                  hint: 'Your area, e.g. Johar Town, Lahore',
-                  icon: Icons.place_outlined),
-              const SizedBox(height: 10),
-              OutlineButtonX(
-                  label: 'Set your service location on map',
-                  icon: Icons.map_outlined,
-                  onPressed: () => context.push(
-                      '/location-picker?returnTo=/worker/profile&purpose=workerBase')),
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text(
-                    'Customers within 10 km of this location can find you.',
-                    style: TextStyle(
-                        color: AppColors.textSecondary, fontSize: 12.5)),
-              ),
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(
-                    child: AppField(
-                        controller: _fee,
-                        hint: 'Starting fee Rs.',
-                        keyboard: TextInputType.number)),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: AppField(
-                        controller: _radius,
-                        hint: 'Service radius (km)',
-                        keyboard: TextInputType.number)),
-              ]),
-              const SizedBox(height: 10),
-              AppField(
-                  controller: _experience,
-                  hint: 'Years of experience',
-                  keyboard: TextInputType.number),
-              const SizedBox(height: 10),
-              const _ProfileSectionTitle(
-                  icon: Icons.notes_outlined, title: 'About & services'),
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                    'About your work (required, at least $minBioLength characters)',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 13)),
-              ),
-              const SizedBox(height: 6),
-              KeyedSubtree(
-                key: _bioKey,
-                child: TextFormField(
-                  controller: _bio,
-                  focusNode: _bioFocus,
-                  maxLines: 3,
-                  autovalidateMode: AutovalidateMode.always,
-                  validator: (v) => (v ?? '').trim().length < minBioLength
-                      ? 'Add ${minBioLength - (v ?? '').trim().length} more '
-                          'characters here so Admin can approve you.'
-                      : null,
-                  decoration: InputDecoration(
-                    hintText:
-                        'e.g. Experienced electrician for home wiring and repairs',
-                    helperText:
-                        '${_bio.text.trim().length} / $minBioLength characters',
-                    helperStyle: TextStyle(
-                        color: _bio.text.trim().length < minBioLength
-                            ? AppColors.danger
-                            : AppColors.primary,
-                        fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
-              const SizedBox(height: 10),
-              const Text(
-                  'Services and prices (one per line, e.g. Fan repair: 500)',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-              const SizedBox(height: 6),
-              AppField(
-                  controller: _services, hint: 'Fan repair: 500', maxLines: 4),
-              const SizedBox(height: 16),
-              PrimaryButton(
-                  label: 'Save profile', loading: _busy, onPressed: _save),
-              const SizedBox(height: 20),
-              const _ProfileSectionTitle(
-                  icon: Icons.settings_outlined, title: 'Account'),
-              const SizedBox(height: 10),
-              Stack(children: [
-                OutlineButtonX(
-                    label: 'Notifications',
-                    icon: Icons.notifications_outlined,
-                    onPressed: () => context.push('/worker/notifications')),
-                const Positioned(
-                    right: 12, top: 8, child: NotificationCountPill()),
-              ]),
-              const SizedBox(height: 10),
-              OutlineButtonX(
-                  label: 'Wallet',
-                  icon: Icons.account_balance_wallet_outlined,
-                  onPressed: () => context.push('/worker/wallet')),
-              const SizedBox(height: 10),
-              OutlineButtonX(
-                  label: 'Order history',
-                  icon: Icons.history_outlined,
-                  onPressed: () => context.push('/worker/history')),
-              const SizedBox(height: 10),
-              if (_status != 'approved' &&
-                  _status != 'under_review' &&
-                  _status != 'suspended')
-                OutlineButtonX(
-                    label: _status == 'rejected'
-                        ? 'Resubmit for admin review'
-                        : 'Submit for admin review',
-                    icon: Icons.send_outlined,
-                    onPressed: () => _save(submit: true)),
-              const Divider(height: 36),
-              const Text('Registration fee',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-              const SizedBox(height: 6),
-              Text(
-                  _feeStatus == 'verified'
-                      ? 'Paid. One-time only.'
-                      : 'One-time only, paid through your wallet.',
-                  style: const TextStyle(
-                      color: AppColors.textSecondary, fontSize: 13)),
-              if (_feeStatus != 'verified') ...[
-                const SizedBox(height: 10),
-                OutlineButtonX(
-                    label: 'Pay through wallet',
-                    icon: Icons.account_balance_wallet_outlined,
-                    onPressed: () => context.push('/worker/wallet')),
-              ],
-              const SizedBox(height: 24),
-              // Log out is always the very last item on the profile.
-              OutlineButtonX(
-                  label: 'Log out',
-                  icon: Icons.logout,
-                  onPressed: () async {
-                    final router = GoRouter.of(context);
-                    await ref.read(authRepoProvider).logout();
-                    ref.invalidate(adminClaimsProvider);
-                    router.go('/');
-                  }),
-              const SizedBox(height: 24),
             ]),
+            const SizedBox(height: 12),
+            Text(_name.text.trim().isEmpty ? 'Your name' : _name.text.trim(),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800)),
+            if (_selectedCategories.isNotEmpty ||
+                _area.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                  [
+                    if (_selectedCategories.isNotEmpty)
+                      _selectedCategories.join(' • '),
+                    if (_area.text.trim().isNotEmpty) _area.text.trim(),
+                  ].join('  ·  '),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      color: Color(0xFFD9F2E4), fontSize: 13.5)),
+            ],
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14)),
+              child: Column(children: [
+                _headerContact(
+                    Icons.phone_outlined,
+                    _phone.text.trim().isEmpty
+                        ? 'Contact number not added'
+                        : _phone.text.trim()),
+                const SizedBox(height: 6),
+                _headerContact(Icons.email_outlined,
+                    _email.isEmpty ? 'Email not added' : _email),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _headerChip(
+                      _status == 'approved'
+                          ? Icons.verified_outlined
+                          : Icons.badge_outlined,
+                      _status == 'approved'
+                          ? 'Worker application approved'
+                          : 'Application: ${statusLabel(_status)}'),
+                  _headerChip(
+                      Icons.account_balance_wallet_outlined,
+                      'Registration fee: ${feeStatusInfo({
+                            'feeStatus': _feeStatus
+                          }).label}'),
+                  if (_reviewCount > 0)
+                    _headerChip(Icons.star_outline,
+                        '${_ratingAvg.toStringAsFixed(1)} (${_reviewCount.toInt()} reviews)'),
+                  _headerChip(_available ? Icons.circle : Icons.circle_outlined,
+                      _available ? 'Available for work' : 'Not available'),
+                ]),
+          ]),
+        ),
+        if (!_loaded) ...[
+          const SizedBox(height: 16),
+          const Center(child: CircularProgressIndicator()),
+          const SizedBox(height: 16),
+        ],
+        const SizedBox(height: 10),
+        if (_status == 'rejected' && _rejectReason.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Card(
+              child: ListTile(
+            leading:
+                const Icon(Icons.feedback_outlined, color: AppColors.primary),
+            title: const Text('Admin feedback'),
+            subtitle: Text('$_rejectReason\nFix the items below, then '
+                'resubmit for review.'),
+            isThreeLine: true,
+          )),
+        ],
+        if (_status == 'suspended') ...[
+          const SizedBox(height: 10),
+          const Card(
+              child: ListTile(
+            leading: Icon(Icons.block_outlined, color: AppColors.primary),
+            title: Text('Account suspended'),
+            subtitle: Text('Your profile is not shown to customers and '
+                'cannot be resubmitted. Contact support.'),
+          )),
+        ],
+        const SizedBox(height: 10),
+        Card(
+            child: ListTile(
+          leading: Icon(
+              missing.isEmpty
+                  ? Icons.check_circle_outline
+                  : Icons.pending_actions_outlined,
+              color: AppColors.primary),
+          title:
+              Text(missing.isEmpty ? 'Profile complete' : 'Profile incomplete'),
+          subtitle: Text(missing.isEmpty
+              ? (_status == 'approved'
+                  ? 'Your approved profile is complete.'
+                  : 'Ready to submit for admin review.')
+              : 'To submit for review, add:\n'
+                  '${missing.map((m) => '• $m').join('\n')}'),
+        )),
+        if (_bio.text.trim().length < minBioLength) ...[
+          const SizedBox(height: 10),
+          OutlineButtonX(
+              label: 'Add About your work description',
+              icon: Icons.notes_outlined,
+              onPressed: () async {
+                final ctx = _bioKey.currentContext;
+                if (ctx != null) {
+                  await Scrollable.ensureVisible(ctx,
+                      duration: const Duration(milliseconds: 350),
+                      alignment: 0.2);
+                }
+                _bioFocus.requestFocus();
+              }),
+        ],
+        const SizedBox(height: 18),
+        const _ProfileSectionTitle(
+            icon: Icons.person_outline, title: 'Profile details'),
+        const SizedBox(height: 10),
+        AppField(
+            controller: _name,
+            hint: 'Display name',
+            icon: Icons.person_outline),
+        const SizedBox(height: 10),
+        AppField(
+            controller: _phone,
+            hint: isValidContactPhone(_phone.text)
+                ? 'Contact phone number'
+                : 'Contact phone number (required, e.g. 03xx-xxxxxxx)',
+            icon: Icons.phone_outlined,
+            keyboard: TextInputType.phone),
+        if (!isValidContactPhone(_phone.text))
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+                'Missing: a valid contact phone number is '
+                'required for Admin approval. It is kept private '
+                'and only shown to Admin.',
+                style: TextStyle(color: AppColors.danger, fontSize: 12.5)),
+          ),
+        const SizedBox(height: 10),
+        if (_email.isNotEmpty)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.email_outlined),
+            title: Text(_email),
+            subtitle: const Text('Email (managed by sign-in, read-only)'),
+          ),
+        const SizedBox(height: 10),
+        const _ProfileSectionTitle(
+            icon: Icons.work_outline, title: 'Trade & service area'),
+        const SizedBox(height: 10),
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Text('Your categories (pick at least one)',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        ),
+        const SizedBox(height: 6),
+        if (categoriesLoading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Row(children: [
+              SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2)),
+              SizedBox(width: 10),
+              Text('Loading categories…'),
+            ]),
+          )
+        else ...[
+          if (live.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text(
+                  'No service categories are available yet. '
+                  'Please retry later.',
+                  style: TextStyle(
+                      color: AppColors.textSecondary, fontSize: 12.5)),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final c in options)
+                  FilterChip(
+                    label: Text(c),
+                    selected: _selectedCategories.contains(c),
+                    onSelected: (on) => setState(() {
+                      if (on) {
+                        if (_selectedCategories.length >= maxCategories) {
+                          _snack(context,
+                              'Pick at most $maxCategories categories.');
+                        } else {
+                          _selectedCategories = [..._selectedCategories, c];
+                        }
+                      } else {
+                        _selectedCategories =
+                            _selectedCategories.where((x) => x != c).toList();
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          if (staleSelected.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                  'No longer available: '
+                  '${staleSelected.join(', ')} — removed when '
+                  'you save.',
+                  style: const TextStyle(
+                      color: AppColors.textSecondary, fontSize: 12.5)),
+            ),
+        ],
+        const SizedBox(height: 10),
+        AppField(
+            controller: _area,
+            hint: 'Your area, e.g. Johar Town, Lahore',
+            icon: Icons.place_outlined),
+        const SizedBox(height: 10),
+        OutlineButtonX(
+            label: 'Set your service location on map',
+            icon: Icons.map_outlined,
+            onPressed: () => context.push(
+                '/location-picker?returnTo=/worker/profile&purpose=workerBase')),
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('Customers within 10 km of this location can find you.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
+        ),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+              child: AppField(
+                  controller: _fee,
+                  hint: 'Starting fee Rs.',
+                  keyboard: TextInputType.number)),
+          const SizedBox(width: 10),
+          Expanded(
+              child: AppField(
+                  controller: _radius,
+                  hint: 'Service radius (km)',
+                  keyboard: TextInputType.number)),
+        ]),
+        const SizedBox(height: 10),
+        AppField(
+            controller: _experience,
+            hint: 'Years of experience',
+            keyboard: TextInputType.number),
+        const SizedBox(height: 10),
+        const _ProfileSectionTitle(
+            icon: Icons.notes_outlined, title: 'About & services'),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+              'About your work (required, at least $minBioLength characters)',
+              style:
+                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        ),
+        const SizedBox(height: 6),
+        KeyedSubtree(
+          key: _bioKey,
+          child: TextFormField(
+            controller: _bio,
+            focusNode: _bioFocus,
+            maxLines: 3,
+            autovalidateMode: AutovalidateMode.always,
+            validator: (v) => (v ?? '').trim().length < minBioLength
+                ? 'Add ${minBioLength - (v ?? '').trim().length} more '
+                    'characters here so Admin can approve you.'
+                : null,
+            decoration: InputDecoration(
+              hintText:
+                  'e.g. Experienced electrician for home wiring and repairs',
+              helperText:
+                  '${_bio.text.trim().length} / $minBioLength characters',
+              helperStyle: TextStyle(
+                  color: _bio.text.trim().length < minBioLength
+                      ? AppColors.danger
+                      : AppColors.primary,
+                  fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Text('Services and prices (one per line, e.g. Fan repair: 500)',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        const SizedBox(height: 6),
+        AppField(controller: _services, hint: 'Fan repair: 500', maxLines: 4),
+        const SizedBox(height: 16),
+        PrimaryButton(label: 'Save profile', loading: _busy, onPressed: _save),
+        const SizedBox(height: 20),
+        const _ProfileSectionTitle(
+            icon: Icons.settings_outlined, title: 'Account'),
+        const SizedBox(height: 10),
+        Stack(children: [
+          OutlineButtonX(
+              label: 'Notifications',
+              icon: Icons.notifications_outlined,
+              onPressed: () => context.push('/worker/notifications')),
+          const Positioned(right: 12, top: 8, child: NotificationCountPill()),
+        ]),
+        const SizedBox(height: 10),
+        OutlineButtonX(
+            label: 'Wallet',
+            icon: Icons.account_balance_wallet_outlined,
+            onPressed: () => context.push('/worker/wallet')),
+        const SizedBox(height: 10),
+        OutlineButtonX(
+            label: 'Order history',
+            icon: Icons.history_outlined,
+            onPressed: () => context.push('/worker/history')),
+        const SizedBox(height: 10),
+        if (_status != 'approved' &&
+            _status != 'under_review' &&
+            _status != 'suspended')
+          OutlineButtonX(
+              label: _status == 'rejected'
+                  ? 'Resubmit for admin review'
+                  : 'Submit for admin review',
+              icon: Icons.send_outlined,
+              onPressed: () => _save(submit: true)),
+        const Divider(height: 36),
+        const Text('Registration fee',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+        const SizedBox(height: 6),
+        Text(
+            _feeStatus == 'verified'
+                ? 'Paid. One-time only.'
+                : 'One-time only, paid through your wallet.',
+            style:
+                const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+        if (_feeStatus != 'verified') ...[
+          const SizedBox(height: 10),
+          OutlineButtonX(
+              label: 'Pay through wallet',
+              icon: Icons.account_balance_wallet_outlined,
+              onPressed: () => context.push('/worker/wallet')),
+        ],
+        const SizedBox(height: 24),
+        // Log out is always the very last item on the profile.
+        OutlineButtonX(
+            label: 'Log out',
+            icon: Icons.logout,
+            onPressed: () async {
+              final router = GoRouter.of(context);
+              await ref.read(authRepoProvider).logout();
+              ref.invalidate(adminClaimsProvider);
+              router.go('/');
+            }),
+        const SizedBox(height: 24),
+      ]),
     );
   }
 }

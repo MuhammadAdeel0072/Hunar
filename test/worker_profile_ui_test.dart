@@ -12,6 +12,16 @@ void main() {
     expect(src, contains('Worker application approved'));
     expect(src, contains('Contact number not added'));
     expect(src, contains("'/edit-profile?actor=worker'"));
+    // Exact order: circle pic, name, contact, email, approved.
+    final pic = src.indexOf('PhotoAvatar(');
+    final contact = src.indexOf('Contact number not added');
+    final email = src.indexOf('Email not added');
+    final approved = src.indexOf('Worker application approved');
+    expect(pic, lessThan(contact));
+    expect(contact, lessThan(email));
+    expect(email, lessThan(approved));
+    // Header is not hidden behind the loading spinner.
+    expect(src, isNot(contains('body: !_loaded')));
     // Header sits above the managed sections.
     expect(src.indexOf('Worker application approved'),
         lessThan(src.indexOf("'Profile details'")));
