@@ -34,6 +34,7 @@ class _PresenceHostState extends State<PresenceHost>
   StreamSubscription<User?>? _authSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _chatsSub;
   Timer? _heartbeat;
+  Timer? _chatsRetry;
   String? _uid;
 
   /// chatId -> signature of the last delivered-marking pass, so the
@@ -53,6 +54,7 @@ class _PresenceHostState extends State<PresenceHost>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _heartbeat?.cancel();
+    _chatsRetry?.cancel();
     _authSub?.cancel();
     _chatsSub?.cancel();
     super.dispose();
@@ -78,16 +80,31 @@ class _PresenceHostState extends State<PresenceHost>
     if (_uid != null && next == null) _writePresence(online: false);
     _uid = next;
     _marked.clear();
+    _chatsRetry?.cancel();
     _chatsSub?.cancel();
+    _chatsSub = null;
     _heartbeat?.cancel();
     if (next == null) return;
     _writePresence(online: true);
     _startHeartbeat();
+    _subscribeChats(next);
+  }
+
+  void _subscribeChats(String uid) {
+    _chatsSub?.cancel();
     _chatsSub = FirebaseFirestore.instance
         .collection('chats')
-        .where('participants', arrayContains: next)
+        .where('participants', arrayContains: uid)
         .snapshots()
-        .listen(_onChats, onError: (_) {});
+        .listen(_onChats, onError: (_) {
+      // A terminated stream never recovers alone; without this a
+      // single error silently stopped all delivered receipts.
+      _chatsSub = null;
+      _chatsRetry?.cancel();
+      _chatsRetry = Timer(const Duration(seconds: 3), () {
+        if (mounted && _uid == uid) _subscribeChats(uid);
+      });
+    });
   }
 
   void _startHeartbeat() {
@@ -116,17 +133,30 @@ class _PresenceHostState extends State<PresenceHost>
     if (me == null) return;
     for (final doc in snap.docs) {
       final data = doc.data();
-      if (chatUnreadFor(data, me) <= 0) continue;
+      // Not gated on unreadCounts: an incoming last message earns
+      // delivered ticks even if the unread increment was missed.
+      if (!chatNeedsDeliveredPass(data, me)) continue;
       final at = data['lastMessageAt'];
-      final signature =
-          '${chatUnreadFor(data, me)}|${at is Timestamp ? at.millisecondsSinceEpoch : at}';
+      final signature = '${chatUnreadFor(data, me)}|${data['lastSenderId']}|'
+          '${at is Timestamp ? at.millisecondsSinceEpoch : at}';
       if (_marked[doc.id] == signature) continue;
+      // Claim tentatively to avoid parallel passes, but only keep
+      // the claim on success: a failed pass must be retried, not
+      // remembered as done (that left senders on one tick forever).
       _marked[doc.id] = signature;
-      unawaited(_markDelivered(doc.reference, me));
+      unawaited(_markDelivered(doc.reference, me).then((ok) {
+        if (!ok && _marked[doc.id] == signature) {
+          _marked.remove(doc.id);
+          _chatsRetry?.cancel();
+          _chatsRetry = Timer(const Duration(seconds: 5), () {
+            if (mounted && _uid == me) _subscribeChats(me);
+          });
+        }
+      }));
     }
   }
 
-  Future<void> _markDelivered(
+  Future<bool> _markDelivered(
       DocumentReference<Map<String, dynamic>> chatRef, String me) async {
     try {
       final msgs = await chatRef
@@ -134,8 +164,9 @@ class _PresenceHostState extends State<PresenceHost>
           .orderBy('createdAt', descending: true)
           .limit(50)
           .get();
-      final batch = FirebaseFirestore.instance.batch();
-      var dirty = false;
+      // Individual best-effort updates: one denied message must not
+      // fail the whole batch and block every other receipt.
+      var allOk = true;
       for (final d in msgs.docs) {
         final m = d.data();
         if (shouldMarkDelivered(
@@ -143,17 +174,20 @@ class _PresenceHostState extends State<PresenceHost>
           me: me,
           deliveredTo: (m['deliveredTo'] as List?) ?? const [],
         )) {
-          // Delivered only — never readBy here, so ticks stay grey
-          // until the recipient actually opens the chat.
-          batch.update(d.reference, {
-            'deliveredTo': FieldValue.arrayUnion([me]),
-          });
-          dirty = true;
+          try {
+            // Delivered only — never readBy here, so ticks stay grey
+            // until the recipient actually opens the chat.
+            await d.reference.update({
+              'deliveredTo': FieldValue.arrayUnion([me]),
+            });
+          } catch (_) {
+            allOk = false;
+          }
         }
       }
-      if (dirty) await batch.commit();
+      return allOk;
     } catch (_) {
-      // Best effort; opening the chat marks delivered+read anyway.
+      return false;
     }
   }
 

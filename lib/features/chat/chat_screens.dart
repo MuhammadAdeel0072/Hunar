@@ -614,7 +614,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   AudioRecorder? _recorder;
   AudioPlayer? _player;
   AudioRecorder get _rec => _recorder ??= AudioRecorder();
-  AudioPlayer get _play => _player ??= AudioPlayer();
   int _retry = 0;
   _Msg? _replyTo;
   String _otherName = 'Chat';
@@ -711,21 +710,35 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Future<void> _sendReal(Map<String, dynamic> shape, String preview) async {
     final me = _uid!;
-    await _chatRef.collection('messages').add({
+    // _otherUid is filled from the chat stream in build(); if a send
+    // races it, resolve from the chat document instead of silently
+    // skipping the recipient's unread increment (badge stayed 0).
+    var other = _otherUid;
+    if (other.isEmpty) {
+      final doc = await _chatRef.get();
+      other = ((doc.data()?['participants'] as List?) ?? const [])
+          .whereType<String>()
+          .firstWhere((p) => p != me, orElse: () => '');
+      if (other.isNotEmpty) _otherUid = other;
+    }
+    // Message + unread increment atomically: a partial send must not
+    // deliver a message the recipient's badge never counts.
+    final batch = _db.batch();
+    batch.set(_chatRef.collection('messages').doc(), {
       ...shape,
       'createdAt': FieldValue.serverTimestamp(),
     });
-    await _chatRef.update({
+    batch.update(_chatRef, {
       'lastMessage': preview,
       'lastSenderId': me,
       'lastMessageAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
-      if (_otherUid.isNotEmpty)
-        'unreadCounts.$_otherUid': FieldValue.increment(1),
+      if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
     });
-    if (_otherUid.isNotEmpty) {
+    await batch.commit();
+    if (other.isNotEmpty) {
       await sendNotification(
-        userId: _otherUid,
+        userId: other,
         type: 'chat_message',
         title: 'New message',
         body: 'You have a new chat message.',
@@ -1026,33 +1039,46 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Future<void> _playVoice(_Msg m) async {
     if (_playingId == m.id) {
-      await _play.pause();
-      setState(() => _playingId = null);
+      await _player?.pause();
+      if (mounted) setState(() => _playingId = null);
       return;
     }
-    setState(() => _playingId = m.id);
-    try {
-      final bytes = bytesFromMediaDataUri(m.mediaUrl);
-      if (bytes != null) {
-        await _play.stop();
-        await _play.play(BytesSource(Uint8List.fromList(bytes),
-            mimeType: voicePlaybackMime(
-                mediaMime: m.raw?['mediaMime'] as String?,
-                mediaUrl: m.mediaUrl)));
-      } else if (m.mediaUrl != null && m.mediaUrl!.startsWith('http')) {
-        await _play.play(UrlSource(m.mediaUrl!)); // legacy Storage URL
-      } else {
-        _snack(context, 'This voice note is unavailable.');
-        setState(() => _playingId = null);
+    final bytes = bytesFromMediaDataUri(m.mediaUrl);
+    final isUrl = m.mediaUrl != null && m.mediaUrl!.startsWith('http');
+    if (bytes == null && !isUrl) {
+      _snack(context, 'This voice note is unavailable.');
+      return;
+    }
+    if (mounted) setState(() => _playingId = m.id);
+    // Fresh player per play: reusing one player across
+    // complete/pause/stop left it in a dead state on web, so the
+    // second tap (replay) failed with "could not be played".
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await _player?.dispose();
+        final player = AudioPlayer();
+        _player = player;
+        await player.setReleaseMode(ReleaseMode.stop);
+        if (bytes != null) {
+          await player.play(BytesSource(Uint8List.fromList(bytes),
+              mimeType: voicePlaybackMime(
+                  mediaMime: m.raw?['mediaMime'] as String?,
+                  mediaUrl: m.mediaUrl)));
+        } else {
+          await player.play(UrlSource(m.mediaUrl!));
+        }
+        player.onPlayerComplete.first.then((_) {
+          if (mounted && _playingId == m.id) {
+            setState(() => _playingId = null);
+          }
+        });
         return;
-      }
-      _play.onPlayerComplete.first.then((_) {
-        if (mounted) setState(() => _playingId = null);
-      });
-    } catch (e) {
-      if (mounted) {
-        _snack(context, 'Voice note could not be played. Try again.');
-        setState(() => _playingId = null);
+      } catch (e) {
+        logLoadError('play voice attempt $attempt', e);
+        if (attempt == 1 && mounted) {
+          _snack(context, 'Voice note could not be played. Try again.');
+          setState(() => _playingId = null);
+        }
       }
     }
   }
