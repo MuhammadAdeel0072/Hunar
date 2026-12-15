@@ -82,7 +82,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       if (mounted) {
         setState(() => _error =
             'Could not open the image. Please check permission and try again.\n'
-                'Code: ${_errorCode(e)}');
+                'Please try again.');
       }
     }
   }
@@ -99,7 +99,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         setState(() => _error =
             'Admin backend is not configured in this build, so the logo '
                 'was not saved. Complete server setup and try again.\n'
-                'Code: unavailable');
+                'Please try again.');
         return;
       }
       if (!await ensureStepUp(context) || !mounted) return;
@@ -135,7 +135,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
           _error = 'Could not save the logo for all users, so nothing was '
               'saved. Check the server setup (Storage and Firestore '
               'rules) and your connection, then try again.\n'
-              'Code: ${_errorCode(e)}';
+              'Please try again.';
         });
       }
     } finally {
@@ -172,7 +172,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         setState(() => _error =
             'Admin backend is not configured in this build, so the logo '
                 'was not reset. Complete server setup and try again.\n'
-                'Code: unavailable');
+                'Please try again.');
         return;
       }
       if (!await ensureStepUp(context) || !mounted) return;
@@ -201,7 +201,7 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
             _error = 'Could not reset the logo for all users, so nothing was '
                 'changed. Check the server setup and your connection, '
                 'then try again.\n'
-                'Code: ${_errorCode(e)}');
+                'Please try again.');
       }
     } finally {
       if (mounted) setState(() => _resetting = false);
@@ -262,11 +262,11 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
           _error = !adminBackendReady
               ? 'Admin backend is not configured in this build, so the '
                   'app name was not saved. Complete server setup and '
-                  'try again.\nCode: unavailable'
+                  'try again.'
               : 'Could not save the app name for all users, so nothing '
                   'was saved. Check the server setup (Firestore rules) '
                   'and your connection, then try again.\n'
-                  'Code: ${result.error == null ? 'internal' : _errorCode(result.error!)}';
+                  'Please try again.';
         });
       }
     } finally {
@@ -322,11 +322,11 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
           _error = !adminBackendReady
               ? 'Admin backend is not configured in this build, so the '
                   'app name was not reset. Complete server setup and '
-                  'try again.\nCode: unavailable'
+                  'try again.'
               : 'Could not reset the app name for all users, so nothing '
                   'was changed. Check the server setup and your '
                   'connection, then try again.\n'
-                  'Code: ${result.error == null ? 'internal' : _errorCode(result.error!)}';
+                  'Please try again.';
         });
       }
     } finally {

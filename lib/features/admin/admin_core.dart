@@ -22,7 +22,7 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 
 /// Shared admin plumbing: session lock, role gate, password
-/// reauthentication for sensitive actions, callable wrapper and the
+/// session/claims checks for sensitive actions, callable wrapper and the
 /// small shared widgets every admin module uses.
 ///
 /// This file is only reachable from the private Admin build
@@ -32,9 +32,8 @@ import '../../core/widgets/widgets.dart';
 
 bool get adminBackendReady => Firebase.apps.isNotEmpty;
 
-/// Admin session state (SRS FR-ADM-M7): locks after 30 minutes of
-/// inactivity and whenever the app goes to the background. Unlocking
-/// and sensitive actions require the Admin password again.
+/// Admin session state: expires after 30 minutes of inactivity.
+/// One login + verified claims covers all Admin actions.
 /// Authorization itself comes from Firebase custom claims
 /// (`adminRole`/`adminModules`), enforced again by Firestore rules.
 class AdminSession {
@@ -151,34 +150,49 @@ class AdminCallException implements Exception {
 String plainCallableError(String? code, String? serverMessage) {
   switch (code) {
     case 'permission-denied':
-      return '${serverMessage ?? 'This account is not allowed to do that.'}'
-          '\nCode: permission-denied';
+      return '${serverMessage ?? 'This account is not allowed to do that.'}';
     case 'unauthenticated':
-      return 'Your session has expired. Please sign in again.'
-          '\nCode: unauthenticated';
+      return 'Your session has expired. Please sign in again.';
     case 'not-found':
-      return '${serverMessage ?? 'Not found on the server. Check that the functions are deployed.'}'
-          '\nCode: not-found';
+      return '${serverMessage ?? 'That record could not be found. Refresh and try again.'}';
     case 'already-exists':
-      return '${serverMessage ?? 'Already exists.'}\nCode: already-exists';
+      return '${serverMessage ?? 'Already exists.'}';
     case 'resource-exhausted':
-      return 'Too many attempts. Please wait and try again.'
-          '\nCode: resource-exhausted';
+      return 'Too many attempts. Please wait and try again.';
     case 'invalid-argument':
-      return '${serverMessage ?? 'Please check the details and try again.'}'
-          '\nCode: invalid-argument';
+      return '${serverMessage ?? 'Please check the details and try again.'}';
     case 'failed-precondition':
-      return '${serverMessage ?? 'This cannot be done right now.'}'
-          '\nCode: failed-precondition';
+      return '${serverMessage ?? 'This cannot be done right now.'}';
     case 'unavailable':
     case 'deadline-exceeded':
-      return 'Could not reach the server. Check your connection and try again.'
-          '\nCode: ${code ?? 'unavailable'}';
+      return 'Could not reach the server. Check your connection and try again.';
     default:
-      return '${serverMessage ?? 'Something went wrong. Please try again.'}'
-          '\nCode: internal';
+      return '${serverMessage ?? 'Something went wrong. Please try again.'}';
   }
 }
+
+/// Human-readable message for any Admin failure; raw codes stay in logs.
+String friendlyAdminError(Object e) {
+  if (e is AdminCallException) return e.message;
+  final code = e is FirebaseException ? e.code : '';
+  return switch (code) {
+    'permission-denied' =>
+      'You do not have permission for this action. Refresh and try again.',
+    'unauthenticated' || 'user-token-expired' =>
+      'Your session has expired. Please sign in again.',
+    'unavailable' || 'network-request-failed' || 'deadline-exceeded' =>
+      'Could not reach the server. Check your connection and try again.',
+    'not-found' => 'That record could not be found. Refresh and try again.',
+    'already-exists' => 'That already exists.',
+    'resource-exhausted' => 'Too many attempts. Please wait and try again.',
+    _ => 'Something went wrong. Please try again.',
+  };
+}
+
+/// Pure session check: one login + verified claims is enough.
+bool adminSessionActionAllowed(
+        {required bool signedIn, required String? role, required bool expired}) =>
+    signedIn && role != null && role.isNotEmpty && !expired;
 
 Map<String, dynamic> _asStringMap(Object? v) {
   if (v is Map) {
@@ -204,7 +218,7 @@ Future<Map<String, dynamic>> adminCallable(
   }
   try {
     final result =
-        await FirebaseFunctions.instance.httpsCallable(name).call(data);
+        await FirebaseFunctions.instance.httpsCallable(name).call(data).timeout(const Duration(seconds: 30));
     return _asStringMap(result.data);
   } on FirebaseFunctionsException catch (e) {
     throw AdminCallException(e.code, plainCallableError(e.code, e.message));
@@ -248,7 +262,7 @@ Future<Map<String, dynamic>> adminDirectAction(
     final v = data[key];
     if (v is String && v.isNotEmpty) return v;
     throw AdminCallException(
-        'invalid-argument', 'Missing $key.\nCode: invalid-argument');
+        'invalid-argument', 'Missing $key.');
   }
 
   try {
@@ -258,11 +272,11 @@ Future<Map<String, dynamic>> adminDirectAction(
         final w = (await ref.get()).data();
         if (w == null) {
           throw AdminCallException(
-              'not-found', 'Worker not found.\nCode: not-found');
+              'not-found', 'Worker not found.');
         }
         if (!workerApprovable(w)) {
           throw AdminCallException('failed-precondition',
-              'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).\nCode: failed-precondition');
+              'Worker is not awaiting approval (status: ${w['status'] ?? 'unknown'}).');
         }
         // v5.1.10: an unverified fee never blocks approval. The
         // override is recorded on the worker document (feeOverride +
@@ -282,11 +296,11 @@ Future<Map<String, dynamic>> adminDirectAction(
         final w = (await ref.get()).data();
         if (w == null) {
           throw AdminCallException(
-              'not-found', 'Worker not found.\nCode: not-found');
+              'not-found', 'Worker not found.');
         }
         if (!['under_review', 'pending', 'draft'].contains(w['status'])) {
           throw AdminCallException('failed-precondition',
-              'Worker cannot be rejected from status: ${w['status'] ?? 'unknown'}.\nCode: failed-precondition');
+              'Worker cannot be rejected from status: ${w['status'] ?? 'unknown'}.');
         }
         await ref.update({
           'status': 'rejected',
@@ -300,17 +314,17 @@ Future<Map<String, dynamic>> adminDirectAction(
         final p = (await ref.get()).data();
         if (p == null) {
           throw AdminCallException(
-              'not-found', 'Payment not found.\nCode: not-found');
+              'not-found', 'Payment not found.');
         }
         if (p['status'] != 'pending') {
           throw AdminCallException('failed-precondition',
-              'Payment already ${p['status'] ?? 'processed'}.\nCode: failed-precondition');
+              'Payment already ${p['status'] ?? 'processed'}.');
         }
         final workerRef = db.collection('workers').doc('${p['workerId']}');
         final w = (await workerRef.get()).data();
         if (w == null) {
           throw AdminCallException(
-              'not-found', 'Worker not found.\nCode: not-found');
+              'not-found', 'Worker not found.');
         }
         final batch = db.batch();
         if (fn == 'verifyPayment') {
@@ -344,11 +358,11 @@ Future<Map<String, dynamic>> adminDirectAction(
         final status = need('status');
         if (status != 'active' && status != 'suspended') {
           throw AdminCallException('invalid-argument',
-              "status must be 'active' or 'suspended'.\nCode: invalid-argument");
+              "Status must be active or suspended.");
         }
         if (uid == me) {
           throw AdminCallException('failed-precondition',
-              'You cannot suspend your own account.\nCode: failed-precondition');
+              'You cannot suspend your own account.');
         }
         final batch = db.batch();
         batch.update(db.collection('users').doc(uid), {
@@ -378,7 +392,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         return {
           'ok': true,
           'note':
-              'Profile status updated. Blocking the sign-in itself needs Cloud Functions (Blaze plan).',
+              'Profile status updated.',
         };
       case 'adminBookingAction':
         final bookingId = need('bookingId');
@@ -386,17 +400,17 @@ Future<Map<String, dynamic>> adminDirectAction(
         final reason = need('reason');
         if (action != 'cancel' && action != 'forceComplete') {
           throw AdminCallException('invalid-argument',
-              "action must be 'cancel' or 'forceComplete'.\nCode: invalid-argument");
+              'Action must be cancel or forceComplete.');
         }
         final ref = db.collection('bookings').doc(bookingId);
         final b = (await ref.get()).data();
         if (b == null) {
           throw AdminCallException(
-              'not-found', 'Booking not found.\nCode: not-found');
+              'not-found', 'Booking not found.');
         }
         if (!['booked', 'on_the_way', 'in_progress'].contains(b['status'])) {
           throw AdminCallException('failed-precondition',
-              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.\nCode: failed-precondition');
+              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.');
         }
         final newStatus = action == 'cancel' ? 'cancelled' : 'completed';
         final batch = db.batch();
@@ -435,7 +449,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         final hidden = data['hidden'];
         if (hidden is! bool) {
           throw AdminCallException('invalid-argument',
-              'hidden must be true or false.\nCode: invalid-argument');
+              'hidden must be true or false.');
         }
         await db.collection('reviews').doc(need('reviewId')).update({
           'hidden': hidden,
@@ -449,7 +463,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         final body = need('body');
         if (!['all', 'customers', 'workers'].contains(segment)) {
           throw AdminCallException('invalid-argument',
-              'This segment needs Cloud Functions. Choose all, customers or workers.\nCode: invalid-argument');
+              'Choose all, customers or workers for this announcement.');
         }
         Query<Map<String, dynamic>> q = db.collection('users').limit(500);
         if (segment == 'customers') {
@@ -500,11 +514,11 @@ Future<Map<String, dynamic>> adminDirectAction(
           'sent': recipients.length,
           'announcementId': announcementRef.id,
           'note':
-              'In-app notifications sent. Push notifications need Cloud Functions (Blaze plan).',
+              'In-app notifications sent.',
         };
       default:
         throw AdminCallException('not-found',
-            'This action needs Cloud Functions, which are not deployed yet (Blaze plan).\nCode: not-found');
+            'This action is not available in the current setup.');
     }
   } on AdminCallException {
     rethrow;
@@ -512,8 +526,8 @@ Future<Map<String, dynamic>> adminDirectAction(
     throw AdminCallException(
         e.code,
         e.code == 'permission-denied'
-            ? 'Firestore rules refused this action. Deploy the latest firestore.rules, then try again.\nCode: permission-denied'
-            : 'Could not save to Firestore. Please try again.\nCode: ${e.code}');
+            ? 'You do not have permission for this action, or it is no longer allowed. Refresh and try again.'
+            : 'Could not save. Check your connection and try again.');
   }
 }
 
@@ -535,10 +549,14 @@ Future<Map<String, dynamic>> adminCallableOrDirect(
 
 /// Fire-and-report variant for module actions: shows Done / the plain
 /// error and returns whether it succeeded.
+final _adminCallsInFlight = <String>{};
+
 Future<bool> adminCall(
     BuildContext context, String fn, Map<String, dynamic> data,
     {String doneMessage = 'Done',
     Map<String, dynamic> auditDetails = const {}}) async {
+  final key = '$fn:${data.values.join('|')}';
+  if (!_adminCallsInFlight.add(key)) return false; // duplicate tap
   try {
     final res = await adminCallableOrDirect(fn, data);
     await auditAdmin(fn, {
@@ -557,6 +575,11 @@ Future<bool> adminCall(
   } on AdminCallException catch (e) {
     if (context.mounted) adminSnack(context, e.message);
     return false;
+  } catch (e) {
+    if (context.mounted) adminSnack(context, friendlyAdminError(e));
+    return false;
+  } finally {
+    _adminCallsInFlight.remove(key);
   }
 }
 
@@ -568,60 +591,35 @@ Future<bool> adminCall(
 /// through.
 Future<bool> stepUp(BuildContext context) async {
   if (!adminBackendReady) {
-    adminSnack(context,
-        'Admin backend is not configured. Sign-in verification is unavailable.');
+    adminSnack(context, 'Admin service is unavailable. Please try again later.');
     return false;
   }
   final user = FirebaseAuth.instance.currentUser;
-  if (user == null || user.email == null) return false;
-  final c = TextEditingController();
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('Confirm it is you'),
-      content: TextField(
-        controller: c,
-        obscureText: true,
-        autofocus: true,
-        decoration: const InputDecoration(
-            labelText: 'Admin password', hintText: 'Your admin password'),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel')),
-        FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm')),
-      ],
-    ),
-  );
-  if (ok != true) return false;
-  try {
-    await user.reauthenticateWithCredential(
-        EmailAuthProvider.credential(email: user.email!, password: c.text));
-    return true;
-  } catch (_) {
+  if (AdminSession.expired) {
+    AdminSession.lock();
     if (context.mounted) {
-      adminSnack(context, 'Wrong password. Please try again.');
+      adminSnack(context, 'Your Admin session has expired. Please sign in again.');
     }
     return false;
   }
-}
-
-/// Sensitive actions always reauthenticate with the Admin password.
-/// This is Spark-compatible and never depends on deployed Cloud
-/// Functions. Firestore rules/custom claims remain the authority.
-Future<bool> ensureStepUp(BuildContext context) => stepUp(context);
-
-/// Unlocks Admin mode after password reauthentication. The account
-/// must already have passed AdminGate custom-claim authorization.
-Future<bool> unlockAdmin(BuildContext context) async {
-  if (!adminBackendReady) {
-    adminSnack(context,
-        'Firebase is not configured, so Admin mode cannot be unlocked.');
+  if (!adminSessionActionAllowed(
+      signedIn: user != null, role: AdminSession.role, expired: false)) {
+    if (context.mounted) {
+      adminSnack(context, 'Please sign in with an Admin account to continue.');
+    }
     return false;
   }
+  AdminSession.touch();
+  return true;
+}
+
+/// Sensitive actions use the existing authenticated session and
+/// verified custom claims; no repeated password prompt. Firestore
+/// rules/custom claims remain the authority on every write.
+Future<bool> ensureStepUp(BuildContext context) => stepUp(context);
+
+/// Opens Admin mode for an already claim-verified session.
+Future<bool> unlockAdmin(BuildContext context) async {
   if (!await stepUp(context) || !context.mounted) return false;
   AdminSession.markUnlocked();
   await auditAdmin('admin_mode_open');
@@ -818,8 +816,9 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+    // Backgrounding/tab-switching must not force another password
+    // prompt; only the 30-minute inactivity expiry ends the session.
+    if (state == AppLifecycleState.resumed && AdminSession.expired) {
       AdminSession.lock();
       if (mounted) setState(() {});
     }
@@ -848,15 +847,14 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
               const Text(
-                  'Confirm it is you to open Admin mode. '
-                  'You will need your Admin password.',
+                  'Your Admin session has expired. Please sign in again.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),
               SizedBox(
                 width: 280,
                 child: PrimaryButton(
-                    label: 'Unlock Admin',
+                    label: 'Sign in again',
                     trailing: Icons.lock_open_outlined,
                     onPressed: () async {
                       if (await unlockAdmin(context) && mounted) {
