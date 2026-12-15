@@ -249,6 +249,58 @@ String formatChatTime(DateTime t, DateTime now) {
   return '${t.day}/${t.month}/${t.year}';
 }
 
+/// Calendar day (local timezone) containing [t], at local midnight.
+/// Grouping by local date — not 24-hour windows — is what makes a
+/// message sent at 11:59 PM yesterday and one at 12:01 AM today land
+/// under different separators, exactly like WhatsApp.
+DateTime chatLocalDay(DateTime t) {
+  final local = t.toLocal();
+  return DateTime(local.year, local.month, local.day);
+}
+
+bool isSameChatLocalDay(DateTime a, DateTime b) =>
+    chatLocalDay(a) == chatLocalDay(b);
+
+/// WhatsApp-style date separator label for a message group:
+/// "Today", "Yesterday", or the specific date ("12 Dec 2026").
+/// Comparison is by local calendar day, so month/year boundaries
+/// (31 Dec -> 1 Jan) still read as Yesterday/Today correctly.
+String chatDateSeparatorLabel(DateTime messageAt, DateTime now) {
+  final day = chatLocalDay(messageAt);
+  final today = chatLocalDay(now);
+  if (day == today) return 'Today';
+  // Constructing via DateTime(y, m, d - 1) rolls over month/year
+  // boundaries and is immune to DST day-length differences.
+  final yesterday = DateTime(today.year, today.month, today.day - 1);
+  if (day == yesterday) return 'Yesterday';
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${day.day} ${months[day.month - 1]} ${day.year}';
+}
+
+/// A separator is shown before the first visible message and before
+/// every message whose local calendar day differs from the previous
+/// visible message (deleted-for-me messages are already filtered out
+/// by the caller, so groups reflect what the user actually sees).
+bool shouldShowChatDateSeparator({
+  required DateTime? previousMessageAt,
+  required DateTime messageAt,
+}) =>
+    previousMessageAt == null ||
+    !isSameChatLocalDay(previousMessageAt, messageAt);
+
 String formatDurationMs(int ms) {
   final s = (ms / 1000).round();
   return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';

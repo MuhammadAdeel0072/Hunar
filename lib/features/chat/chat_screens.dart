@@ -1779,6 +1779,43 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     );
   }
 
+  /// WhatsApp-style centred date pill ("Today" / "Yesterday" /
+  /// "12 Dec 2026") shown above the first message of each local
+  /// calendar day, so users can find messages by date.
+  Widget _dateSeparator(String label) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 6),
+      child: Center(
+        child: Semantics(
+          header: true,
+          label: label,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppColors.tint,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: AppColors.border),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x14000000),
+                    blurRadius: 3,
+                    offset: Offset(0, 1)),
+              ],
+            ),
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _thread(List<_Msg> msgs) {
     if (msgs.isEmpty) {
       return const FriendlyEmpty(
@@ -1788,11 +1825,28 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       );
     }
     _scrollDown();
+    // One "now" for the whole build so every separator agrees even
+    // if the thread rebuilds across local midnight.
+    final now = DateTime.now();
     return ListView.builder(
       controller: _scroll,
       padding: const EdgeInsets.all(14),
       itemCount: msgs.length,
-      itemBuilder: (_, i) => _bubble(msgs[i]),
+      itemBuilder: (_, i) {
+        final m = msgs[i];
+        final showDate = shouldShowChatDateSeparator(
+          previousMessageAt: i == 0 ? null : msgs[i - 1].at,
+          messageAt: m.at,
+        );
+        if (!showDate) return _bubble(m);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _dateSeparator(chatDateSeparatorLabel(m.at, now)),
+            _bubble(m),
+          ],
+        );
+      },
     );
   }
 
@@ -2249,6 +2303,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: const AppBackButton(fallback: '/chats'),
+        // WhatsApp-style tight header: DP circle sits right next to
+        // the back arrow instead of after the default 56-wide leading
+        // slot + 16 title spacing gap.
+        leadingWidth: 44,
+        titleSpacing: 0,
         title: Row(children: [
           PhotoAvatar(
               name: title,
@@ -2256,7 +2315,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               radius: 17,
               backgroundColor: AppColors.tint,
               foregroundColor: AppColors.primaryPressed),
-          const SizedBox(width: 9),
+          const SizedBox(width: 8),
           Flexible(child: Text(title, overflow: TextOverflow.ellipsis)),
         ]),
         actions: [
