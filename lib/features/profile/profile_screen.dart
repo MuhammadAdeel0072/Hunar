@@ -229,7 +229,10 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
                     final router = GoRouter.of(context);
-                    if (!await confirmSideSwitch(context, 'worker')) return;
+                    final confirmed = roles.contains('worker')
+                        ? await confirmSideSwitch(context, 'worker')
+                        : await confirmConvertToWorker(context);
+                    if (!confirmed) return;
                     if (!roles.contains('worker')) {
                       try {
                         await FirebaseFirestore.instance

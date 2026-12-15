@@ -14,6 +14,7 @@ import '../../core/models/models.dart';
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
+import '../../core/widgets/side_switch.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChatWithWorker;
 import '../profile/local_profile.dart';
@@ -280,12 +281,18 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
       final fromHome = ref.read(selectedCategoryProvider);
       if (fromHome.isNotEmpty) _cat = fromHome;
       final loc = ref.read(selectedLocationProvider);
-      if (loc != null) { _centre = LatLng(loc.lat, loc.lng); _centreKnown = true; }
+      if (loc != null) {
+        _centre = LatLng(loc.lat, loc.lng);
+        _centreKnown = true;
+      }
     }
     ref.listen(selectedLocationProvider, (_, loc) {
       if (loc == null) return;
       final ll = LatLng(loc.lat, loc.lng);
-      setState(() { _centre = ll; _centreKnown = true; });
+      setState(() {
+        _centre = ll;
+        _centreKnown = true;
+      });
       _map.move(ll, 14.5);
     });
     final async =
@@ -666,9 +673,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                 Row(children: [
                   Expanded(
                     child: Text(
-                        _cat == 'All'
-                            ? 'Nearby workers'
-                            : '$_cat within 10 km',
+                        _cat == 'All' ? 'Nearby workers' : '$_cat within 10 km',
                         style: const TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
@@ -699,7 +704,11 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                     category: _cat,
                     errorLabel: loadErrorLabel,
                     onPostRequest: () => context.push('/request/new'),
-                    onBecomeWorker: () => context.push('/worker/profile'),
+                    onBecomeWorker: () async {
+                      if (await confirmConvertToWorker(context)) {
+                        if (context.mounted) context.push('/worker/profile');
+                      }
+                    },
                     onRetry: () {
                       ref.invalidate(connectionStatusProvider);
                       ref.invalidate(workersProvider('All'));

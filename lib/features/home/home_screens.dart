@@ -8,6 +8,7 @@ import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
+import '../../core/widgets/side_switch.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
 import '../../core/widgets/notification_badge.dart';
@@ -535,7 +536,11 @@ Widget _noLiveWorkers(
     category: cat,
     errorLabel: errorLabel,
     onPostRequest: () => context.push('/request/new'),
-    onBecomeWorker: () => context.push('/worker/profile'),
+    onBecomeWorker: () async {
+      if (await confirmConvertToWorker(context)) {
+        if (context.mounted) context.push('/worker/profile');
+      }
+    },
     onRetry: retry,
   );
 }
