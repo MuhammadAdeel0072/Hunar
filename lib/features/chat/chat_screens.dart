@@ -1,16 +1,16 @@
 // WhatsApp-style customer ↔ worker chat (SRS 6.11, FR-CHAT-01..25).
 //
-// Real rooms live in Firestore `chats/{pairId}/messages` with media in
-// Firebase Storage. Backend failures surface as genuine error states
+// Real rooms live in Firestore `chats/{pairId}/messages`. Spark has no
+// Storage here, so small media travels as base64 data URIs in the
+// message document. Backend failures surface as genuine error states
 // with retry; sample conversations are never substituted for real ones.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -21,6 +21,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../core/data/providers.dart';
+import '../../core/download/download.dart';
 import '../../core/location/free_map.dart';
 import '../../core/data/notifications.dart';
 import '../../core/profile_photo.dart';
@@ -147,7 +148,6 @@ Future<void> openChat(BuildContext context, String otherUid,
   }
 }
 
-
 /// Chat entry from a professional profile / map card. Chat is
 /// bid/booking-scoped (FR-CHAT-001), so resolve an existing booking
 /// or bid between the two users first; with neither, guide the
@@ -196,7 +196,8 @@ Future<void> openChatWithWorker(BuildContext context, String workerUid,
     logLoadError('openChatWithWorker', e);
   }
   if (context.mounted) {
-    _snack(context,
+    _snack(
+        context,
         'Chat opens after this professional bids on your request. '
         'Tap "Request this worker" to start.');
   }
@@ -533,14 +534,11 @@ class _Msg {
 }
 
 class _QueuedMedia {
-  _QueuedMedia(this.file, this.type, this.name, this.mime, this.size,
-      {this.durationMs});
-  final File file;
+  _QueuedMedia(this.bytes, this.type, this.name, this.mime, {this.durationMs});
+  final Uint8List bytes;
   final String type, name, mime;
-  final int size;
+  int get size => bytes.length;
   final int? durationMs;
-  double progress = 0;
-  UploadTask? task;
   bool failed = false;
   String? error;
 }
@@ -721,47 +719,71 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   // ---- media ----
+  // Spark has no Firebase Storage for this project, so media is sent
+  // as a small base64 data URI inside the Firestore message (see
+  // chatMediaMaxBytes). Bytes are read directly from the picker /
+  // recorder, which also works on web where file paths do not exist.
   Future<void> _pickImage(ImageSource source) async {
-    final picked = await ImagePicker()
-        .pickImage(source: source, imageQuality: 72, maxWidth: 1600);
-    if (picked == null) return;
-    final f = File(picked.path);
-    await _queueMedia(f, 'image', picked.name, 'image/jpeg');
+    try {
+      final picked = await ImagePicker().pickImage(
+          source: source, imageQuality: 60, maxWidth: 1280, maxHeight: 1280);
+      if (picked == null) return;
+      await _queueMedia(
+          await picked.readAsBytes(), 'image', picked.name, 'image/jpeg');
+    } catch (e) {
+      if (mounted) _snack(context, 'Photo could not be opened. Try again.');
+    }
   }
 
   Future<void> _pickVideo() async {
-    final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
-    if (picked == null) return;
-    await _queueMedia(File(picked.path), 'video', picked.name, 'video/mp4');
+    try {
+      final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
+      if (picked == null) return;
+      await _queueMedia(
+          await picked.readAsBytes(), 'video', picked.name, 'video/mp4');
+    } catch (e) {
+      if (mounted) _snack(context, 'Video could not be opened. Try again.');
+    }
   }
 
   Future<void> _pickDocument() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'zip'],
-    );
-    final path = result?.files.single.path;
-    if (path == null) return;
-    final name = result!.files.single.name;
-    final ext = name.split('.').last.toLowerCase();
-    final mime = switch (ext) {
-      'pdf' => 'application/pdf',
-      'doc' => 'application/msword',
-      'docx' =>
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'xls' => 'application/vnd.ms-excel',
-      'xlsx' =>
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'zip' => 'application/zip',
-      _ => 'text/plain',
-    };
-    await _queueMedia(File(path), 'document', name, mime);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'zip'],
+        withData: true, // bytes on web too; path is null there
+      );
+      final file = result?.files.single;
+      if (file == null) return;
+      final bytes = file.bytes;
+      if (bytes == null) {
+        if (mounted) {
+          _snack(context, 'This file could not be read. Try another file.');
+        }
+        return;
+      }
+      final ext = file.name.split('.').last.toLowerCase();
+      final mime = switch (ext) {
+        'pdf' => 'application/pdf',
+        'doc' => 'application/msword',
+        'docx' =>
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls' => 'application/vnd.ms-excel',
+        'xlsx' =>
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'zip' => 'application/zip',
+        _ => 'text/plain',
+      };
+      await _queueMedia(bytes, 'document', file.name, mime);
+    } catch (e) {
+      if (mounted) _snack(context, 'File could not be opened. Try again.');
+    }
   }
 
-  Future<void> _queueMedia(File file, String type, String name, String mime,
+  Future<void> _queueMedia(
+      Uint8List bytes, String type, String name, String mime,
       {int? durationMs}) async {
-    final size = await file.length();
-    if (size > mediaLimitBytes(type)) {
+    if (bytes.length > mediaLimitBytes(type)) {
       if (mounted) _snack(context, mediaTooLargeMessage(type));
       return;
     }
@@ -776,8 +798,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       }
       return;
     }
-    final q =
-        _QueuedMedia(file, type, name, mime, size, durationMs: durationMs);
+    final q = _QueuedMedia(bytes, type, name, mime, durationMs: durationMs);
     setState(() => _uploads.add(q));
     await _upload(q);
   }
@@ -786,25 +807,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     setState(() {
       q.failed = false;
       q.error = null;
-      q.progress = 0;
     });
     try {
-      final path =
-          'chats/${widget.chatId}/$_uid/${DateTime.now().millisecondsSinceEpoch}_${q.name}';
-      final ref = FirebaseStorage.instance.ref(path);
-      q.task = ref.putFile(q.file, SettableMetadata(contentType: q.mime));
-      q.task!.snapshotEvents.listen((s) {
-        if (mounted && s.totalBytes > 0) {
-          setState(() => q.progress = s.bytesTransferred / s.totalBytes);
-        }
-      });
-      await q.task;
-      final url = await ref.getDownloadURL();
       final shape = messageDocShape(
         senderId: _uid!,
         type: q.type,
-        mediaUrl: url,
-        mediaPath: path,
+        mediaUrl: mediaDataUri(q.mime, q.bytes),
         mediaName: q.name,
         mediaSize: q.size,
         mediaMime: q.mime,
@@ -815,7 +823,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (mounted) setState(() => _uploads.remove(q));
       _scrollDown();
     } catch (e) {
-      logLoadError('chat media upload', e);
+      logLoadError('chat media send', e);
       if (mounted) {
         setState(() {
           q.failed = true;
@@ -828,31 +836,76 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   // ---- voice notes ----
   Future<void> _toggleRecord() async {
     if (_recording) {
-      final path = await _rec.stop();
+      String? path;
+      try {
+        path = await _rec.stop();
+      } catch (e) {
+        logLoadError('voice stop', e);
+      }
       _recordTimer?.cancel();
       final secs = _recordSecs;
       setState(() {
         _recording = false;
         _recordSecs = 0;
       });
-      if (path != null && secs >= 1) {
-        await _queueMedia(File(path), 'voice',
-            'voice_${DateTime.now().millisecondsSinceEpoch}.m4a', 'audio/mp4',
+      if (path == null || secs < 1) {
+        if (mounted && secs >= 1) {
+          _snack(context, 'Voice note could not be saved. Try again.');
+        }
+        return;
+      }
+      try {
+        // Mobile: file path. Web: blob URL. XFile reads both.
+        final bytes = await XFile(path).readAsBytes();
+        await _queueMedia(
+            bytes,
+            'voice',
+            'voice_${DateTime.now().millisecondsSinceEpoch}'
+                '${kIsWeb ? '.webm' : '.m4a'}',
+            kIsWeb ? 'audio/webm' : 'audio/mp4',
             durationMs: secs * 1000);
+      } catch (e) {
+        logLoadError('voice read', e);
+        if (mounted) {
+          _snack(context, 'Voice note could not be saved. Try again.');
+        }
       }
       return;
     }
-    if (!await _rec.hasPermission()) {
+    if (_blocked) {
+      _snack(context,
+          'You have blocked this user. Unblock them to send a message.');
+      return;
+    }
+    try {
+      if (!await _rec.hasPermission()) {
+        if (mounted) {
+          _snack(context,
+              'Microphone permission is needed for voice notes. Allow it in your browser/device settings.');
+        }
+        return;
+      }
+      // Web records Opus/WebM; mobile AAC. Low bitrate keeps a
+      // 2-minute note under the Firestore message size limit.
+      final path = kIsWeb
+          ? ''
+          : '${(await getTemporaryDirectory()).path}'
+              '/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _rec.start(
+          RecordConfig(
+              encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
+              bitRate: 32000,
+              sampleRate: 16000,
+              numChannels: 1),
+          path: path);
+    } catch (e) {
+      logLoadError('voice start', e);
       if (mounted) {
-        _snack(context, 'Microphone permission is needed for voice notes.');
+        _snack(context,
+            'Microphone could not start. Check permission and try again.');
       }
       return;
     }
-    final dir = await getTemporaryDirectory();
-    final path =
-        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc),
-        path: path);
     setState(() {
       _recording = true;
       _recordStart = DateTime.now();
@@ -862,7 +915,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (!mounted) return;
       setState(() =>
           _recordSecs = DateTime.now().difference(_recordStart!).inSeconds);
-      if (_recordSecs >= 300) _toggleRecord(); // 5 min cap (FR-CHAT-06)
+      if (_recordSecs >= 120) _toggleRecord(); // 2 min cap (size limit)
     });
   }
 
@@ -874,11 +927,13 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     }
     setState(() => _playingId = m.id);
     try {
-      if (m.mediaUrl != null) {
-        await _play.play(UrlSource(m.mediaUrl!));
+      final bytes = bytesFromMediaDataUri(m.mediaUrl);
+      if (bytes != null) {
+        await _play.play(BytesSource(Uint8List.fromList(bytes)));
+      } else if (m.mediaUrl != null && m.mediaUrl!.startsWith('http')) {
+        await _play.play(UrlSource(m.mediaUrl!)); // legacy Storage URL
       } else {
-        _snack(context,
-            'This voice note could not be loaded. Check your connection and try again.');
+        _snack(context, 'This voice note is unavailable.');
         setState(() => _playingId = null);
         return;
       }
@@ -887,9 +942,23 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       });
     } catch (e) {
       if (mounted) {
-        _snack(context, chatErrorMessage(e));
+        _snack(context, 'Voice note could not be played. Try again.');
         setState(() => _playingId = null);
       }
+    }
+  }
+
+  Future<void> _openDocument(_Msg m) async {
+    final bytes = bytesFromMediaDataUri(m.mediaUrl);
+    if (bytes == null) {
+      _snack(context, 'This file is unavailable.');
+      return;
+    }
+    try {
+      await saveExportFile(m.mediaName ?? 'document', bytes,
+          (m.raw?['mediaMime'] as String?) ?? 'application/octet-stream');
+    } catch (e) {
+      if (mounted) _snack(context, 'File could not be saved on this device.');
     }
   }
 
@@ -1328,6 +1397,24 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     return Icon(icon, size: 15, color: color);
   }
 
+  Widget _chatImage(String url, {double? width, double? height, BoxFit? fit}) {
+    final bytes = bytesFromMediaDataUri(url);
+    const broken = SizedBox(
+        width: 220, height: 120, child: Icon(Icons.broken_image, size: 40));
+    if (bytes != null) {
+      return Image.memory(Uint8List.fromList(bytes),
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: (_, __, ___) => broken);
+    }
+    return Image.network(url,
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, __, ___) => broken);
+  }
+
   Widget _bubbleContent(_Msg m) {
     if (m.deletedForEveryone) {
       return const Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1350,18 +1437,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                             backgroundColor: Colors.black),
                         body: Center(
                             child: InteractiveViewer(
-                                child: Image.network(m.mediaUrl!))),
+                                child: _chatImage(m.mediaUrl!))),
                       ))),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: Image.network(m.mediaUrl!,
-                    width: 220,
-                    height: 160,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox(
-                        width: 220,
-                        height: 120,
-                        child: Icon(Icons.broken_image, size: 40))),
+                child: _chatImage(m.mediaUrl!,
+                    width: 220, height: 160, fit: BoxFit.cover),
               ),
             )
           else
@@ -1379,18 +1460,21 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           Flexible(child: Text(m.mediaName ?? 'Video')),
         ]);
       case 'document':
-        return Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.description, size: 34),
-          const SizedBox(width: 8),
-          Flexible(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(m.mediaName ?? 'Document',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                const Text('Document', style: TextStyle(fontSize: 11.5)),
-              ])),
-        ]);
+        return InkWell(
+            onTap: () => _openDocument(m),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.description, size: 34),
+              const SizedBox(width: 8),
+              Flexible(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(m.mediaName ?? 'Document',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const Text('Tap to download',
+                        style: TextStyle(fontSize: 11.5)),
+                  ])),
+            ]));
       case 'voice':
         return Row(mainAxisSize: MainAxisSize.min, children: [
           IconButton(
@@ -1740,43 +1824,119 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   }
 
   void _emojiSheet() {
+    const emojis = [
+      '😀',
+      '😂',
+      '😊',
+      '😍',
+      '🥰',
+      '😎',
+      '🤔',
+      '😴',
+      '😢',
+      '😭',
+      '😮',
+      '😡',
+      '🙏',
+      '👍',
+      '👎',
+      '👏',
+      '🤝',
+      '💪',
+      '👌',
+      '✌️',
+      '❤️',
+      '🔥',
+      '🎉',
+      '⭐',
+      '✅',
+      '❌',
+      '⏰',
+      '📍',
+      '🛠️',
+      '💡',
+      '📞',
+      '💰',
+      '🏠',
+      '🚗',
+      '🍽️',
+      '☕',
+      '🌧️',
+      '☀️',
+      '🙂',
+      '😉',
+      '🤗',
+      '😇',
+      '🥳',
+      '😅',
+      '🙌',
+      '👋',
+      '💯',
+      '📌',
+    ];
     showModalBottomSheet<void>(
       context: context,
       builder: (sheet) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final e in [
-              '😀',
-              '😂',
-              '😊',
-              '😍',
-              '🙏',
-              '👍',
-              '👏',
-              '❤️',
-              '🔥',
-              '🎉',
-              '😢',
-              '😮',
-              '🤝',
-              '✅',
-              '⏰',
-              '📍',
-              '🛠️',
-              '💡',
-              '⭐',
-              '🙂'
-            ])
-              InkWell(
-                onTap: () {
-                  _ctrl.text = '${_ctrl.text}$e';
-                  _ctrl.selection = TextSelection.fromPosition(
-                      TextPosition(offset: _ctrl.text.length));
-                  Navigator.pop(sheet);
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              const Expanded(
+                  child: Text('Emoji',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 15))),
+              IconButton(
+                icon: const Icon(Icons.backspace_outlined),
+                tooltip: 'Delete',
+                onPressed: () {
+                  final sel = _ctrl.selection;
+                  final text = _ctrl.text;
+                  if (text.isEmpty) return;
+                  if (sel.isValid && !sel.isCollapsed) {
+                    _ctrl.text = text.replaceRange(sel.start, sel.end, '');
+                    _ctrl.selection =
+                        TextSelection.collapsed(offset: sel.start);
+                  } else {
+                    // Remove last grapheme (emoji may be multi-code-unit).
+                    final chars = text.characters;
+                    _ctrl.text = chars.skipLast(1).toString();
+                    _ctrl.selection =
+                        TextSelection.collapsed(offset: _ctrl.text.length);
+                  }
+                  setState(() {});
                 },
-                child: Text(e, style: const TextStyle(fontSize: 28)),
               ),
+              TextButton(
+                  onPressed: () => Navigator.pop(sheet),
+                  child: const Text('Done')),
+            ]),
+            Flexible(
+              child: GridView.count(
+                crossAxisCount: 8,
+                shrinkWrap: true,
+                children: [
+                  for (final e in emojis)
+                    InkWell(
+                      onTap: () {
+                        // Insert at cursor; sheet stays open so several
+                        // emojis can be added, then Done / send.
+                        final sel = _ctrl.selection;
+                        final (next, cursor) = insertEmojiAtCursor(
+                            _ctrl.text,
+                            sel.isValid ? sel.start : -1,
+                            sel.isValid ? sel.end : -1,
+                            e);
+                        _ctrl.text = next;
+                        _ctrl.selection =
+                            TextSelection.collapsed(offset: cursor);
+                        setState(() {});
+                      },
+                      child: Center(
+                          child: Text(e, style: const TextStyle(fontSize: 27))),
+                    ),
+                ],
+              ),
+            ),
           ]),
         ),
       ),
@@ -1799,7 +1959,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               subtitle: q.failed
                   ? Text(q.error ?? 'Upload failed',
                       style: const TextStyle(color: AppColors.danger))
-                  : LinearProgressIndicator(value: q.progress),
+                  : const LinearProgressIndicator(),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (q.failed)
                   IconButton(
@@ -1810,7 +1970,6 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                     icon: const Icon(Icons.close),
                     tooltip: 'Cancel',
                     onPressed: () {
-                      q.task?.cancel();
                       setState(() => _uploads.remove(q));
                     }),
               ]),

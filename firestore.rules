@@ -873,6 +873,15 @@ service cloud.firestore {
           && request.resource.data.get('forwarded', false) is bool
           && request.resource.data.get('mediaSize', 0) is number
           && request.resource.data.get('mediaSize', 0) >= 0
+          // Spark: media is a base64 data URI in mediaUrl inside the
+          // message document; cap it so documents stay under 1 MiB.
+          && request.resource.data.get('mediaSize', 0) <= 665600
+          && request.resource.data.get('mediaUrl', '') is string
+          && request.resource.data.get('mediaUrl', '').size() <= 900000
+          && request.resource.data.get('mediaName', '') is string
+          && request.resource.data.get('mediaName', '').size() <= 300
+          && request.resource.data.get('mediaMime', '') is string
+          && request.resource.data.get('mediaMime', '').size() <= 100
           && request.resource.data.get('durationMs', 0) is number
           && request.resource.data.get('durationMs', 0) >= 0
           && (!('lat' in request.resource.data)
