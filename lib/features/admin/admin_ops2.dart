@@ -1274,6 +1274,13 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
       'actorId': FirebaseAuth.instance.currentUser?.uid ?? '',
       'createdAt': FieldValue.serverTimestamp(),
     });
-    await batch.commit();
+    try {
+      await batch.commit();
+      await auditAdmin('dispute_decision');
+      if (mounted) adminSnack(context, 'Dispute decision recorded.');
+    } catch (e) {
+      logLoadError('admin dispute decision', e);
+      if (mounted) adminSnack(context, friendlyAdminError(e));
+    }
   }
 }

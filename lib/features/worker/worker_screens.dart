@@ -139,7 +139,7 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                               content: Text('Could not change availability.'
-                                  '\nCode: $e')));
+                                  '')));
                         }
                       }
                     },
@@ -226,6 +226,8 @@ class WorkerProfileEditScreen extends ConsumerStatefulWidget {
 
 class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   final _name = TextEditingController();
+  final _phone = TextEditingController();
+  String _email = '';
   final _bio = TextEditingController();
   final _area = TextEditingController();
   final _fee = TextEditingController();
@@ -252,6 +254,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
     // The completeness card recomputes as the worker types.
     for (final c in [
       _name,
+      _phone,
       _bio,
       _area,
       _fee,
@@ -272,6 +275,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   void dispose() {
     for (final c in [
       _name,
+      _phone,
       _bio,
       _area,
       _fee,
@@ -294,9 +298,13 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
     try {
       final d = await _db.collection('workers').doc(me).get();
       final m = d.data() ?? {};
+      final userDoc = await _db.collection('users').doc(me).get();
+      final um = userDoc.data() ?? {};
       if (!mounted) return;
       setState(() {
         _name.text = m['displayName'] as String? ?? '';
+        _phone.text = um['mobile'] as String? ?? '';
+        _email = FirebaseAuth.instance.currentUser?.email ?? (um['email'] as String? ?? '');
         _bio.text = m['bio'] as String? ?? '';
         _area.text = m['areaLabel'] as String? ?? '';
         _fee.text = '${(m['baseFee'] as num?) ?? ''}';
@@ -340,6 +348,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   int? get _experienceValue => int.tryParse(_experience.text.trim());
 
   List<String> get _missing => missingProfileFields(
+        contactPhone: _phone.text,
         displayName: _name.text,
         categories: _sanitizedCategories,
         areaLabel: _area.text,
@@ -368,6 +377,12 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
     ];
     if (badNumbers.isNotEmpty) {
       _snack(context, 'Check these numbers: ${badNumbers.join(', ')}.');
+      return;
+    }
+    if (_phone.text.trim().isNotEmpty &&
+        !isValidContactPhone(_phone.text)) {
+      _snack(context,
+          'Enter a valid contact phone number (e.g. 03xx-xxxxxxx).');
       return;
     }
     if (_name.text.trim().length < 3) {
@@ -436,6 +451,25 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         data['status'] = 'under_review';
       }
       await docRef.set(data, SetOptions(merge: true));
+      // Contact phone lives only on the private users/{uid} document
+      // (admin/owner readable), never on the public worker document.
+      // Empty input never overwrites a stored number.
+      final phone = _phone.text.trim();
+      if (phone.isNotEmpty) {
+        final userRef = _db.collection('users').doc(me);
+        if ((await userRef.get()).exists) {
+          await userRef.set({'mobile': phone}, SetOptions(merge: true));
+        } else {
+          await userRef.set({
+            'name': _name.text.trim(),
+            'email': _email,
+            'mobile': phone,
+            'roles': ['worker'],
+            'status': 'active',
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+      }
       if (!exists && submit) {
         // Rules only allow creating as draft; move to review in a
         // second write so first-time submit reaches the admin queue.
@@ -452,7 +486,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
     } catch (e) {
       if (mounted) {
         _snack(context,
-            'Could not save your profile. Check the server setup.\nCode: $e');
+            'Could not save your profile. Check your connection and try again.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -509,7 +543,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       }
     } catch (e) {
       if (mounted) {
-        _snack(context, 'Could not send the fee payment.\nCode: $e');
+        _snack(context, 'Could not send the fee payment. Check your connection and try again.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -593,6 +627,30 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   controller: _name,
                   hint: 'Display name',
                   icon: Icons.person_outline),
+              const SizedBox(height: 10),
+              AppField(
+                  controller: _phone,
+                  hint: isValidContactPhone(_phone.text)
+                      ? 'Contact phone number'
+                      : 'Contact phone number (required, e.g. 03xx-xxxxxxx)',
+                  icon: Icons.phone_outlined,
+                  keyboard: TextInputType.phone),
+              if (!isValidContactPhone(_phone.text))
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('Missing: a valid contact phone number is '
+                      'required for Admin approval. It is kept private '
+                      'and only shown to Admin.',
+                      style: TextStyle(color: AppColors.danger, fontSize: 12.5)),
+                ),
+              const SizedBox(height: 10),
+              if (_email.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.email_outlined),
+                  title: Text(_email),
+                  subtitle: const Text('Email (managed by sign-in, read-only)'),
+                ),
               const SizedBox(height: 10),
               const Align(
                 alignment: Alignment.centerLeft,
@@ -870,17 +928,17 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         requestId: request.id,
       );
       if (context.mounted) _snack(context, 'Offer sent.');
-    } on FirebaseException catch (e) {
+    } on FirebaseException catch (_) {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
         _snack(context,
-            'Could not send the offer. Please try again.\nCode: ${e.code}');
+            'Could not send the offer. Please try again.');
       }
     } catch (_) {
       if (mounted) setState(() => _hidden.remove(request.id));
       if (context.mounted) {
         _snack(context,
-            'Could not send the offer. Please try again.\nCode: internal');
+            'Could not send the offer. Please try again.');
       }
     }
   }
@@ -896,17 +954,17 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         'declinedRequestIds': FieldValue.arrayUnion([request.id])
       });
       if (mounted) _snack(context, 'Request declined.');
-    } on FirebaseException catch (e) {
+    } on FirebaseException catch (_) {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
         _snack(context,
-            'Could not decline this request. Please try again.\nCode: ${e.code}');
+            'Could not decline this request. Please try again.');
       }
     } catch (_) {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
         _snack(context,
-            'Could not decline this request. Please try again.\nCode: internal');
+            'Could not decline this request. Please try again.');
       }
     }
   }
