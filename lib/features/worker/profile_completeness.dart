@@ -148,7 +148,8 @@ List<String> missingProfileFields({
     missing.add('Contact phone number (e.g. 03xx-xxxxxxx)');
   }
   if (displayName.trim().length < 3) {
-    missing.add('Display name (at least 3 characters)');
+    missing.add('Display name in Worker Profile (currently '
+        '${displayName.trim().length} of 3 characters)');
   }
   if (categories.where((c) => c.trim().isNotEmpty).isEmpty) {
     missing.add('At least one category');
@@ -157,7 +158,9 @@ List<String> missingProfileFields({
     missing.add('Base area');
   }
   if (bio.trim().length < minBioLength) {
-    missing.add('About your work (at least $minBioLength characters)');
+    missing.add('About your work description in Worker Profile '
+        '(currently ${bio.trim().length} of $minBioLength characters; '
+        'add ${minBioLength - bio.trim().length} more)');
   }
   if (experienceYears == null ||
       experienceYears < 0 ||

@@ -230,6 +230,8 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   final _phone = TextEditingController();
   String _email = '';
   final _bio = TextEditingController();
+  final _bioFocus = FocusNode();
+  final _bioKey = GlobalKey();
   final _area = TextEditingController();
   final _fee = TextEditingController();
   final _radius = TextEditingController();
@@ -274,6 +276,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
 
   @override
   void dispose() {
+    _bioFocus.dispose();
     for (final c in [
       _name,
       _phone,
@@ -619,6 +622,21 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                     : 'To submit for review, add:\n'
                         '${missing.map((m) => '• $m').join('\n')}'),
               )),
+              if (_bio.text.trim().length < minBioLength) ...[
+                const SizedBox(height: 10),
+                OutlineButtonX(
+                    label: 'Add About your work description',
+                    icon: Icons.notes_outlined,
+                    onPressed: () async {
+                      final ctx = _bioKey.currentContext;
+                      if (ctx != null) {
+                        await Scrollable.ensureVisible(ctx,
+                            duration: const Duration(milliseconds: 350),
+                            alignment: 0.2);
+                      }
+                      _bioFocus.requestFocus();
+                    }),
+              ],
               const SizedBox(height: 14),
               OutlineButtonX(
                   label: 'Add / change profile photo',
@@ -758,7 +776,38 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   hint: 'Years of experience',
                   keyboard: TextInputType.number),
               const SizedBox(height: 10),
-              AppField(controller: _bio, hint: 'About your work', maxLines: 3),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                    'About your work (required, at least $minBioLength characters)',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 13)),
+              ),
+              const SizedBox(height: 6),
+              KeyedSubtree(
+                key: _bioKey,
+                child: TextFormField(
+                  controller: _bio,
+                  focusNode: _bioFocus,
+                  maxLines: 3,
+                  autovalidateMode: AutovalidateMode.always,
+                  validator: (v) => (v ?? '').trim().length < minBioLength
+                      ? 'Add ${minBioLength - (v ?? '').trim().length} more '
+                          'characters here so Admin can approve you.'
+                      : null,
+                  decoration: InputDecoration(
+                    hintText:
+                        'e.g. Experienced electrician for home wiring and repairs',
+                    helperText:
+                        '${_bio.text.trim().length} / $minBioLength characters',
+                    helperStyle: TextStyle(
+                        color: _bio.text.trim().length < minBioLength
+                            ? AppColors.danger
+                            : AppColors.primary,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
               const SizedBox(height: 10),
               const Text(
                   'Services and prices (one per line, e.g. Fan repair: 500)',
