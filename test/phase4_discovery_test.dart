@@ -107,12 +107,13 @@ void main() {
         'lib/features/location/location_picker.dart'
       ]) {
         final s = File(f).readAsStringSync();
-        expect(s, contains('isLocationServiceEnabled'), reason: f);
+        expect(s, contains('fetchCurrentPosition'), reason: f);
         expect(s, contains('manualFallback'), reason: f);
       }
       // The service-off wording lives in the shared pure helper.
-      expect(File('lib/core/location/free_map.dart').readAsStringSync(),
-          contains('Location services are off'));
+      final helper = File('lib/core/location/free_map.dart').readAsStringSync();
+      expect(helper, contains('Location services are off'));
+      expect(helper, contains('isLocationServiceEnabled'));
     });
   });
 

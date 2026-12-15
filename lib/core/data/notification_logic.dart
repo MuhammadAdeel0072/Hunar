@@ -46,6 +46,11 @@ int unreadNotificationCount(
 String notificationDeepLink(Map<String, dynamic> n) {
   final type = n['type'] as String? ?? '';
   if (type == 'new_request') return '/worker/requests';
+  // Worker-facing offer updates belong in My bids; the request
+  // offers screen lists every worker's offers for the customer.
+  if (type == 'offer_countered' || type == 'offer_declined') {
+    return '/worker/bids';
+  }
   final bookingId = n['bookingId'] as String?;
   if (bookingId != null && bookingId.isNotEmpty) return '/booking/$bookingId';
   final chatId = n['chatId'] as String?;

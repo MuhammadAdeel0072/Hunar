@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -33,6 +35,7 @@ enum CurrentLocationOutcome {
   denied,
   deniedForever,
   failure,
+  timedOut,
 }
 
 /// Pure permission decision, testable without platform channels.
@@ -68,7 +71,79 @@ String? currentLocationMessage(
           '${manualFallback[0].toLowerCase()}${manualFallback.substring(1)}',
     CurrentLocationOutcome.failure =>
       'Current location not found. $manualFallback',
+    CurrentLocationOutcome.timedOut =>
+      'Finding your location timed out. Check location is on and '
+          'allowed for this site, then try again. $manualFallback',
   };
+}
+
+
+/// Result of [fetchCurrentPosition]: a [position] only on
+/// [CurrentLocationOutcome.granted].
+class CurrentLocationResult {
+  const CurrentLocationResult(this.outcome, [this.position]);
+  final CurrentLocationOutcome outcome;
+  final Position? position;
+}
+
+/// One-shot current position with enforced timeouts.
+///
+/// Regression fix: the screens previously awaited
+/// `Geolocator.getCurrentPosition` (and, on web, `requestPermission`,
+/// which itself requests a position) with NO time limit. When the
+/// browser could not produce a fix — permission prompt ignored, desktop
+/// with no GPS, high-accuracy fix never arriving — the future never
+/// completed: the button spun/disabled forever and looked broken, with
+/// no error ever shown. Every step here is bounded on the Dart side
+/// (the web plugin's own timeout conversion cannot be relied on), a
+/// high-accuracy timeout retries once at medium accuracy, and each
+/// failure maps to a specific outcome for a clear message. The fix
+/// stays on-device; nothing is uploaded or tracked continuously.
+Future<CurrentLocationResult> fetchCurrentPosition({
+  Future<bool> Function()? isServiceEnabled,
+  Future<LocationPermission> Function()? checkPermission,
+  Future<LocationPermission> Function()? requestPermission,
+  Future<Position> Function(LocationAccuracy accuracy)? getPosition,
+  Duration permissionTimeout = const Duration(seconds: 25),
+  Duration fixTimeout = const Duration(seconds: 12),
+}) async {
+  final service = isServiceEnabled ?? Geolocator.isLocationServiceEnabled;
+  final check = checkPermission ?? Geolocator.checkPermission;
+  final request = requestPermission ?? Geolocator.requestPermission;
+  final get = getPosition ??
+      (accuracy) => Geolocator.getCurrentPosition(
+          locationSettings:
+              LocationSettings(accuracy: accuracy, timeLimit: fixTimeout));
+  try {
+    final serviceEnabled =
+        await service().timeout(const Duration(seconds: 5));
+    var perm = await check().timeout(const Duration(seconds: 5));
+    if (serviceEnabled && perm == LocationPermission.denied) {
+      perm = await request().timeout(permissionTimeout);
+    }
+    final outcome =
+        currentLocationOutcome(serviceEnabled: serviceEnabled, permission: perm);
+    if (outcome != CurrentLocationOutcome.granted) {
+      return CurrentLocationResult(outcome);
+    }
+    try {
+      final pos = await get(LocationAccuracy.high).timeout(fixTimeout);
+      return CurrentLocationResult(CurrentLocationOutcome.granted, pos);
+    } on TimeoutException {
+      // Desktop browsers often never deliver a high-accuracy fix;
+      // a medium-accuracy one usually arrives.
+      final pos = await get(LocationAccuracy.medium).timeout(fixTimeout);
+      return CurrentLocationResult(CurrentLocationOutcome.granted, pos);
+    }
+  } on TimeoutException {
+    return const CurrentLocationResult(CurrentLocationOutcome.timedOut);
+  } on PermissionDeniedException {
+    return const CurrentLocationResult(CurrentLocationOutcome.deniedForever);
+  } on LocationServiceDisabledException {
+    return const CurrentLocationResult(CurrentLocationOutcome.serviceDisabled);
+  } catch (_) {
+    return const CurrentLocationResult(CurrentLocationOutcome.failure);
+  }
 }
 
 /// The my-position marker is shown only after a successful fix — never at
