@@ -224,8 +224,8 @@ function buildSeedDocuments(now = new Date()) {
 function convert(value, admin) {
   if (Array.isArray(value)) return value.map((v) => convert(v, admin));
   if (value && typeof value === 'object') {
-    if (value.__geo) return new admin.firestore.GeoPoint(value.__geo[0], value.__geo[1]);
-    if (value.__ts) return admin.firestore.Timestamp.fromDate(new Date(value.__ts));
+    if (value.__geo) return new admin.GeoPoint(value.__geo[0], value.__geo[1]);
+    if (value.__ts) return admin.Timestamp.fromDate(new Date(value.__ts));
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, convert(v, admin)]));
   }
   return value;
@@ -238,14 +238,15 @@ async function run({ cleanup = false, dryRun = false, serviceAccountPath = null 
     console.log(`${docs.length} demo documents (${cleanup ? 'cleanup' : 'seed'} dry-run).`);
     return { total: docs.length };
   }
-  let admin;
-  try { admin = require('firebase-admin'); }
+  let appMod, fsMod;
+  try { appMod = require('firebase-admin/app'); fsMod = require('firebase-admin/firestore'); }
   catch { throw new Error('firebase-admin not found. Run from a folder where it is installed (e.g. D:\\HunarAdminSetup).'); }
   const credential = serviceAccountPath
-    ? admin.credential.cert(require(require('path').resolve(serviceAccountPath)))
-    : admin.credential.applicationDefault();
-  if (!admin.apps.length) admin.initializeApp({ credential });
-  const db = admin.firestore();
+    ? appMod.cert(require(require('path').resolve(serviceAccountPath)))
+    : appMod.applicationDefault();
+  const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp({ credential });
+  const db = fsMod.getFirestore(app);
+  const admin = { GeoPoint: fsMod.GeoPoint, Timestamp: fsMod.Timestamp };
   let written = 0, skipped = 0, deleted = 0;
   for (const { path, data } of docs) {
     const ref = db.doc(path);
