@@ -9,12 +9,17 @@ void main() {
     expect(commissionBps(null), 500);
     expect(commissionBps(99999), 5000);
   });
-  test('reserve insufficient blocks, exact succeeds, never negative', () {
-    expect(() => const WalletBalances(49999, 0).reserve(50000),
+  test('reserve uses -Rs.250 credit, beyond limit blocks', () {
+    // 0 balance: commission reserve goes negative within credit.
+    final b = const WalletBalances(0, 0).reserve(25000);
+    expect(b.availablePaisa, -25000);
+    expect(b.reservedPaisa, 25000);
+    expect(() => const WalletBalances(0, 0).reserve(25001),
         throwsStateError);
-    final b = const WalletBalances(50000, 0).reserve(50000);
-    expect(b.availablePaisa, 0);
-    expect(b.reservedPaisa, 50000);
+    expect(() => const WalletBalances(-25000, 25000).reserve(1),
+        throwsStateError);
+    expect(offerBlockedReason(0), isNull);
+    expect(offerBlockedReason(-25000), contains('Top up'));
   });
   test('deduct and release exactly once semantics via balances', () {
     final b = const WalletBalances(0, 50000).deduct(50000);

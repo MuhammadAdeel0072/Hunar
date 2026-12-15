@@ -88,7 +88,7 @@ class _WalletState extends State<WalletScreen> {
       });
       _snack(method == 'safepay'
           ? safepayBlockedReason
-          : 'Funding request submitted for admin verification. Balance unchanged until approved.');
+          : 'Sent to Admin for approval. You will see the balance here once approved.');
     } catch (e) {
       _snack('Could not submit (duplicate reference?).');
     } finally {
@@ -122,16 +122,17 @@ class _WalletState extends State<WalletScreen> {
                       child: ListTile(
                     title: Text('Available: ${rs(b.availablePaisa)}'),
                     subtitle: Text(
-                        '${b.availablePaisa < 0 ? 'Registration fee due: ${rs(-b.availablePaisa)} — your first top-up covers it and the remainder stays in your wallet.\n' : ''}Reserved commission: ${rs(b.reservedPaisa)}\nTotal: ${rs(b.totalPaisa)}\nCustomers pay you directly; this wallet only covers Hunar commission.'),
+                        '${b.availablePaisa < 0 ? 'Due: ${rs(-b.availablePaisa)} — top-up covers this first.\n' : ''}Reserved: ${rs(b.reservedPaisa)} • Total: ${rs(b.totalPaisa)}'),
                   ));
                 },
               ),
               const SizedBox(height: 20),
-              const Text('Top up by bank transfer',
+              const Text('Top up wallet',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
               const Text(
-                  'Use the bank details provided by Hunar admin. Submit the transfer reference for verification; credit happens only after admin approval.',
+                  'Registration fee (one-time) and commission are paid from here. '
+                  'Send payment, submit reference — Admin approves, balance updates.',
                   style: TextStyle(color: AppColors.textSecondary, height: 1.35)),
               const SizedBox(height: 16),
               AppField(

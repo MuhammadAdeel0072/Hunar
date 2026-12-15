@@ -865,8 +865,10 @@ class _BookingDetailState extends State<BookingDetailScreen> {
       if (mounted) {
         _snack(
             context,
-            e.toString().contains('insufficient')
-                ? 'Insufficient wallet balance to reserve commission. Top up your wallet first.'
+            e.toString().contains('wallet-credit-limit')
+                ? 'Not accepted: commission would take your wallet below '
+                    '-Rs. 250. Top up your wallet first — the deposit covers '
+                    'the negative amount first.'
                 : 'Could not update the booking. Please check your connection and try again.');
       }
     } finally {

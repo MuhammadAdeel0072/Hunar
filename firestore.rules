@@ -1045,16 +1045,27 @@ service cloud.firestore {
       // negative available balance down to the fee cap. The owner
       // path still cannot increase the total or go below zero by
       // their own write beyond an existing admin-set debt.
-      allow create: if (hasModule('payments') || hasModule('approvals'))
-        && request.resource.data.workerId == id
-        && request.resource.data.availablePaisa >= -100000000
-        && request.resource.data.reservedPaisa >= 0;
+      allow create: if request.resource.data.workerId == id
+        && request.resource.data.reservedPaisa >= 0
+        && (((hasModule('payments') || hasModule('approvals'))
+            && request.resource.data.availablePaisa >= -100000000)
+          // Owner first commission reserve from a 0 balance: wallet
+          // may be created negative down to the -Rs. 250 credit
+          // limit, total never positive (no self-credit).
+          || (id == request.auth.uid && contactVerified()
+            && request.resource.data.availablePaisa >= -25000
+            && request.resource.data.availablePaisa
+               + request.resource.data.reservedPaisa <= 0));
       allow update: if request.resource.data.workerId == id
         && request.resource.data.reservedPaisa >= 0
         && ((hasModule('payments') || hasModule('approvals'))
             && request.resource.data.availablePaisa >= -100000000
           || (id == request.auth.uid && contactVerified()
-            && (request.resource.data.availablePaisa >= 0
+            // Owner reserve/release/deduct: available may go
+            // negative only to -Rs. 250 (commission credit), or
+            // improve an existing deeper admin-set fee debt;
+            // total can never increase (no self-credit).
+            && (request.resource.data.availablePaisa >= -25000
               || request.resource.data.availablePaisa >= resource.data.availablePaisa)
             && request.resource.data.availablePaisa + request.resource.data.reservedPaisa
                <= resource.data.availablePaisa + resource.data.reservedPaisa));

@@ -12,6 +12,19 @@ int commissionPaisa({required int agreedPricePkr, required int bps}) {
   return (numerator + 5000) ~/ 10000;
 }
 
+/// Commission credit: a worker may go negative down to -Rs. 250.
+/// Beyond that, offers/acceptance are blocked until a top-up
+/// covers the negative amount (remainder stays in the wallet).
+const walletCreditLimitPaisa = 25000; // Rs. 250
+
+/// Reason offers are blocked at this balance, or null if allowed.
+String? offerBlockedReason(int availablePaisa) =>
+    availablePaisa <= -walletCreditLimitPaisa
+        ? 'Offer not sent: your wallet is Rs. ${(-availablePaisa) ~/ 100} '
+            'negative (limit -Rs. 250). Top up your wallet first — '
+            'the deposit covers the negative amount first.'
+        : null;
+
 class WalletBalances {
   const WalletBalances(this.availablePaisa, this.reservedPaisa);
   final int availablePaisa;
@@ -20,9 +33,10 @@ class WalletBalances {
   factory WalletBalances.from(Map<String, dynamic>? m) => WalletBalances(
       ((m?['availablePaisa'] as num?) ?? 0).toInt(),
       ((m?['reservedPaisa'] as num?) ?? 0).toInt());
-  bool canReserve(int amount) => amount >= 0 && availablePaisa >= amount;
+  bool canReserve(int amount) =>
+      amount >= 0 && availablePaisa - amount >= -walletCreditLimitPaisa;
   WalletBalances reserve(int amount) {
-    if (!canReserve(amount)) throw StateError('insufficient-balance');
+    if (!canReserve(amount)) throw StateError('wallet-credit-limit');
     return WalletBalances(availablePaisa - amount, reservedPaisa + amount);
   }
 

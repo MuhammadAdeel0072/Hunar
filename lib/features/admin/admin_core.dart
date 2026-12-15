@@ -1375,8 +1375,9 @@ class AdminContactLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!adminBackendReady) return const SizedBox.shrink();
-    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future: FirebaseFirestore.instance.collection('users').doc(uid).get(),
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream:
+          FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
       builder: (context, snap) {
         final m = snap.data?.data();
         if (m == null) return const SizedBox.shrink();
@@ -1580,35 +1581,35 @@ class AdminWorkerFeeLine extends StatelessWidget {
   const AdminWorkerFeeLine({super.key, required this.worker});
   final Map<String, dynamic> worker;
 
-  Future<Map<String, dynamic>?> _latestPayment() async {
+  @override
+  Widget build(BuildContext context) {
     final uid = '${worker['id'] ?? ''}';
-    if (!adminBackendReady || uid.isEmpty) return null;
-    try {
-      final snap = await FirebaseFirestore.instance
+    if (!adminBackendReady || uid.isEmpty) {
+      return AdminFeeStatusLine(worker: worker, payment: null);
+    }
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
           .collection('feePayments')
           .where('workerId', isEqualTo: uid)
           .limit(10)
-          .get();
-      if (snap.docs.isEmpty) return null;
-      final rows = snap.docs.map((d) => {...d.data(), 'id': d.id}).toList()
-        ..sort((a, b) {
-          final da = parseAdminDate(a['createdAt']);
-          final db = parseAdminDate(b['createdAt']);
-          if (da == null || db == null) return 0;
-          return db.compareTo(da);
-        });
-      return rows.first;
-    } catch (_) {
-      return null; // no payments module: fee state still shows
-    }
+          .snapshots(),
+      builder: (context, snap) {
+        Map<String, dynamic>? latest;
+        final docs = snap.data?.docs ?? const [];
+        if (docs.isNotEmpty) {
+          final rows = docs.map((d) => {...d.data(), 'id': d.id}).toList()
+            ..sort((a, b) {
+              final da = parseAdminDate(a['createdAt']);
+              final db = parseAdminDate(b['createdAt']);
+              if (da == null || db == null) return 0;
+              return db.compareTo(da);
+            });
+          latest = rows.first;
+        }
+        return AdminFeeStatusLine(worker: worker, payment: latest);
+      },
+    );
   }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
-        future: _latestPayment(),
-        builder: (context, snap) =>
-            AdminFeeStatusLine(worker: worker, payment: snap.data),
-      );
 }
 
 /// Module claim names an admin account can be granted (set by
