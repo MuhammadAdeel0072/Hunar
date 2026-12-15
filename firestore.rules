@@ -1040,15 +1040,22 @@ service cloud.firestore {
     // financial processing requires server verification (Spark limit).
     match /wallets/{id} {
       allow read: if signedIn() && (id == request.auth.uid || hasModule('payments'));
-      allow create: if hasModule('payments')
+      // Registration fee: approval charges the fee to the wallet,
+      // so an admin (payments/approvals) may create/update a
+      // negative available balance down to the fee cap. The owner
+      // path still cannot increase the total or go below zero by
+      // their own write beyond an existing admin-set debt.
+      allow create: if (hasModule('payments') || hasModule('approvals'))
         && request.resource.data.workerId == id
-        && request.resource.data.availablePaisa >= 0
+        && request.resource.data.availablePaisa >= -100000000
         && request.resource.data.reservedPaisa >= 0;
       allow update: if request.resource.data.workerId == id
-        && request.resource.data.availablePaisa >= 0
         && request.resource.data.reservedPaisa >= 0
-        && (hasModule('payments')
+        && ((hasModule('payments') || hasModule('approvals'))
+            && request.resource.data.availablePaisa >= -100000000
           || (id == request.auth.uid && contactVerified()
+            && (request.resource.data.availablePaisa >= 0
+              || request.resource.data.availablePaisa >= resource.data.availablePaisa)
             && request.resource.data.availablePaisa + request.resource.data.reservedPaisa
                <= resource.data.availablePaisa + resource.data.reservedPaisa));
       allow delete: if false;
@@ -1059,11 +1066,14 @@ service cloud.firestore {
         && request.resource.data.amountPaisa is int
         && request.resource.data.amountPaisa >= 0
         && request.resource.data.amountPaisa <= 1000000000
-        && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record','bank_topup','safepay_topup']
+        && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record','bank_topup','safepay_topup','registration_fee']
         && request.resource.data.keys().size() <= 15
         && request.resource.data.currency == 'PKR'
         && request.resource.data.status == 'completed'
         && (hasModule('payments')
+          || (hasModule('approvals')
+            && request.resource.data.type == 'registration_fee'
+            && id == 'regfee_' + request.resource.data.workerId)
           || (request.resource.data.workerId == request.auth.uid
             && request.resource.data.actorId == request.auth.uid
             && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record']));

@@ -300,9 +300,16 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
   Widget _header() => Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
         child: Column(children: [
-          AdminSearchField(
-              hint: 'Search by worker, trade or area',
-              onChanged: (v) => setState(() => _q = v)),
+          Row(children: [
+            Expanded(
+                child: AdminSearchField(
+                    hint: 'Search by worker, trade or area',
+                    onChanged: (v) => setState(() => _q = v))),
+            TextButton.icon(
+                icon: const Icon(Icons.assessment_outlined),
+                label: const Text('Reports'),
+                onPressed: () => context.push('/admin/worker-reports')),
+          ]),
           const SizedBox(height: 10),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,

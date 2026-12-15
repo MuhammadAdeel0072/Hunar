@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/widgets/states.dart';
 import 'admin_core.dart';
@@ -45,6 +46,8 @@ class _AdminWalletState extends State<AdminWalletScreen> {
       if (ok != true || ctrl.text.trim().isEmpty) return;
       reason = ctrl.text.trim();
     }
+    TopUpResult? topUp;
+    String? toppedWorker;
     try {
       await db.runTransaction((tx) async {
         final ref = db.collection('walletFundingRequests').doc(id);
@@ -64,7 +67,13 @@ class _AdminWalletState extends State<AdminWalletScreen> {
         if (approve) {
           final walletRef = db.collection('wallets').doc(workerId);
           final wallet = await tx.get(walletRef);
-          final b = WalletBalances.from(wallet.data()).credit(amount);
+          final before = WalletBalances.from(wallet.data());
+          // First deposit covers any negative registration-fee
+          // balance; only the remainder is spendable.
+          topUp = applyTopUp(
+              availablePaisa: before.availablePaisa, amountPaisa: amount);
+          toppedWorker = workerId;
+          final b = before.credit(amount);
           tx.set(walletRef, {
             'workerId': workerId,
             'availablePaisa': b.availablePaisa,
@@ -85,9 +94,26 @@ class _AdminWalletState extends State<AdminWalletScreen> {
           });
         }
       });
+      // Fee fully covered by this deposit: mark it verified
+      // (best-effort; older published rules only allow this from
+      // feeStatus 'pending', so a denial never undoes the credit).
+      if (approve && (topUp?.feeFullyCovered ?? false) && toppedWorker != null) {
+        try {
+          await db.collection('workers').doc(toppedWorker).update({
+            'feeStatus': 'verified',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {/* credit already landed; fee state catches up */}
+      }
       if (c.mounted) {
-        ScaffoldMessenger.of(c).showSnackBar(
-            SnackBar(content: Text(approve ? 'Credited once.' : 'Rejected.')));
+        final t = topUp;
+        final msg = !approve
+            ? 'Rejected.'
+            : t != null && t.feeCoveredPaisa > 0
+                ? 'Credited. Registration fee Rs. ${t.feeCoveredPaisa ~/ 100} '
+                    'deducted; wallet balance Rs. ${t.availablePaisa ~/ 100}.'
+                : 'Credited once.';
+        ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(msg)));
       }
     } catch (e) {
       if (c.mounted) {
