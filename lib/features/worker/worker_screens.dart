@@ -268,6 +268,11 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   String _status = 'draft';
   String _feeStatus = 'unpaid';
   String _rejectReason = '';
+  String _photoData = '';
+  String _photoUrl = '';
+  num _ratingAvg = 0;
+  num _reviewCount = 0;
+  bool _available = false;
   bool _loaded = false;
   bool _busy = false;
 
@@ -350,6 +355,12 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         _status = m['status'] as String? ?? 'draft';
         _feeStatus = m['feeStatus'] as String? ?? 'unpaid';
         _rejectReason = (m['rejectReason'] as String? ?? '').trim();
+        _photoData =
+            m['photoData'] as String? ?? um['photoData'] as String? ?? '';
+        _photoUrl = m['photoUrl'] as String? ?? um['photoUrl'] as String? ?? '';
+        _ratingAvg = m['ratingAvg'] as num? ?? 0;
+        _reviewCount = m['reviewCount'] as num? ?? 0;
+        _available = m['available'] == true;
         final services = (m['services'] as List?) ?? const [];
         _services.text = services
             .whereType<Map>()
@@ -529,6 +540,33 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
     }
   }
 
+  Widget _headerChip(IconData icon, String label) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+            color: Colors.white, borderRadius: BorderRadius.circular(999)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 15, color: AppColors.primary),
+          const SizedBox(width: 5),
+          Text(label,
+              style: const TextStyle(
+                  color: AppColors.primaryPressed,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700)),
+        ]),
+      );
+
+  Widget _headerContact(IconData icon, String value) =>
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(icon, size: 16, color: Colors.white),
+        const SizedBox(width: 7),
+        Flexible(
+            child: Text(value,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600))),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     final categoriesAsync = ref.watch(categoriesProvider);
@@ -547,15 +585,129 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(16), children: [
-              Card(
-                  child: ListTile(
-                leading:
-                    const Icon(Icons.badge_outlined, color: AppColors.primary),
-                title: Text('Worker • Application: ${statusLabel(_status)}'),
-                subtitle: Text('Registration fee: ${feeStatusInfo({
-                      'feeStatus': _feeStatus
-                    }).label}'),
-              )),
+              // Premium profile header: circle photo, name, contact,
+              // application status — then managed sections below.
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [AppColors.primary, AppColors.primaryPressed],
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: const [
+                    BoxShadow(
+                        color: Color(0x330E7C46),
+                        blurRadius: 18,
+                        offset: Offset(0, 8)),
+                  ],
+                ),
+                child: Column(children: [
+                  Stack(children: [
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                          color: Colors.white, shape: BoxShape.circle),
+                      child: PhotoAvatar(
+                          name: _name.text,
+                          photoData: _photoData,
+                          photoUrl: _photoUrl,
+                          radius: 46),
+                    ),
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Material(
+                        color: Colors.white,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () async {
+                            await context.push('/edit-profile?actor=worker');
+                            if (mounted) await _load();
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.all(7),
+                            child: Icon(Icons.photo_camera_outlined,
+                                size: 18, color: AppColors.primary),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
+                  Text(
+                      _name.text.trim().isEmpty
+                          ? 'Your name'
+                          : _name.text.trim(),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800)),
+                  if (_selectedCategories.isNotEmpty ||
+                      _area.text.trim().isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                        [
+                          if (_selectedCategories.isNotEmpty)
+                            _selectedCategories.join(' • '),
+                          if (_area.text.trim().isNotEmpty) _area.text.trim(),
+                        ].join('  ·  '),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Color(0xFFD9F2E4), fontSize: 13.5)),
+                  ],
+                  const SizedBox(height: 10),
+                  Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _headerChip(
+                            _status == 'approved'
+                                ? Icons.verified_outlined
+                                : Icons.badge_outlined,
+                            _status == 'approved'
+                                ? 'Worker application approved'
+                                : 'Application: ${statusLabel(_status)}'),
+                        _headerChip(
+                            Icons.account_balance_wallet_outlined,
+                            'Registration fee: ${feeStatusInfo({
+                                  'feeStatus': _feeStatus
+                                }).label}'),
+                        if (_reviewCount > 0)
+                          _headerChip(Icons.star_outline,
+                              '${_ratingAvg.toStringAsFixed(1)} (${_reviewCount.toInt()} reviews)'),
+                        _headerChip(
+                            _available ? Icons.circle : Icons.circle_outlined,
+                            _available
+                                ? 'Available for work'
+                                : 'Not available'),
+                      ]),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14)),
+                    child: Column(children: [
+                      _headerContact(
+                          Icons.phone_outlined,
+                          _phone.text.trim().isEmpty
+                              ? 'Contact number not added'
+                              : _phone.text.trim()),
+                      if (_email.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        _headerContact(Icons.email_outlined, _email),
+                      ],
+                    ]),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 10),
               if (_status == 'rejected' && _rejectReason.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Card(
@@ -611,16 +763,9 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                       _bioFocus.requestFocus();
                     }),
               ],
-              const SizedBox(height: 14),
-              OutlineButtonX(
-                  label: 'Add / change profile photo',
-                  icon: Icons.photo_camera_outlined,
-                  onPressed: () async {
-                    await context.push('/edit-profile?actor=worker');
-                    // Photo may have changed there; reload so the
-                    // profile reflects the saved photo.
-                    if (mounted) await _load();
-                  }),
+              const SizedBox(height: 18),
+              const _ProfileSectionTitle(
+                  icon: Icons.person_outline, title: 'Profile details'),
               const SizedBox(height: 10),
               AppField(
                   controller: _name,
@@ -652,6 +797,9 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   title: Text(_email),
                   subtitle: const Text('Email (managed by sign-in, read-only)'),
                 ),
+              const SizedBox(height: 10),
+              const _ProfileSectionTitle(
+                  icon: Icons.work_outline, title: 'Trade & service area'),
               const SizedBox(height: 10),
               const Align(
                 alignment: Alignment.centerLeft,
@@ -762,6 +910,9 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   hint: 'Years of experience',
                   keyboard: TextInputType.number),
               const SizedBox(height: 10),
+              const _ProfileSectionTitle(
+                  icon: Icons.notes_outlined, title: 'About & services'),
+              const SizedBox(height: 10),
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
@@ -804,6 +955,9 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               const SizedBox(height: 16),
               PrimaryButton(
                   label: 'Save profile', loading: _busy, onPressed: _save),
+              const SizedBox(height: 20),
+              const _ProfileSectionTitle(
+                  icon: Icons.settings_outlined, title: 'Account'),
               const SizedBox(height: 10),
               Stack(children: [
                 OutlineButtonX(
@@ -865,6 +1019,29 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
             ]),
     );
   }
+}
+
+/// Section heading on the worker profile (Profile details, Trade &
+/// service area, About & services, Account).
+class _ProfileSectionTitle extends StatelessWidget {
+  const _ProfileSectionTitle({required this.icon, required this.title});
+  final IconData icon;
+  final String title;
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Container(
+          padding: const EdgeInsets.all(7),
+          decoration: BoxDecoration(
+              color: AppColors.tint, borderRadius: BorderRadius.circular(10)),
+          child: Icon(icon, size: 18, color: AppColors.primary),
+        ),
+        const SizedBox(width: 10),
+        Text(title,
+            style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: AppColors.text)),
+      ]);
 }
 
 /// Plain reason an offer write failed — always shown to the worker.
