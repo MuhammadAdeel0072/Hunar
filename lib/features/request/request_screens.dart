@@ -7,6 +7,8 @@ import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart';
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
+import '../../core/data/request_age.dart';
+import 'dart:async';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -438,12 +440,108 @@ class WaitingScreen extends StatefulWidget {
 
 class _WaitingState extends State<WaitingScreen> {
   int _retry = 0;
+  Timer? _ticker;
+  bool _noOfferNotified = false;
   @override
   void initState() {
     super.initState();
     // Workers who switched Available on after posting join the
     // notified list while the customer waits here.
     RequestRepository().refreshNotifiedWorkers(widget.requestId);
+    // Live age ticker (30s ago, 1 min ago, ...) + 15-minute check.
+    _ticker = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  /// In-app notification for the 15-minute no-offer prompt.
+  /// Client-side while the app is open (Spark: no scheduled jobs).
+  /// Deterministic id = written once. Needs the rules addition for
+  /// self-notifications of type request_no_offers to be published;
+  /// until then the on-screen prompt below is the channel and this
+  /// write fails silently.
+  Future<void> _notifyNoOffers() async {
+    if (_noOfferNotified || !firebaseReady) return;
+    _noOfferNotified = true;
+    final me = FirebaseAuth.instance.currentUser?.uid;
+    if (me == null) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('notifications')
+          .doc('no_offers_${widget.requestId}')
+          .set({
+        'userId': me,
+        'senderId': me,
+        'type': 'request_no_offers',
+        'title': 'No one picked your request yet',
+        'body': 'No professional picked your request in 15 minutes. '
+            'Change the price to get offers.',
+        'requestId': widget.requestId,
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      logLoadError('no-offer notification', e);
+    }
+  }
+
+  Future<void> _editFare(BuildContext context, int current) async {
+    final ctrl = TextEditingController(text: '$current');
+    final form = GlobalKey<FormState>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Change your fare offer'),
+        content: Form(
+            key: form,
+            child: PriceStepperField(
+                controller: ctrl, label: 'New fare offer (Rs.)')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () {
+                if (form.currentState!.validate()) {
+                  Navigator.pop(context, true);
+                }
+              },
+              child: const Text('Update price')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final price = PriceStepperField.parse(ctrl.text);
+    if (price == null || price <= 0) return;
+    try {
+      // Rules allow the owner to edit proposedPrice while open.
+      // Professionals see the updated fare live in their feed.
+      await FirebaseFirestore.instance
+          .collection('requests')
+          .doc(widget.requestId)
+          .update({
+        'proposedPrice': price,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Fare offer updated to ${pkr(price)}. '
+                'Professionals now see the new price.')));
+      }
+    } catch (e) {
+      logLoadError('edit fare', e);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Price could not be updated. Check your connection and try again.')));
+      }
+    }
   }
 
   @override
@@ -497,11 +595,23 @@ class _WaitingState extends State<WaitingScreen> {
                     final notified =
                         ((m['notifiedCount'] as num?) ?? 0).toInt();
                     final exp = (m['expiresAt'] as Timestamp?)?.toDate();
-                    return Padding(
+                    final createdAt =
+                        (m['createdAt'] as Timestamp?)?.toDate();
+                    final promptDue = noOfferPromptDue(
+                        createdAt: createdAt,
+                        offerCount: offers,
+                        status: '${m['status'] ?? 'open'}',
+                        now: DateTime.now());
+                    if (promptDue) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => _notifyNoOffers());
+                    }
+                    return ListView(
                         padding: const EdgeInsets.all(24),
-                        child: Column(children: [
-                          const Spacer(),
-                          Container(
+                        children: [
+                          const SizedBox(height: 12),
+                          Center(
+                              child: Container(
                               width: 150,
                               height: 150,
                               decoration: BoxDecoration(
@@ -523,12 +633,17 @@ class _WaitingState extends State<WaitingScreen> {
                                                   color: Colors.white,
                                                   fontSize: 17,
                                                   fontWeight:
-                                                      FontWeight.w700)))))),
+                                                      FontWeight.w700))))))),
                           const SizedBox(height: 20),
                           const SizedBox(height: 8),
-                          const Text('Looking for workers',
+                          const Text('Looking for workers', textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 17, fontWeight: FontWeight.w700)),
+                          Text(
+                              'Requested ${requestAgeLabel(createdAt, DateTime.now())}',
+                              style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12.5)),
                           const SizedBox(height: 6),
                           Text(
                               notified > 0
@@ -552,7 +667,23 @@ class _WaitingState extends State<WaitingScreen> {
                                   trailing: Chip(
                                       label: Text('$offers offers'),
                                       backgroundColor: AppColors.tint))),
-                          const Spacer(),
+                          const SizedBox(height: 18),
+                          if (promptDue) ...[
+                            Card(
+                                color: AppColors.tint,
+                                child: ListTile(
+                                  leading: const Icon(
+                                      Icons.notifications_active_outlined,
+                                      color: AppColors.primary),
+                                  title: const Text(
+                                      'No one picked your request yet'),
+                                  subtitle: const Text(
+                                      '15 minutes passed with no offers. '
+                                      'Change the price to attract '
+                                      'professionals.'),
+                                )),
+                            const SizedBox(height: 10),
+                          ],
                           if (canExtendRequest(m, DateTime.now())) ...[
                             OutlineButtonX(
                                 label: 'Extend bidding by 24 hours (once)',
@@ -579,6 +710,15 @@ class _WaitingState extends State<WaitingScreen> {
                             const SizedBox(height: 10),
                           ],
                           if (biddingOpen(m, DateTime.now())) ...[
+                            OutlineButtonX(
+                                label: 'Change fare offer '
+                                    '(${pkr(m['proposedPrice'] ?? 0)})',
+                                icon: Icons.payments_outlined,
+                                onPressed: () => _editFare(
+                                    context,
+                                    ((m['proposedPrice'] as num?) ?? 0)
+                                        .toInt())),
+                            const SizedBox(height: 10),
                             OutlineButtonX(
                                 label: 'Edit description',
                                 onPressed: () async {
@@ -670,7 +810,7 @@ class _WaitingState extends State<WaitingScreen> {
                                 }
                                 if (context.mounted) context.go('/home');
                               }),
-                        ]));
+                        ]);
                   },
                 ),
         ),

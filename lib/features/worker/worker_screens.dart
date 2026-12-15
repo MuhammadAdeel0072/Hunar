@@ -781,14 +781,9 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   onPressed: () => context.push('/worker/wallet')),
               const SizedBox(height: 10),
               OutlineButtonX(
-                  label: 'Log out',
-                  icon: Icons.logout,
-                  onPressed: () async {
-                    final router = GoRouter.of(context);
-                    await ref.read(authRepoProvider).logout();
-                    ref.invalidate(adminClaimsProvider);
-                    router.go('/');
-                  }),
+                  label: 'Order history',
+                  icon: Icons.history_outlined,
+                  onPressed: () => context.push('/worker/history')),
               const SizedBox(height: 10),
               if (_status != 'approved' &&
                   _status != 'under_review' &&
@@ -827,6 +822,17 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   label: 'Send fee payment for verification',
                   loading: _busy,
                   onPressed: _submitFee),
+              const SizedBox(height: 24),
+              // Log out is always the very last item on the profile.
+              OutlineButtonX(
+                  label: 'Log out',
+                  icon: Icons.logout,
+                  onPressed: () async {
+                    final router = GoRouter.of(context);
+                    await ref.read(authRepoProvider).logout();
+                    ref.invalidate(adminClaimsProvider);
+                    router.go('/');
+                  }),
               const SizedBox(height: 24),
             ]),
     );
@@ -1171,8 +1177,18 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
 }
 
 /// SCR-116/117 My jobs (bookings where I am the worker).
+/// Order history = finished jobs only.
+bool isHistoryStatus(Object? status) => const {
+      'completed',
+      'cancelled',
+      'declined',
+      'disputed',
+      'done',
+    }.contains('$status');
+
 class WorkerJobsScreen extends StatefulWidget {
-  const WorkerJobsScreen({super.key});
+  const WorkerJobsScreen({super.key, this.historyOnly = false});
+  final bool historyOnly;
   @override
   State<WorkerJobsScreen> createState() => _WorkerJobsState();
 }
@@ -1186,7 +1202,7 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/worker'),
-          title: const Text('My jobs')),
+          title: Text(widget.historyOnly ? 'Order history' : 'My jobs')),
       body: me == null
           ? FriendlyEmpty(
               icon: Icons.work_outline,
@@ -1216,11 +1232,18 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                 if (!snap.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final docs = snap.data!.docs;
+                final allDocs = snap.data!.docs;
+                final docs = widget.historyOnly
+                    ? allDocs
+                        .where((d) => isHistoryStatus(d.data()['status']))
+                        .toList()
+                    : allDocs;
                 if (docs.isEmpty) {
                   return FriendlyEmpty(
                     icon: Icons.work_outline,
-                    title: 'No jobs yet',
+                    title: widget.historyOnly
+                        ? 'No order history yet'
+                        : 'No jobs yet',
                     subtitle:
                         'Send offers on new requests; once booked, the job will appear here.',
                     actionLabel: 'View new requests',

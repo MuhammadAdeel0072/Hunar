@@ -55,6 +55,14 @@ abstract final class AuthValidators {
     return null;
   }
 
+  /// Worker sign-up: contact phone is mandatory with full validation,
+  /// so the worker profile never has to ask for it again.
+  static String? requiredPhone(String? value) {
+    final phone = (value ?? '').trim();
+    if (phone.isEmpty) return 'Mobile number is required for workers.';
+    return optionalPhone(phone);
+  }
+
   /// Sign-up password policy. The existing minimum (8+ characters with a
   /// letter and number) is retained, with specific checks for each rule.
   static String? newPassword(String? value, {String? email, String? name}) {

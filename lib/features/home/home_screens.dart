@@ -5,6 +5,7 @@ import '../../core/branding.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/categories.dart';
+import '../../core/data/category_icons.dart';
 import '../../core/data/notification_logic.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
@@ -450,7 +451,7 @@ class HomeScreen extends ConsumerWidget {
                           child: c.asset.isNotEmpty
                               ? Image.asset(c.asset,
                                   width: 48, height: 48, fit: BoxFit.contain)
-                              : const Icon(Icons.handyman_outlined,
+                              : Icon(categoryIcon(c.name),
                                   color: AppColors.primary),
                         ),
                         const SizedBox(height: 6),

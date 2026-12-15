@@ -27,8 +27,6 @@ import 'admin_core.dart';
 /// sees the real error with a chance to retry. There is no
 /// on-device fallback copy.
 
-String _errorCode(Object e) => e is FirebaseException ? e.code : 'internal';
-
 class AdminBrandingScreen extends ConsumerStatefulWidget {
   const AdminBrandingScreen({super.key});
   @override

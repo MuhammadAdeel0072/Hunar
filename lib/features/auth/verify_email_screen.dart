@@ -650,7 +650,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     try {
       final repo = ref.read(authRepoProvider);
       final outcome = await repo.createOrQueueProfile(
-          name: data.name, role: data.role, trade: data.trade);
+          name: data.name, role: data.role, trade: data.trade, phone: data.phone);
       _profileCreated = true;
       if (!mounted) return;
       if (outcome == ProfileCreateOutcome.queued) {

@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../core/data/providers.dart';
+import '../../core/data/category_icons.dart';
 import '../../core/location/free_map.dart';
 import '../../core/location/place_suggestions.dart';
 import '../../core/location/suggestion_dropdown.dart';
@@ -15,7 +16,7 @@ import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
-import '../chat/chat_screens.dart' show openChat;
+import '../chat/chat_screens.dart' show openChatWithWorker;
 import '../profile/local_profile.dart';
 import 'home_screens.dart' show CustomerNav, WorkerCard;
 
@@ -58,6 +59,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
   bool _locating = false;
   String? _selectedId;
   LatLng _centre = _defaultCentre;
+  bool _centreKnown = false; // GPS / picked place / selected location
   double _zoom = 13.5;
   bool _catInit = false;
   bool _availableOnly = false;
@@ -84,6 +86,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
     setState(() {
       _showSuggestions = false;
       _centre = place.point;
+      _centreKnown = true;
       _query = '';
       _search.clear();
     });
@@ -97,7 +100,12 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
         availableOnly: _availableOnly,
         minRating: _topRated ? 4 : null,
         maxFee: _budget ? 1000 : null,
-        loc: LocationPoint(lat: _centre.latitude, lng: _centre.longitude),
+        // Only within 10 km of a real customer location; without one
+        // we do not pretend the default map centre is the customer.
+        loc: _centreKnown
+            ? LocationPoint(lat: _centre.latitude, lng: _centre.longitude)
+            : null,
+        maxDistanceKm: _centreKnown ? discoveryRadiusKm : null,
       );
 
   bool get _filtersActive =>
@@ -149,6 +157,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
       setState(() {
         _myPosition = ll;
         _centre = ll;
+        _centreKnown = true;
       });
       _map.move(ll, 15);
     } catch (_) {
@@ -164,7 +173,10 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
       final r = await locationFromAddress('$q, Pakistan');
       if (r.isEmpty) return;
       final ll = LatLng(r.first.latitude, r.first.longitude);
-      setState(() => _centre = ll);
+      setState(() {
+        _centre = ll;
+        _centreKnown = true;
+      });
       _map.move(ll, 14);
     } catch (_) {
       // Worker-name/service filtering already applied live; a failed place
@@ -199,7 +211,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                       icon: Icons.chat_bubble_outline,
                       onPressed: () {
                         Navigator.pop(sheetContext);
-                        openChat(context, w.id, otherName: w.name);
+                        openChatWithWorker(context, w.id, otherName: w.name);
                       })),
               const SizedBox(width: 10),
               Expanded(
@@ -276,12 +288,12 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
       final fromHome = ref.read(selectedCategoryProvider);
       if (fromHome.isNotEmpty) _cat = fromHome;
       final loc = ref.read(selectedLocationProvider);
-      if (loc != null) _centre = LatLng(loc.lat, loc.lng);
+      if (loc != null) { _centre = LatLng(loc.lat, loc.lng); _centreKnown = true; }
     }
     ref.listen(selectedLocationProvider, (_, loc) {
       if (loc == null) return;
       final ll = LatLng(loc.lat, loc.lng);
-      setState(() => _centre = ll);
+      setState(() { _centre = ll; _centreKnown = true; });
       _map.move(ll, 14.5);
     });
     final async =
@@ -462,7 +474,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                           in (ref.watch(categoriesProvider).valueOrNull ??
                                   const <String>[])
                               .take(12))
-                        (name, Icons.handyman_outlined),
+                        (name, categoryIcon(name)),
                       ('More', Icons.more_horiz),
                     ])
                       Padding(
@@ -662,7 +674,9 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                 Row(children: [
                   Expanded(
                     child: Text(
-                        _cat == 'All' ? 'Nearby workers' : '$_cat near you',
+                        _cat == 'All'
+                            ? 'Nearby workers'
+                            : '$_cat within 10 km',
                         style: const TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w700)),
                   ),
@@ -672,6 +686,15 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                           color: AppColors.textSecondary,
                           fontWeight: FontWeight.w700)),
                 ]),
+                if (!_centreKnown)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: Text(
+                        'Set your location or tap the target button to '
+                        'see only professionals within 10 km.',
+                        style: TextStyle(
+                            color: AppColors.textSecondary, fontSize: 12.5)),
+                  ),
                 const SizedBox(height: 10),
                 if (loading)
                   const Padding(

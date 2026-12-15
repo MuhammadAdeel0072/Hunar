@@ -1440,9 +1440,11 @@ class AdminMoreScreen extends StatelessWidget {
                   title: 'All workers',
                   route: '/admin/workers'),
             if (adminCan('approvals'))
-              const AdminModuleTile(
+              AdminModuleTile(
                   icon: Icons.how_to_reg_outlined,
                   title: 'Worker approvals',
+                  subtitle: 'New workers waiting for review',
+                  badgeCount: pendingWorkerApprovalsCount(),
                   route: '/admin/approvals'),
             const AdminSectionTitle('Operations'),
             if (adminCan('requests'))
