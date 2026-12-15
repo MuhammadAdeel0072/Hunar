@@ -36,7 +36,7 @@ const String kDefaultLogoAsset = 'assets/logo/hunar_logo.png';
 
 /// Default in-app name, shown whenever no remote name is set (and
 /// the value a reset returns to).
-const String kDefaultAppName = 'Hunar Near Me';
+const String kDefaultAppName = 'Hunar';
 
 /// App-name length limits, enforced in the admin screen, here, and
 /// in the Firestore rules.
@@ -62,6 +62,10 @@ String? normalizeAppName(Object? raw) {
   if (name.length < kMinAppNameLength || name.length > kMaxAppNameLength) {
     return null;
   }
+  // The project name is only "Hunar" (owner decision 2026-12-16):
+  // a legacy live value with the old suffix resolves to "Hunar" so
+  // the old name can never resurface on the customer side.
+  if (name.toLowerCase() == 'hunar near me') return kDefaultAppName;
   return name;
 }
 

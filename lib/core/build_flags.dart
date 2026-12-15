@@ -26,4 +26,4 @@ const bool kAdminBuild =
 const bool kShowGallery = false;
 
 /// Launcher / app-bar label for this build.
-String get appLabel => 'Hunar Near Me';
+String get appLabel => 'Hunar';

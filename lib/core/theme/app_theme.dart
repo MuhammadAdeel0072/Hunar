@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'app_colors.dart';
 
-/// Hunar Near Me design system (v5.1.6 polish).
+/// Hunar design system (v5.1.6 polish).
 ///
 /// One consistent look across customer, worker and admin screens:
 /// green primary, soft off-white surfaces, 16 px cards, 14 px inputs,

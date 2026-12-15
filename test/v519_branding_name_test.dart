@@ -28,11 +28,11 @@ void main() {
   group('app name resolution (v5.1.9)', () {
     test('default name when nothing is set', () {
       final config = BrandingConfig.resolve();
-      expect(kDefaultAppName, 'Hunar Near Me');
-      expect(config.appName, 'Hunar Near Me');
+      expect(kDefaultAppName, 'Hunar');
+      expect(config.appName, 'Hunar');
       expect(config.isNameDefault, isTrue);
       expect(config.appNameSourceLabel, 'Default app name');
-      expect(BrandingConfig.defaultConfig.appName, 'Hunar Near Me');
+      expect(BrandingConfig.defaultConfig.appName, 'Hunar');
     });
 
     test('remote appName from Firestore config wins and is trimmed', () {
@@ -46,7 +46,7 @@ void main() {
 
     test('empty remote name (reset value) returns to the default', () {
       final config = BrandingConfig.fromFirestore({'appName': ''});
-      expect(config.appName, 'Hunar Near Me');
+      expect(config.appName, 'Hunar');
       expect(config.isNameDefault, isTrue);
       expect(config.appNameSourceLabel, 'Default app name');
     });
@@ -56,12 +56,12 @@ void main() {
       // no on-device substitute, so every invalid value resolves to
       // the bundled default name.
       expect(
-          BrandingConfig.resolve(remoteAppName: 'A').appName, 'Hunar Near Me');
+          BrandingConfig.resolve(remoteAppName: 'A').appName, 'Hunar');
       expect(BrandingConfig.resolve(remoteAppName: 'x' * 41).appName,
-          'Hunar Near Me');
+          'Hunar');
       expect(BrandingConfig.fromFirestore({'appName': 42}).appName,
-          'Hunar Near Me');
-      expect(BrandingConfig.fromFirestore(null).appName, 'Hunar Near Me');
+          'Hunar');
+      expect(BrandingConfig.fromFirestore(null).appName, 'Hunar');
     });
 
     test('validation limits are 2 to 40 characters after trimming', () {
@@ -135,7 +135,7 @@ void main() {
         writeRemote: (name) async => written.add(name),
       );
       expect(result.isLive, isTrue);
-      expect(result.appName, 'Hunar Near Me');
+      expect(result.appName, 'Hunar');
       expect(written, ['']);
       expect(await _legacyName(), isNull);
     });
@@ -146,7 +146,7 @@ void main() {
       await prefs.setString(BrandingLocalStore.namePrefsKey, 'Legacy Name');
       final result = await resetBrandingAppName();
       expect(result.isFailed, isTrue);
-      expect(result.appName, 'Hunar Near Me');
+      expect(result.appName, 'Hunar');
       expect(result.error, isA<StateError>());
       expect(await _legacyName(), isNull,
           reason: 'this device must not keep showing a stale name');
@@ -185,10 +185,10 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       await container.read(brandingProvider.future);
-      expect(container.read(appNameProvider), 'Hunar Near Me');
+      expect(container.read(appNameProvider), 'Hunar');
       container.read(brandingRefreshProvider.notifier).state++;
       await container.read(brandingProvider.future);
-      expect(container.read(appNameProvider), 'Hunar Near Me',
+      expect(container.read(appNameProvider), 'Hunar',
           reason: 'a stale on-device copy must never substitute for '
               'live branding');
       for (var i = 0; i < 50 && await _legacyName() != null; i++) {
@@ -284,7 +284,7 @@ void main() {
           scrollable: find.byType(Scrollable).first);
       expect(find.text('Live preview'), findsOneWidget);
       // Current card, field and preview all show the default name.
-      expect(find.text('Hunar Near Me'), findsWidgets);
+      expect(find.text('Hunar'), findsWidgets);
       expect(find.text('Default app name'), findsWidgets);
 
       await tester.enterText(find.byType(TextField), 'Karigar Near Me');
