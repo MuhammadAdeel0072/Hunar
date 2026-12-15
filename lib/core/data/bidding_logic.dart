@@ -44,6 +44,22 @@ bool requestExpired(Map<String, dynamic> r, DateTime now) {
 String effectiveRequestStatus(Map<String, dynamic> r, DateTime now) =>
     requestExpired(r, now) ? 'expired' : '${r['status'] ?? 'open'}';
 
+
+/// Latest request first: newest [createdAt] on top, older below in
+/// sequence. Missing/invalid timestamps sink to the bottom.
+List<Map<String, dynamic>> sortRequestsLatestFirst(
+    List<Map<String, dynamic>> requests) {
+  DateTime at(Map<String, dynamic> r) {
+    final v = r['createdAt'];
+    if (v is DateTime) return v;
+    if (v is num) return DateTime.fromMillisecondsSinceEpoch(v.toInt());
+    if (v is String) return DateTime.tryParse(v) ?? DateTime(1970);
+    return DateTime(1970);
+  }
+
+  return [...requests]..sort((a, b) => at(b).compareTo(at(a)));
+}
+
 bool biddingOpen(Map<String, dynamic> r, DateTime now) =>
     (r['status'] == 'open' || r['status'] == 'offered') &&
     !requestExpired(r, now);

@@ -1261,7 +1261,19 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                     if (!snap.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    final docs = snap.data!.docs
+                    // Latest first: newest request on top, older below.
+                    // Client sort on the realtime snapshot, so a request
+                    // arriving live appears at the top without reload.
+                    final byId = {for (final d in snap.data!.docs) d.id: d};
+                    final sortedDocs = sortRequestsLatestFirst([
+                      for (final d in snap.data!.docs)
+                        {
+                          'id': d.id,
+                          'createdAt':
+                              (d.data()['createdAt'] as Timestamp?)?.toDate(),
+                        }
+                    ]).map((m) => byId[m['id']]!).toList();
+                    final docs = sortedDocs
                         .where((d) =>
                             workerData['status'] == 'approved' &&
                             biddingOpen({
@@ -1416,7 +1428,15 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                 if (!snap.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final allDocs = snap.data!.docs;
+                final byId = {for (final d in snap.data!.docs) d.id: d};
+                final allDocs = sortRequestsLatestFirst([
+                  for (final d in snap.data!.docs)
+                    {
+                      'id': d.id,
+                      'createdAt':
+                          (d.data()['createdAt'] as Timestamp?)?.toDate(),
+                    }
+                ]).map((m) => byId[m['id']]!).toList();
                 final docs = widget.historyOnly
                     ? allDocs
                         .where((d) => isHistoryStatus(d.data()['status']))
@@ -1564,7 +1584,15 @@ class _MyBidsState extends State<MyBidsScreen> {
                 if (!snap.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final docs = snap.data!.docs;
+                final byId = {for (final d in snap.data!.docs) d.id: d};
+                final docs = sortRequestsLatestFirst([
+                  for (final d in snap.data!.docs)
+                    {
+                      'id': d.id,
+                      'createdAt':
+                          (d.data()['createdAt'] as Timestamp?)?.toDate(),
+                    }
+                ]).map((m) => byId[m['id']]!).toList();
                 if (docs.isEmpty) {
                   return const FriendlyEmpty(
                       icon: Icons.gavel_outlined,
