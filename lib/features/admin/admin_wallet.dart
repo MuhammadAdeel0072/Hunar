@@ -15,8 +15,11 @@ class AdminWalletScreen extends StatefulWidget {
 
 class _AdminWalletState extends State<AdminWalletScreen> {
   int _retry = 0;
+  final _deciding = <String>{};
 
   Future<void> _decide(BuildContext c, String id, bool approve) async {
+    if (!_deciding.add(id)) return; // duplicate tap
+    try {
     final db = FirebaseFirestore.instance;
     final adminUid = FirebaseAuth.instance.currentUser?.uid ?? '';
     String? reason;
@@ -71,7 +74,7 @@ class _AdminWalletState extends State<AdminWalletScreen> {
           });
           tx.set(db.collection('walletTransactions').doc('${id}_credit'), {
             'workerId': workerId,
-            'type': 'bank_transfer_credit',
+            'type': 'bank_topup',
             'amountPaisa': amount,
             'currency': 'PKR',
             'status': 'completed',
@@ -88,9 +91,16 @@ class _AdminWalletState extends State<AdminWalletScreen> {
       }
     } catch (e) {
       if (c.mounted) {
-        ScaffoldMessenger.of(c)
-            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+        ScaffoldMessenger.of(c).showSnackBar(SnackBar(
+            content: Text(e is StateError
+                ? 'This request was already decided.'
+                : friendlyAdminError(e))));
       }
+    } finally {
+      _deciding.remove(id);
+    }
+    } finally {
+      _deciding.remove(id);
     }
   }
 

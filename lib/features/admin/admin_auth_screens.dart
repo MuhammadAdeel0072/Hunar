@@ -77,27 +77,27 @@ String plainAdminAuthError(Object e) {
   if (e is FirebaseAuthException) {
     switch (e.code) {
       case 'invalid-email':
-        return 'Please enter a valid admin email.\nCode: invalid-email';
+        return 'Please enter a valid admin email.';
       case 'user-not-found':
       case 'wrong-password':
       case 'invalid-credential':
-        return 'Wrong admin email or password.\nCode: invalid-credential';
+        return 'Wrong admin email or password.';
       case 'user-disabled':
-        return 'This account has been disabled.\nCode: user-disabled';
+        return 'This account has been disabled.';
       case 'weak-password':
-        return 'Password is too weak. Use at least 10 characters with letters and numbers.\nCode: weak-password';
+        return 'Password is too weak. Use at least 10 characters with letters and numbers.';
       case 'email-already-in-use':
         return 'An account already exists for this email. Enter its password, '
-            'or sign in from Admin login.\nCode: email-already-in-use';
+            'or sign in from Admin login.';
       case 'too-many-requests':
-        return 'Too many attempts. Please wait a while and try again.\nCode: too-many-requests';
+        return 'Too many attempts. Please wait a while and try again.';
       case 'network-request-failed':
-        return 'No internet connection. Check your connection and try again.\nCode: network-request-failed';
+        return 'No internet connection. Check your connection and try again.';
       default:
-        return '${e.message ?? 'Could not sign in. Please try again.'}\nCode: ${e.code}';
+        return '${e.message ?? 'Could not sign in. Please try again.'}';
     }
   }
-  return 'Something went wrong. Please try again.\nCode: internal';
+  return 'Something went wrong. Please try again.';
 }
 
 /// Strong Admin password policy for password changes. Returns a plain error, or null when acceptable.
@@ -356,11 +356,11 @@ class _AdminChangePasswordState
       setState(() => _error = switch (e.code) {
             'wrong-password' ||
             'invalid-credential' =>
-              'Current password is incorrect.\nCode: invalid-credential',
+              'Current password is incorrect.',
             'requires-recent-login' =>
-              'Your session has expired. Sign in again, then retry.\nCode: requires-recent-login',
+              'Your session has expired. Sign in again, then retry.',
             'user-not-found' =>
-              'Your Admin session has expired. Sign in again.\nCode: user-not-found',
+              'Your Admin session has expired. Sign in again.',
             _ => plainAdminAuthError(e),
           });
     } catch (e) {
