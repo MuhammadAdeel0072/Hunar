@@ -1748,7 +1748,12 @@ class AdminMoreScreen extends StatelessWidget {
             OutlineButtonX(
                 label: 'Back to customer view',
                 icon: Icons.home_outlined,
-                onPressed: () => context.go('/home')),
+                onPressed: () {
+                  // Ends the Admin session: coming back to Admin
+                  // requires Admin login (password) again.
+                  AdminSession.leaveToCustomerView();
+                  context.go('/home');
+                }),
             const SizedBox(height: 10),
             OutlineButtonX(
                 label: 'Admin logout',

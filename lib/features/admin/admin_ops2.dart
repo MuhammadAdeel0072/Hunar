@@ -1,6 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/data/providers.dart' show adminClaimsProvider;
 
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -421,304 +424,126 @@ class _AdminReportedChatsState extends State<AdminReportedChatsScreen> {
 // ------------------------------------------------------------ admin accounts
 
 /// SuperAdmin only: admin accounts, roles and modules.
-class AdminAccountsScreen extends StatefulWidget {
+///
+/// Spark-compatible: listing/creating Admin accounts needs the
+/// Firebase Admin SDK (Cloud Functions cannot deploy on the free
+/// Spark plan), so this screen never calls undeployed callables —
+/// that only produced a generic "something went wrong". It shows
+/// the signed-in Admin's own account, role and modules from the
+/// ID-token claims, plus owner guidance. Claims are never granted
+/// from the client.
+class AdminAccountsScreen extends ConsumerWidget {
   const AdminAccountsScreen({super.key});
-  @override
-  State<AdminAccountsScreen> createState() => _AdminAccountsState();
-}
-
-class _AdminAccountsState extends State<AdminAccountsScreen> {
-  List<AdminRow>? _admins;
-  bool _truncated = false;
-  bool _loading = true;
-  String? _error;
 
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    if (!adminBackendReady) {
-      setState(() {
-        _admins = null;
-        _loading = false;
-        _error = null;
-      });
-      return;
-    }
-    try {
-      final res = await adminCallable('adminListAccounts', const {});
-      final list = res['admins'];
-      if (!mounted) return;
-      setState(() {
-        _admins = list is List
-            ? list
-                .whereType<Map>()
-                .map((e) => e.cast<String, dynamic>())
-                .toList()
-            : [];
-        _truncated = res['truncated'] == true;
-        _loading = false;
-        _error = null;
-      });
-    } on AdminCallException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _admins = null;
-        _loading = false;
-        _error = e.message;
-      });
-    }
-  }
-
-  Future<void> _create() async {
-    final email = TextEditingController();
-    final password = TextEditingController();
-    var role = 'support';
-    final modules = <String>{'dashboard', 'support'};
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setLocal) => AlertDialog(
-          title: const Text('New admin account'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(
-                  controller: email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Admin email')),
-              TextField(
-                  controller: password,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                      labelText: 'Temporary password',
-                      hintText: 'At least 8 characters')),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: role,
-                decoration: const InputDecoration(labelText: 'Role'),
-                items: [
-                  for (final r in adminRoleNames)
-                    DropdownMenuItem(value: r, child: Text(r))
-                ],
-                onChanged: (v) => setLocal(() => role = v ?? role),
-              ),
-              const SizedBox(height: 8),
-              const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Modules',
-                      style: TextStyle(fontWeight: FontWeight.w600))),
-              Wrap(spacing: 6, children: [
-                for (final m in adminModuleNames)
-                  FilterChip(
-                    label: Text(m, style: const TextStyle(fontSize: 12)),
-                    selected: modules.contains(m),
-                    onSelected: (v) =>
-                        setLocal(() => v ? modules.add(m) : modules.remove(m)),
-                  ),
-              ]),
-            ]),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Cancel')),
-            FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Create admin')),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
-    if (!email.text.contains('@') || password.text.length < 8) {
-      adminSnack(context,
-          'Enter a valid email and a password of 8 or more characters.');
-      return;
-    }
-    if (!await ensureStepUp(context) || !mounted) return;
-    final done = await adminCall(
-        context,
-        'adminCreateAccount',
-        {
-          'email': email.text.trim(),
-          'password': password.text,
-          'role': role,
-          'modules': modules.toList(),
-        },
-        doneMessage: 'Admin account created.');
-    if (done) await _load();
-  }
-
-  Future<void> _editRole(AdminRow a) async {
-    var role = adminStr(a, 'role', 'support');
-    final modules = <String>{
-      if (a['modules'] is List)
-        for (final m in a['modules'] as List) '$m',
-    };
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setLocal) => AlertDialog(
-          title: Text('Role — ${adminStr(a, 'email')}'),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              DropdownButtonFormField<String>(
-                initialValue: adminRoleNames.contains(role) ? role : 'support',
-                decoration: const InputDecoration(labelText: 'Role'),
-                items: [
-                  for (final r in adminRoleNames)
-                    DropdownMenuItem(value: r, child: Text(r))
-                ],
-                onChanged: (v) => setLocal(() => role = v ?? role),
-              ),
-              const SizedBox(height: 8),
-              Wrap(spacing: 6, children: [
-                for (final m in adminModuleNames)
-                  FilterChip(
-                    label: Text(m, style: const TextStyle(fontSize: 12)),
-                    selected: modules.contains(m),
-                    onSelected: (v) =>
-                        setLocal(() => v ? modules.add(m) : modules.remove(m)),
-                  ),
-              ]),
-            ]),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Cancel')),
-            FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Save role')),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
-    if (!await ensureStepUp(context) || !mounted) return;
-    final done = await adminCall(context, 'setAdminRole',
-        {'uid': a['uid'], 'role': role, 'modules': modules.toList()},
-        doneMessage: 'Role updated.');
-    if (done) await _load();
-  }
-
-  Future<void> _suspend(AdminRow a) async {
-    final disabled = a['disabled'] == true;
-    if (!await confirmAdminAction(context,
-            title: disabled ? 'Restore admin?' : 'Suspend admin?',
-            body: disabled
-                ? '${adminStr(a, 'email')} will regain admin access. The role will need to be set again.'
-                : '${adminStr(a, 'email')} will lose admin access.',
-            confirmLabel: disabled ? 'Restore' : 'Suspend',
-            danger: !disabled) ||
-        !mounted) {
-      return;
-    }
-    if (!await ensureStepUp(context) || !mounted) return;
-    final done = await adminCall(context, 'setAdminRole',
-        {'uid': a['uid'], 'role': null, 'modules': const <String>[]},
-        doneMessage: 'Admin access removed.');
-    if (done) await _load();
-  }
-
-  @override
-  Widget build(BuildContext context) => AdminGate(
+  Widget build(BuildContext context, WidgetRef ref) => AdminGate(
         module: 'settings',
         superAdminOnly: true,
-        builder: (context) => Scaffold(
-          appBar: adminBar(context, 'Admin accounts & roles',
-              subtitle: 'SuperAdmin', showBack: true),
-          body: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : !adminBackendReady
-                  ? AdminBackendUnavailable(onRetry: _load)
-                  : _error != null
-                      ? AdminLoadError(
-                          title: 'Could not load admin accounts',
-                          message: _error,
-                          onRetry: _load)
-                      : ListView(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          children: [
-                              if (_truncated)
-                                const Padding(
-                                  padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
-                                  child: Text(
-                                      'Note: the list was long, so some accounts are not shown (truncated).',
-                                      style: TextStyle(
-                                          color: AppColors.textSecondary)),
-                                ),
-                              if ((_admins ?? []).isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(24),
-                                  child: Text('No admin account found.',
-                                      textAlign: TextAlign.center),
-                                ),
-                              for (final a in _admins ?? <AdminRow>[])
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                                  child: Card(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(children: [
-                                              Expanded(
-                                                  child: Text(
-                                                      adminStr(a, 'email'),
-                                                      style: const TextStyle(
-                                                          fontWeight: FontWeight
-                                                              .w700))),
-                                              AdminStatusChip(
-                                                  a['disabled'] == true
-                                                      ? 'suspended'
-                                                      : adminStr(
-                                                          a, 'role', 'admin')),
-                                            ]),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                                'Modules: ${a['modules'] is List ? (a['modules'] as List).join(', ') : '—'}',
-                                                style: const TextStyle(
-                                                    fontSize: 12.5,
-                                                    color: AppColors
-                                                        .textSecondary)),
-                                            const SizedBox(height: 8),
-                                            Wrap(spacing: 8, children: [
-                                              OutlinedButton(
-                                                  onPressed: () => _editRole(a),
-                                                  child: const Text(
-                                                      'Role / modules')),
-                                              OutlinedButton(
-                                                  style:
-                                                      OutlinedButton.styleFrom(
-                                                          foregroundColor:
-                                                              AppColors.danger),
-                                                  onPressed: () => _suspend(a),
-                                                  child: Text(
-                                                      a['disabled'] == true
-                                                          ? 'Restore'
-                                                          : 'Suspend')),
-                                            ]),
-                                          ]),
-                                    ),
-                                  ),
-                                ),
+        builder: (context) {
+          final claims = ref.watch(adminClaimsProvider).valueOrNull;
+          final user = adminBackendReady
+              ? FirebaseAuth.instance.currentUser
+              : null;
+          final role = claims?['adminRole'] as String? ?? AdminSession.role;
+          final mods = claims?['adminModules'];
+          final modules = role == 'superAdmin'
+              ? adminModuleNames
+              : (mods is List
+                  ? mods.map((e) => '$e').toList()
+                  : AdminSession.modules);
+          return Scaffold(
+            appBar: adminBar(context, 'Admin accounts & roles',
+                subtitle: 'SuperAdmin', showBack: true),
+            body: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              children: [
+                const Text('Your Admin account',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            const Icon(Icons.admin_panel_settings_outlined,
+                                color: AppColors.primary),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                  user?.email ??
+                                      AdminSession.email ??
+                                      'Signed-in Admin',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700)),
+                            ),
+                            AdminStatusChip(adminRoleLabel(role)),
+                          ]),
+                          const SizedBox(height: 8),
+                          Text('Role: ${role ?? '—'}',
+                              style: const TextStyle(
+                                  color: AppColors.textSecondary)),
+                          if (user != null)
+                            Text('Account ID: ${user.uid}',
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: AppColors.textSecondary)),
+                          const SizedBox(height: 10),
+                          const Text('Modules',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 6),
+                          if (modules.isEmpty)
+                            const Text('No modules in this account claims.',
+                                style: TextStyle(
+                                    color: AppColors.textSecondary))
+                          else
+                            Wrap(spacing: 6, runSpacing: 6, children: [
+                              for (final m in modules) Chip(label: Text(m)),
                             ]),
-          floatingActionButton: !_loading && adminBackendReady && _error == null
-              ? FloatingActionButton.extended(
-                  onPressed: _create,
-                  icon: const Icon(Icons.person_add_outlined),
-                  label: const Text('New admin'))
-              : null,
-          bottomNavigationBar: const AdminNav(index: 4),
-        ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: () =>
+                                ref.invalidate(adminClaimsProvider),
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Refresh my claims'),
+                          ),
+                        ]),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text('Adding another Admin',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'Admin accounts cannot be created or listed inside '
+                      'the app on the free Firebase Spark plan, and the '
+                      'app must never grant Admin access itself.\n\n'
+                      'Owner steps:\n'
+                      '1. Create the user in Firebase Console > '
+                      'Authentication (project hunar-near-me-2026).\n'
+                      '2. On your own computer, run the owner-local '
+                      'assign-admin-claims.js script with your service '
+                      'account to set adminRole and adminModules for '
+                      'that account. Keep the service-account key on '
+                      'your computer only — never share it.\n'
+                      '3. The new Admin signs in here; if claims were '
+                      'just changed, sign out and in again so the new '
+                      'claims load.',
+                      style: TextStyle(height: 1.45),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            bottomNavigationBar: const AdminNav(index: 4),
+          );
+        },
       );
 }
 

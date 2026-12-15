@@ -62,6 +62,7 @@ String? appRedirect({
   required bool firebaseReady,
   bool emailVerified = true,
   bool adminBuild = kAdminBuild,
+  bool adminSessionUnlocked = true,
   @Deprecated('Prototype gallery removed; ignored') bool showGallery = false,
 }) {
   // Public build: admin does not exist. Admin build: the login and
@@ -77,6 +78,12 @@ String? appRedirect({
     }
     final isAuthScreen = path == '/admin-login' || path == '/admin-setup';
     if (!isAuthScreen && firebaseReady && !signedIn) return '/admin-login';
+    // A locked/expired Admin session (e.g. after Back to customer
+    // view) must sign in with the Admin password again; a signed-in
+    // Firebase account with claims is not enough on its own.
+    if (!isAuthScreen && firebaseReady && !adminSessionUnlocked) {
+      return '/admin-login';
+    }
     return null;
   }
   // Prototype gallery paths never resolve, in any build.
@@ -183,6 +190,7 @@ List<RouteBase> adminRoutes() => [
 /// binary cannot retain admin code. There is no gallery variant.
 List<RouteBase> buildAppRoutes({
   bool adminBuild = kAdminBuild,
+  bool adminSessionUnlocked = true,
   @Deprecated('Prototype gallery removed; ignored') bool showGallery = false,
 }) =>
     adminBuild ? adminAppRoutes() : publicAppRoutes();
@@ -309,6 +317,7 @@ final appRouter = GoRouter(
     emailVerified: Firebase.apps.isEmpty ||
         (FirebaseAuth.instance.currentUser?.emailVerified ?? true),
     firebaseReady: Firebase.apps.isNotEmpty,
+    adminSessionUnlocked: !AdminSession.locked && !AdminSession.expired,
   ),
   // Const selection: admin screens tree-shake out of the public build.
   // The prototype registry is not imported at all.
