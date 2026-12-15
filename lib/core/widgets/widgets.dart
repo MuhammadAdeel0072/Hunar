@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import '../theme/app_colors.dart';
 
@@ -121,7 +122,12 @@ class AppField extends StatefulWidget {
       this.phone = false,
       this.keyboard,
       this.validator,
-      this.maxLines = 1});
+      this.maxLines = 1,
+      this.autovalidateMode = AutovalidateMode.onUserInteraction,
+      this.inputFormatters,
+      this.autofillHints,
+      this.textInputAction,
+      this.onChanged});
   final TextEditingController controller;
   final String hint;
   final IconData? icon;
@@ -129,6 +135,11 @@ class AppField extends StatefulWidget {
   final TextInputType? keyboard;
   final String? Function(String?)? validator;
   final int maxLines;
+  final AutovalidateMode autovalidateMode;
+  final List<TextInputFormatter>? inputFormatters;
+  final Iterable<String>? autofillHints;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onChanged;
   @override
   State<AppField> createState() => _AppFieldState();
 }
@@ -139,16 +150,22 @@ class _AppFieldState extends State<AppField> {
   Widget build(BuildContext context) => TextFormField(
         controller: widget.controller,
         validator: widget.validator,
+        autovalidateMode: widget.autovalidateMode,
+        inputFormatters: widget.inputFormatters,
+        autofillHints: widget.autofillHints,
+        onChanged: widget.onChanged,
         maxLines: widget.password ? 1 : widget.maxLines,
         obscureText: widget.password && _hide,
         keyboardType:
             widget.keyboard ?? (widget.phone ? TextInputType.phone : null),
-        textInputAction: widget.maxLines > 1
-            ? TextInputAction.newline
-            : TextInputAction.next,
+        textInputAction: widget.textInputAction ??
+            (widget.maxLines > 1
+                ? TextInputAction.newline
+                : TextInputAction.next),
         style: const TextStyle(fontSize: 15, color: AppColors.text),
         decoration: InputDecoration(
           hintText: widget.hint,
+          errorMaxLines: 3,
           prefixIcon: widget.phone
               ? const Padding(
                   padding: EdgeInsets.only(left: 14, right: 10),
@@ -320,6 +337,84 @@ class MethodChoice extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      );
+}
+
+/// Manual price entry with − / + steppers, shared by every bidding
+/// price input (worker offer, edit bid, customer counter-offer and
+/// the customer's proposed request price). The user can always type
+/// the amount directly; the buttons adjust it by [step].
+class PriceStepperField extends StatelessWidget {
+  const PriceStepperField({
+    super.key,
+    required this.controller,
+    this.label = 'Your price (Rs.)',
+    this.step = 50,
+    this.min = 1,
+    this.max = 100000000,
+    this.onChanged,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final int step;
+  final int min;
+  final int max;
+  final ValueChanged<int?>? onChanged;
+
+  static int? parse(String text) =>
+      int.tryParse(text.replaceAll(RegExp(r'[^0-9]'), ''));
+
+  String? _validate(String? value) {
+    final text = (value ?? '').trim();
+    if (text.isEmpty) return 'Enter a price.';
+    final price = parse(text);
+    if (price == null) return 'Enter a valid whole-number price.';
+    if (price < min) return 'Price must be more than Rs. 0.';
+    if (price > max) return 'Price is too high.';
+    return null;
+  }
+
+  void _adjust(int delta) {
+    final current = parse(controller.text) ?? 0;
+    var next = current + delta;
+    if (next < min) next = current > step ? step : current;
+    if (next > max) next = max;
+    if (next <= 0) next = step;
+    controller.text = '$next';
+    controller.selection =
+        TextSelection.collapsed(offset: controller.text.length);
+    onChanged?.call(next);
+  }
+
+  @override
+  Widget build(BuildContext context) => TextFormField(
+        controller: controller,
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.done,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        validator: _validate,
+        onChanged: (v) => onChanged?.call(parse(v)),
+        decoration: InputDecoration(
+          labelText: label,
+          prefixText: 'Rs. ',
+          errorMaxLines: 2,
+          suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(
+              key: const ValueKey('price-decrement'),
+              tooltip: 'Decrease price by Rs. $step',
+              icon: const Icon(Icons.remove),
+              onPressed: () => _adjust(-step),
+            ),
+            IconButton(
+              key: const ValueKey('price-increment'),
+              tooltip: 'Increase price by Rs. $step',
+              icon: const Icon(Icons.add),
+              onPressed: () => _adjust(step),
+            ),
+          ]),
         ),
       );
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import '../../core/branding.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pinput/pinput.dart';
@@ -15,6 +16,7 @@ import '../../core/widgets/widgets.dart';
 import '../../core/app_config.dart';
 import '../../core/build_flags.dart';
 import 'auth_repository.dart';
+import 'auth_validators.dart';
 import 'email_verification.dart';
 import 'phone_auth.dart';
 import 'profile_sync.dart';
@@ -39,7 +41,7 @@ class WelcomeScreen extends StatelessWidget {
                 child: const Column(children: [
                   BrandingLogo(size: 88),
                   SizedBox(height: 8),
-                  BrandingAppName(
+                  Text('Hunar',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                           color: Colors.white,
@@ -171,38 +173,37 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 border: Border.all(
                     color: selected ? AppColors.primary : AppColors.border,
                     width: selected ? 2 : 1)),
-            child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Stack(children: [
-                    category.asset.isEmpty
-                        ? const Icon(Icons.handyman_outlined,
-                            size: 60, color: AppColors.primary)
-                        : Image.asset(category.asset, width: 60, height: 60),
-                    if (selected)
-                      const Positioned(
-                        top: 0,
-                        right: 0,
-                        child: Icon(Icons.check_circle_rounded,
-                            size: 20, color: AppColors.primary),
-                      ),
-                  ]),
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text(category.name,
-                        maxLines: 2,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight:
-                                selected ? FontWeight.w700 : FontWeight.w500,
-                            color: selected
-                                ? AppColors.primaryPressed
-                                : AppColors.text)),
+            child:
+                Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Stack(children: [
+                category.asset.isEmpty
+                    ? const Icon(Icons.handyman_outlined,
+                        size: 60, color: AppColors.primary)
+                    : Image.asset(category.asset, width: 60, height: 60),
+                if (selected)
+                  const Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Icon(Icons.check_circle_rounded,
+                        size: 20, color: AppColors.primary),
                   ),
-                ]),
+              ]),
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(category.name,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected
+                            ? AppColors.primaryPressed
+                            : AppColors.text)),
+              ),
+            ]),
           ),
         ),
       ),
@@ -217,7 +218,7 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
               BrandingLogo(size: 28),
               SizedBox(width: 8),
               Flexible(
-                  child: BrandingAppName(
+                  child: Text('Hunar',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -263,7 +264,9 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 crossAxisSpacing: 10,
                 childAspectRatio: 0.92,
                 children: [
-                  for (final name in ref.watch(categoriesProvider).valueOrNull ?? const <String>[])
+                  for (final name
+                      in ref.watch(categoriesProvider).valueOrNull ??
+                          const <String>[])
                     _categoryCard(Category(name, '')),
                 ],
               ),
@@ -303,13 +306,24 @@ class _SignupState extends State<SignupScreen> {
   final _name = TextEditingController(),
       _phone = TextEditingController(),
       _email = TextEditingController(),
-      _pass = TextEditingController();
+      _pass = TextEditingController(),
+      _confirmPass = TextEditingController();
 
   /// Phase 2: e-mail verification link is the only verification
   /// channel. Mobile is an optional contact field only.
   final int _method = 0;
   String? _trade;
   bool _loading = false;
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    _email.dispose();
+    _pass.dispose();
+    _confirmPass.dispose();
+    super.dispose();
+  }
+
   bool get _worker => widget.role == 'worker';
   bool get _byEmail => _method == 0;
   String get _dest => _worker ? '/worker/profile' : '/location-picker';
@@ -328,7 +342,7 @@ class _SignupState extends State<SignupScreen> {
               email: email,
               justSent: outcome.emailSent,
               errorCode: outcome.emailErrorCode,
-              next: _dest));
+              next: _dest, fromAuth: true));
     } else {
       context.go(_dest);
     }
@@ -356,13 +370,13 @@ class _SignupState extends State<SignupScreen> {
                 email: data.email,
                 justSent: true,
                 next: _dest,
-                signupData: data));
+                signupData: data, fromAuth: true));
       } on FirebaseAuthException catch (e) {
         if (!mounted) return;
         setState(() => _loading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(
-                '${mapEmailError(e.code, e.message)}\nCode: ${e.code}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content:
+                Text('${mapEmailError(e.code, e.message)}\nCode: ${e.code}')));
         if (e.code == 'email-already-in-use') {
           context.go('/login', extra: data.email);
         }
@@ -477,22 +491,23 @@ class _SignupState extends State<SignupScreen> {
                           controller: _name,
                           hint: 'Enter your full name',
                           icon: Icons.person_outline,
-                          validator: (v) => (v ?? '').trim().length < 3
-                              ? 'Enter your full name'
-                              : null),
+                          autofillHints: const [AutofillHints.name],
+                          validator: AuthValidators.fullName),
                       const SizedBox(height: 12),
                       const Text('Email',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 13)),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13)),
                       const SizedBox(height: 6),
                       AppField(
                           controller: _email,
                           hint: 'you@example.com',
                           icon: Icons.email_outlined,
                           keyboard: TextInputType.emailAddress,
-                          validator: (v) => Emails.isValid(v ?? '')
-                              ? null
-                              : 'Enter a valid e-mail address'),
+                          autofillHints: const [AutofillHints.email],
+                          inputFormatters: [
+                            FilteringTextInputFormatter.deny(RegExp(r'\s'))
+                          ],
+                          validator: AuthValidators.email),
                       const SizedBox(height: 12),
                       const Text('Mobile Number (optional)',
                           style: TextStyle(
@@ -502,10 +517,12 @@ class _SignupState extends State<SignupScreen> {
                           controller: _phone,
                           hint: '3XX XXXXXXX',
                           phone: true,
-                          validator: (v) => (v ?? '').trim().isEmpty ||
-                                  PhoneNumbers.isValid(v ?? '')
-                              ? null
-                              : 'Enter a valid Pakistani mobile number'),
+                          autofillHints: const [AutofillHints.telephoneNumber],
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                                RegExp(r'[0-9+\s\-()]'))
+                          ],
+                          validator: AuthValidators.optionalPhone),
                       const SizedBox(height: 12),
                       const Text('Password',
                           style: TextStyle(
@@ -516,18 +533,38 @@ class _SignupState extends State<SignupScreen> {
                           hint: 'Create a password',
                           icon: Icons.lock_outline,
                           password: true,
-                          validator: (v) => RegExp(
-                                      r'^(?=.*[A-Za-z])(?=.*\d).{8,}$')
-                                  .hasMatch(v ?? '')
-                              ? null
-                              : 'At least 8 characters, one letter and one number'),
+                          autofillHints: const [AutofillHints.newPassword],
+                          onChanged: (_) {
+                            if (_confirmPass.text.isNotEmpty) {
+                              _form.currentState?.validate();
+                            }
+                          },
+                          validator: (v) => AuthValidators.newPassword(v,
+                              email: _email.text, name: _name.text)),
                       const Padding(
                           padding: EdgeInsets.only(top: 4),
                           child: Text(
-                              'At least 8 characters, one letter and one number',
+                              'At least 8 characters, one letter and one number. '
+                              'No spaces; do not use your name or email.',
                               style: TextStyle(
                                   fontSize: 12,
                                   color: AppColors.textSecondary))),
+                      const SizedBox(height: 12),
+                      const Text('Confirm Password',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      AppField(
+                          controller: _confirmPass,
+                          hint: 'Re-enter your password',
+                          icon: Icons.lock_outline,
+                          password: true,
+                          autofillHints: const [AutofillHints.newPassword],
+                          textInputAction: _worker
+                              ? TextInputAction.next
+                              : TextInputAction.done,
+                          validator: (v) =>
+                              AuthValidators.confirmPassword(v, _pass.text)),
                       if (_worker) ...[
                         const SizedBox(height: 12),
                         const Text('Select Your Main Profession',
@@ -542,16 +579,13 @@ class _SignupState extends State<SignupScreen> {
                                   color: AppColors.textSecondary),
                               hintText: 'Choose your profession'),
                           items: [
-                            for (final name in ref
-                                    .watch(categoriesProvider)
-                                    .valueOrNull ??
-                                const <String>[])
-                              DropdownMenuItem(
-                                  value: name, child: Text(name))
+                            for (final name
+                                in ref.watch(categoriesProvider).valueOrNull ??
+                                    const <String>[])
+                              DropdownMenuItem(value: name, child: Text(name))
                           ],
                           onChanged: (v) => setState(() => _trade = v),
-                          validator: (v) =>
-                              v == null ? 'Choose your profession' : null,
+                          validator: AuthValidators.profession,
                         ),
                       ],
                     ]),
@@ -738,7 +772,15 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginState extends ConsumerState<LoginScreen> {
+  final _form = GlobalKey<FormState>();
   final _id = TextEditingController(), _pass = TextEditingController();
+
+  @override
+  void dispose() {
+    _id.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
 
   final int _method = 0; // e-mail + password only
   bool _busy = false;
@@ -751,16 +793,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _login() async {
-    if (_byEmail && !Emails.isValid(_id.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter a valid e-mail address')));
-      return;
-    }
-    if (!_byEmail && !PhoneNumbers.isValid(_id.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Enter a valid Pakistani mobile number')));
-      return;
-    }
+    if (!_form.currentState!.validate()) return;
     setState(() => _busy = true);
     try {
       final repo = ref.read(authRepoProvider);
@@ -806,7 +839,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
                   email: service.realAccountEmail,
                   next: '/complete-profile',
                   signupData: const SignupData(
-                      role: 'customer', name: '', phone: '', password: '')));
+                      role: 'customer', name: '', phone: '', password: ''), fromAuth: true));
           // Name/role are collected on Complete Profile instead.
         } else {
           context.go('/complete-profile');
@@ -840,95 +873,111 @@ class _LoginState extends ConsumerState<LoginScreen> {
         ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: SizedBox(
-                    height: 132,
-                    width: double.infinity,
-                    child: Image.asset('assets/images/hero_workers.png',
-                        fit: BoxFit.cover,
-                        alignment: const Alignment(0, -0.5)))),
-            const SizedBox(height: 16),
-            const Row(children: [
-              BrandingLogo(size: 56),
-              SizedBox(width: 12),
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text('Welcome back',
+          child: Form(
+              key: _form,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: SizedBox(
+                            height: 132,
+                            width: double.infinity,
+                            child: Image.asset('assets/images/hero_workers.png',
+                                fit: BoxFit.cover,
+                                alignment: const Alignment(0, -0.5)))),
+                    const SizedBox(height: 16),
+                    const Row(children: [
+                      BrandingLogo(size: 56),
+                      SizedBox(width: 12),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text('Welcome back',
+                                style: TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primaryPressed)),
+                            Text('Hunar',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primary)),
+                            Text('Login to find or offer skilled services',
+                                style:
+                                    TextStyle(color: AppColors.textSecondary)),
+                          ])),
+                    ]),
+                    const SizedBox(height: 18),
+                    const Text('Email',
                         style: TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primaryPressed)),
-                    BrandingAppName(
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                            fontWeight: FontWeight.w600, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    AppField(
+                        controller: _id,
+                        hint: 'you@example.com',
+                        icon: Icons.email_outlined,
+                        keyboard: TextInputType.emailAddress,
+                        autofillHints: const [AutofillHints.email],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.deny(RegExp(r'\s'))
+                        ],
+                        validator: AuthValidators.email),
+                    const SizedBox(height: 12),
+                    const Text('Password',
                         style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary)),
-                    Text('Login to find or offer skilled services',
-                        style: TextStyle(color: AppColors.textSecondary)),
+                            fontWeight: FontWeight.w600, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    AppField(
+                        controller: _pass,
+                        hint: 'Enter your password',
+                        icon: Icons.lock_outline,
+                        password: true,
+                        autofillHints: const [AutofillHints.password],
+                        textInputAction: TextInputAction.done,
+                        validator: AuthValidators.loginPassword),
+                    Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                            onPressed: () => context.push('/forgot-password'),
+                            child: const Text('Forgot password?'))),
+                    PrimaryButton(
+                        label: 'Login',
+                        trailing: Icons.arrow_forward,
+                        loading: _busy,
+                        onPressed: _login),
+                    const SizedBox(height: 16),
+                    Row(children: [
+                      Expanded(
+                          child: OutlineButtonX(
+                              label: 'Customer',
+                              icon: Icons.person_outline,
+                              onPressed: () =>
+                                  context.push('/choose-service'))),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: OutlineButtonX(
+                              label: 'Worker',
+                              icon: Icons.engineering_outlined,
+                              onPressed: () => context.push('/signup/worker'))),
+                    ]),
+                    // Private Admin build only (const-guarded, v5.1.2).
+                    if (kAdminBuild) ...[
+                      const SizedBox(height: 18),
+                      const Divider(),
+                      Center(
+                        child: TextButton.icon(
+                            onPressed: () => context.push('/admin-login'),
+                            icon: const Icon(
+                                Icons.admin_panel_settings_outlined,
+                                size: 18),
+                            label: const Text('Admin login')),
+                      ),
+                    ],
                   ])),
-            ]),
-            const SizedBox(height: 18),
-            const Text('Email',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-            const SizedBox(height: 6),
-            AppField(
-                controller: _id,
-                hint: 'you@example.com',
-                icon: Icons.email_outlined,
-                keyboard: TextInputType.emailAddress),
-            const SizedBox(height: 12),
-            const Text('Password',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-            const SizedBox(height: 6),
-            AppField(
-                controller: _pass,
-                hint: 'Enter your password',
-                icon: Icons.lock_outline,
-                password: true),
-            Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                    onPressed: () => context.push('/forgot-password'),
-                    child: const Text('Forgot password?'))),
-            PrimaryButton(
-                label: 'Login',
-                trailing: Icons.arrow_forward,
-                loading: _busy,
-                onPressed: _login),
-            const SizedBox(height: 16),
-            Row(children: [
-              Expanded(
-                  child: OutlineButtonX(
-                      label: 'Customer',
-                      icon: Icons.person_outline,
-                      onPressed: () => context.push('/choose-service'))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: OutlineButtonX(
-                      label: 'Worker',
-                      icon: Icons.engineering_outlined,
-                      onPressed: () => context.push('/signup/worker'))),
-            ]),
-            // Private Admin build only (const-guarded, v5.1.2).
-            if (kAdminBuild) ...[
-              const SizedBox(height: 18),
-              const Divider(),
-              Center(
-                child: TextButton.icon(
-                    onPressed: () => context.push('/admin-login'),
-                    icon: const Icon(Icons.admin_panel_settings_outlined,
-                        size: 18),
-                    label: const Text('Admin login')),
-              ),
-            ],
-          ]),
         ),
       );
 }
@@ -941,16 +990,20 @@ class ForgotPasswordScreen extends ConsumerStatefulWidget {
 }
 
 class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
+  final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
   bool _emailSent = false;
   bool _busy = false;
 
   Future<void> _sendEmailReset() async {
-    if (!Emails.isValid(_email.text)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter a valid e-mail address')));
-      return;
-    }
+    if (!_form.currentState!.validate()) return;
     setState(() => _busy = true);
     try {
       await ref.read(emailServiceProvider).sendPasswordReset(_email.text);
@@ -982,37 +1035,47 @@ class _ForgotState extends ConsumerState<ForgotPasswordScreen> {
             title: const Text('Forgot password')),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            ...[
-              const Text(
-                  'We will mail a password reset link. This works if this '
-                  'e-mail was added to your account and verified.',
-                  style: TextStyle(color: AppColors.textSecondary)),
-              const SizedBox(height: 16),
-              const Text('Email',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-              const SizedBox(height: 6),
-              AppField(
-                  controller: _email,
-                  hint: 'you@example.com',
-                  icon: Icons.email_outlined,
-                  keyboard: TextInputType.emailAddress),
-              const SizedBox(height: 14),
-              if (!_emailSent)
-                PrimaryButton(
-                    label: 'Send reset link',
-                    trailing: Icons.send_outlined,
-                    loading: _busy,
-                    onPressed: _sendEmailReset)
-              else
-                const Text(
-                    'If this e-mail is registered, a reset link has been '
-                    'sent. Open the mail and tap the link to set a new '
-                    'password.',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-            ],
-          ]),
+          child: Form(
+              key: _form,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ...[
+                      const Text(
+                          'We will mail a password reset link. This works if this '
+                          'e-mail was added to your account and verified.',
+                          style: TextStyle(color: AppColors.textSecondary)),
+                      const SizedBox(height: 16),
+                      const Text('Email',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      AppField(
+                          controller: _email,
+                          hint: 'you@example.com',
+                          icon: Icons.email_outlined,
+                          keyboard: TextInputType.emailAddress,
+                          autofillHints: const [AutofillHints.email],
+                          inputFormatters: [
+                            FilteringTextInputFormatter.deny(RegExp(r'\s'))
+                          ],
+                          textInputAction: TextInputAction.done,
+                          validator: AuthValidators.email),
+                      const SizedBox(height: 14),
+                      if (!_emailSent)
+                        PrimaryButton(
+                            label: 'Send reset link',
+                            trailing: Icons.send_outlined,
+                            loading: _busy,
+                            onPressed: _sendEmailReset)
+                      else
+                        const Text(
+                            'If this e-mail is registered, a reset link has been '
+                            'sent. Open the mail and tap the link to set a new '
+                            'password.',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                    ],
+                  ])),
         ),
       );
 }
