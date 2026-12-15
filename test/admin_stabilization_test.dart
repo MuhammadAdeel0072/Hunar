@@ -72,4 +72,10 @@ void main() {
     expect(core, contains('_adminCallsInFlight'));
     expect(core, contains('duplicate tap'));
   });
+  test('direct actions never call undeployed functions first', () {
+    final src = File('lib/features/admin/admin_core.dart').readAsStringSync();
+    expect(src.contains('if (adminDirectActions.contains(fn))'), isTrue);
+    expect(plainCallableError('internal', 'internal'),
+        'Something went wrong. Please try again.');
+  });
 }
