@@ -2,7 +2,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/data/journey_logic.dart' show statusLabel;
 import '../../core/data/support_logic.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 
 /// Phase 9: customers/professionals submit and track support tickets.
 class SupportTicketsScreen extends StatefulWidget {
@@ -57,21 +60,24 @@ class _State extends State<SupportTicketsScreen> {
         DropdownButtonFormField<String>(
           value: _category,
           decoration: const InputDecoration(labelText: 'Category'),
-          items: [for (final c in supportCategories) DropdownMenuItem(value: c, child: Text(c))],
+          items: [for (final c in supportCategories) DropdownMenuItem(value: c, child: Text(statusLabel(c)))],
           onChanged: (v) => setState(() => _category = v ?? 'other'),
         ),
+        const SizedBox(height: AppSpace.md),
         DropdownButtonFormField<String>(
           value: _priority,
           decoration: const InputDecoration(labelText: 'Priority'),
-          items: [for (final p in supportPriorities) DropdownMenuItem(value: p, child: Text(p))],
+          items: [for (final p in supportPriorities) DropdownMenuItem(value: p, child: Text(statusLabel(p)))],
           onChanged: (v) => setState(() => _priority = v ?? 'normal'),
         ),
+        const SizedBox(height: AppSpace.md),
         TextField(controller: _subject, decoration: const InputDecoration(labelText: 'Subject')),
-        TextField(controller: _description, maxLines: 4, decoration: const InputDecoration(labelText: 'Description')),
+        const SizedBox(height: AppSpace.md),
+        TextField(controller: _description, maxLines: 4, decoration: const InputDecoration(labelText: 'Description', alignLabelWithHint: true)),
         const SizedBox(height: 12),
         FilledButton(onPressed: _busy ? null : _submit, child: const Text('Submit ticket')),
         const SizedBox(height: 24),
-        const Text('My tickets', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+        const SectionHeader(title: 'My tickets'),
         if (uid == null)
           const Text('Sign in to see your tickets.')
         else
@@ -79,14 +85,31 @@ class _State extends State<SupportTicketsScreen> {
             stream: FirebaseFirestore.instance.collection('supportTickets').where('userId', isEqualTo: uid).limit(50).snapshots(),
             builder: (context, snap) {
               if (snap.hasError) return const Text('Could not load tickets.');
-              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+              if (!snap.hasData) return const SkeletonList(count: 2, padding: EdgeInsets.zero);
               if (snap.data!.docs.isEmpty) return const Text('No support tickets yet.');
               return Column(children: [
                 for (final d in snap.data!.docs)
-                  Card(child: ListTile(
-                    title: Text('${d.data()['subject'] ?? 'Ticket'}'),
-                    subtitle: Text('${d.data()['status'] ?? 'open'} • ${d.data()['priority'] ?? 'normal'}${(d.data()['reply'] ?? '').toString().isEmpty ? '' : '\nReply: ${d.data()['reply']}'}'),
-                  )),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpace.md),
+                    child: Card(
+                      child: ListTile(
+                        title: Text('${d.data()['subject'] ?? 'Ticket'}',
+                            style: AppType.bodyStrong),
+                        subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(height: AppSpace.sm),
+                              StatusBadge(
+                                  label: statusLabel(d.data()['status'] ?? 'open'),
+                                  tone: statusTone(d.data()['status'] ?? 'open')),
+                              const SizedBox(height: AppSpace.xs),
+                              Text('${statusLabel(d.data()['priority'] ?? 'normal')} priority'),
+                              if ('${d.data()['reply'] ?? ''}'.isNotEmpty)
+                                Text('Reply: ${d.data()['reply']}'),
+                            ]),
+                      ),
+                    ),
+                  ),
               ]);
             },
           ),

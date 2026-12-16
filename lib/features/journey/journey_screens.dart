@@ -16,6 +16,8 @@ import '../../core/data/providers.dart';
 import '../../core/models/models.dart' show RequestDraft;
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat, openChatWithWorker;
@@ -32,6 +34,19 @@ String? get _uid =>
 
 void _snack(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
+
+/// One date style for bookings, e.g. "17 Dec 2026 • 12:50 AM".
+String _dateTimeLabel(DateTime d) {
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+  ];
+  final l = d.toLocal();
+  final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+  final m = l.minute.toString().padLeft(2, '0');
+  return '${l.day} ${months[l.month - 1]} ${l.year} • '
+      '$h:$m ${l.hour >= 12 ? 'PM' : 'AM'}';
+}
 
 Widget _workerHeader({
   required String name,
@@ -70,20 +85,26 @@ Widget _workerHeader({
         Text('$service • $area',
             style: const TextStyle(color: AppColors.textSecondary)),
         const SizedBox(height: 4),
-        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Icon(Icons.star, size: 16, color: AppColors.accent),
-          const SizedBox(width: 3),
-          Text(rating.toStringAsFixed(1),
-              style: const TextStyle(fontWeight: FontWeight.w700)),
-          Text('  ($reviews reviews)',
-              style: const TextStyle(color: AppColors.textSecondary)),
-          const SizedBox(width: 8),
-          Text(available ? 'Available now' : 'Busy',
-              style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color:
-                      available ? AppColors.primary : AppColors.textSecondary)),
-        ]),
+        Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.xs,
+            children: [
+              if (reviews > 0)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.star, size: 16, color: AppColors.accent),
+                  const SizedBox(width: 3),
+                  Text(rating.toStringAsFixed(1),
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(' ($reviews ${reviews == 1 ? 'review' : 'reviews'})',
+                      style: AppType.caption),
+                ])
+              else
+                const Text('No reviews yet', style: AppType.caption),
+              StatusBadge(
+                  label: available ? 'Available now' : 'Busy',
+                  tone: available ? AppTone.success : AppTone.neutral),
+            ]),
       ])),
     ]);
 
@@ -188,15 +209,30 @@ class _WorkerProfileState extends ConsumerState<WorkerProfileScreen> {
             ],
             if (services.isNotEmpty) ...[
               const SizedBox(height: 14),
-              const Text('Services and prices',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              for (final s in services)
-                if (s is Map)
-                  ListTile(
-                    dense: true,
-                    title: Text('${s['name'] ?? ''}'),
-                    trailing: Text(pkr((s['price'] as num?) ?? 0)),
-                  ),
+              const Text('Services and prices', style: AppType.section),
+              const SizedBox(height: AppSpace.sm),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+                  child: Column(children: [
+                    for (final (i, s) in services.whereType<Map>().indexed) ...[
+                      if (i > 0) const Divider(),
+                      Padding(
+                        padding:
+                            const EdgeInsets.symmetric(vertical: AppSpace.md),
+                        child: Row(children: [
+                          Expanded(
+                              child: Text('${s['name'] ?? ''}',
+                                  style: AppType.body)),
+                          const SizedBox(width: AppSpace.md),
+                          Text(pkr((s['price'] as num?) ?? 0),
+                              style: AppType.bodyStrong),
+                        ]),
+                      ),
+                    ],
+                  ]),
+                ),
+              ),
             ],
             if ((m['portfolioUrls'] as List?)?.isNotEmpty == true) ...[
               const SizedBox(height: 14),
@@ -269,8 +305,9 @@ class _WorkerProfileState extends ConsumerState<WorkerProfileScreen> {
                         child: ListTile(
                       leading: Row(mainAxisSize: MainAxisSize.min, children: [
                         const Icon(Icons.star,
-                            size: 15, color: AppColors.accent),
-                        Text(' ${d.data()['rating'] ?? ''}'),
+                            size: 18, color: AppColors.accent),
+                        Text(' ${d.data()['rating'] ?? ''}',
+                            style: AppType.bodyStrong),
                       ]),
                       title: Text(
                           d.data()['customerName'] as String? ?? 'Customer'),
@@ -308,15 +345,14 @@ class _RealProfileActions extends ConsumerWidget {
           return BottomBarButton(
             child: Row(children: [
               FavouriteButton(workerId: workerId),
+              IconButton(
+                  tooltip: 'Chat with $name',
+                  color: AppColors.primary,
+                  onPressed: () =>
+                      openChatWithWorker(context, workerId, otherName: name),
+                  icon: const Icon(Icons.chat_bubble_outline)),
+              const SizedBox(width: AppSpace.sm),
               Expanded(
-                  child: OutlineButtonX(
-                      label: 'Chat',
-                      icon: Icons.chat_bubble_outline,
-                      onPressed: () => openChatWithWorker(context, workerId,
-                          otherName: name))),
-              const SizedBox(width: 10),
-              Expanded(
-                  flex: 2,
                   child: PrimaryButton(
                       label: 'Request this worker',
                       onPressed: () {
@@ -347,71 +383,103 @@ Widget _offerCard({
   VoidCallback? onCounter,
   VoidCallback? onChat,
   VoidCallback? onDecline,
+  bool lowest = false,
 }) =>
-    Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Expanded(
-                child: Row(children: [
-              Flexible(
-                  child: Text(workerName,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 16))),
-            ])),
-            Text(pkr(price),
-                style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 17,
-                    color: AppColors.primary)),
-          ]),
-          if (message != null && message.isNotEmpty)
-            Padding(
-                padding: const EdgeInsets.only(top: 4), child: Text(message)),
-          if (etaMinutes != null)
-            Text('Can arrive in about $etaMinutes minutes',
-                style: const TextStyle(
-                    color: AppColors.textSecondary, fontSize: 12.5)),
-          if (status == 'countered' && counterPrice != null)
-            Text('Your counter-offer: ${pkr(counterPrice)}',
-                style: const TextStyle(
-                    color: AppColors.warning, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          if (status == 'pending' || status == 'countered') ...[
-            Row(children: [
-              if (onChat != null) ...[
-                IconButton.outlined(
-                    onPressed: onChat,
-                    icon: const Icon(Icons.chat_bubble_outline)),
-                const SizedBox(width: 8),
+    Builder(builder: (context) {
+      final large = usesLargeText(context);
+      final priceBlock = Column(
+          crossAxisAlignment:
+              large ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+          children: [
+            Text(pkr(price), style: AppType.price),
+            if (lowest) ...[
+              const SizedBox(height: AppSpace.xs),
+              const StatusBadge(
+                  label: 'Lowest price',
+                  icon: Icons.south,
+                  tone: AppTone.success),
+            ],
+          ]);
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              CircleAvatar(
+                  radius: 20,
+                  backgroundColor: AppColors.tint,
+                  foregroundColor: AppColors.primaryPressed,
+                  child: Text(
+                      workerName.trim().isEmpty
+                          ? '?'
+                          : workerName.trim()[0].toUpperCase(),
+                      style: const TextStyle(fontWeight: FontWeight.w700))),
+              const SizedBox(width: AppSpace.md),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(workerName, style: AppType.bodyStrong),
+                    if (etaMinutes != null)
+                      Text('Can arrive in about $etaMinutes minutes',
+                          style: AppType.caption),
+                    if (large) priceBlock,
+                  ])),
+              if (!large) ...[
+                const SizedBox(width: AppSpace.sm),
+                priceBlock,
               ],
-              if (onCounter != null) ...[
-                Expanded(
-                    child: OutlinedButton(
-                        onPressed: onCounter, child: const Text('Counter'))),
-                const SizedBox(width: 10),
-              ],
-              if (onAccept != null)
-                Expanded(
-                    child: FilledButton(
-                        onPressed: onAccept, child: const Text('Accept'))),
             ]),
-            if (onDecline != null)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                    onPressed: onDecline,
-                    style:
-                        TextButton.styleFrom(foregroundColor: AppColors.danger),
-                    child: const Text('Decline offer')),
+            if (message != null && message.isNotEmpty)
+              Padding(
+                  padding: const EdgeInsets.only(top: AppSpace.sm),
+                  child: Text(message)),
+            if (status == 'countered' && counterPrice != null)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpace.sm),
+                child: StatusBadge(
+                    label: 'Your counter-offer: ${pkr(counterPrice)}',
+                    tone: AppTone.warning),
               ),
-          ] else
-            Text('Status: ${statusLabel(status)}',
-                style: const TextStyle(color: AppColors.textSecondary)),
-        ]),
-      ),
-    );
+            const SizedBox(height: 10),
+            if (status == 'pending' || status == 'countered') ...[
+              ActionRow(children: [
+                if (onCounter != null)
+                  OutlinedButton(
+                      onPressed: onCounter, child: const Text('Counter')),
+                if (onAccept != null)
+                  FilledButton(
+                      onPressed: onAccept, child: const Text('Accept')),
+              ]),
+              if (onChat != null || onDecline != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpace.xs),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child:
+                        Wrap(alignment: WrapAlignment.spaceBetween, children: [
+                      if (onChat != null)
+                        TextButton.icon(
+                            onPressed: onChat,
+                            icon:
+                                const Icon(Icons.chat_bubble_outline, size: 18),
+                            label: const Text('Chat')),
+                      if (onDecline != null)
+                        TextButton(
+                            onPressed: onDecline,
+                            style: TextButton.styleFrom(
+                                foregroundColor: AppColors.dangerText),
+                            child: const Text('Decline offer')),
+                    ]),
+                  ),
+                ),
+            ] else
+              StatusBadge(label: statusLabel(status), tone: statusTone(status)),
+          ]),
+        ),
+      );
+    });
 
 Future<int?> _counterDialog(BuildContext context, {int? initialPrice}) async {
   final ctrl =
@@ -608,9 +676,7 @@ class _OffersState extends State<OffersScreen> {
               onAction: () => setState(() => _retry++),
             );
           }
-          if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
+          if (!snap.hasData) return const SkeletonList();
           // Pending-only: accepted/declined/withdrawn offers are gone
           // for good, and once one offer is accepted the rest of the
           // list disappears with it (v5.1.7).
@@ -676,6 +742,8 @@ class _OffersState extends State<OffersScreen> {
                     etaMinutes: (o['etaMinutes'] as num?)?.toInt(),
                     status: o['status'] as String? ?? 'pending',
                     counterPrice: (o['counterPrice'] as num?)?.toInt(),
+                    // The list is sorted by price, cheapest first.
+                    lowest: isCustomer && i == 0 && docs.length > 1,
                     onChat: () => openChat(
                         context,
                         isCustomer
@@ -1052,27 +1120,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     Map<String, String> details = const {},
     bool busy = false,
   }) {
-    String fmt(DateTime d) {
-      const months = [
-        'Jan',
-        'Feb',
-        'Mar',
-        'Apr',
-        'May',
-        'Jun',
-        'Jul',
-        'Aug',
-        'Sep',
-        'Oct',
-        'Nov',
-        'Dec'
-      ];
-      final l = d.toLocal();
-      final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
-      final m = l.minute.toString().padLeft(2, '0');
-      return '${l.day} ${months[l.month - 1]} ${l.year} • '
-          '$h:$m ${l.hour >= 12 ? 'PM' : 'AM'}';
-    }
+    const fmt = _dateTimeLabel;
 
     Widget infoRow(IconData icon, String label, String value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 7),
@@ -1100,6 +1148,20 @@ class _BookingDetailState extends State<BookingDetailScreen> {
         );
 
     final awaitingWorker = !isCustomer && status == 'awaiting_acceptance';
+    final large = usesLargeText(context);
+    final agreed = Column(
+        crossAxisAlignment:
+            large ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+        children: [
+          if (large) const SizedBox(height: AppSpace.sm),
+          const Text('Agreed price',
+              style: TextStyle(color: Colors.white, fontSize: 12)),
+          Text(pkr(price),
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800)),
+        ]);
     return ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
         children: [
@@ -1138,16 +1200,9 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                           style: TextStyle(
                               color: Colors.white.withValues(alpha: .85),
                               fontSize: 13.5)),
+                      if (large) agreed,
                     ])),
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  const Text('Agreed price',
-                      style: TextStyle(color: Colors.white70, fontSize: 11.5)),
-                  Text(pkr(price),
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800)),
-                ]),
+                if (!large) agreed,
               ]),
               const SizedBox(height: 14),
               Container(
@@ -1159,11 +1214,12 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   const Icon(Icons.circle, size: 8, color: AppColors.primary),
                   const SizedBox(width: 7),
-                  Text(statusLabel(status),
-                      style: const TextStyle(
-                          color: AppColors.primaryPressed,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700)),
+                  Flexible(
+                      child: Text(statusLabel(status),
+                          style: const TextStyle(
+                              color: AppColors.primaryPressed,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700))),
                 ]),
               ),
               if (awaitingWorker) ...[
@@ -1177,117 +1233,72 @@ class _BookingDetailState extends State<BookingDetailScreen> {
               ],
             ]),
           ),
-          const SizedBox(height: 14),
-          Card(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16)),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Column(children: [
-                  if (scheduledAt != null)
-                    infoRow(Icons.calendar_month_outlined, 'Scheduled',
-                        fmt(scheduledAt)),
-                  if (proposedScheduledAt != null)
-                    infoRow(Icons.schedule_outlined, 'Reschedule proposed',
-                        fmt(proposedScheduledAt)),
-                  if (status == 'completed' && completedAt != null)
-                    infoRow(Icons.gavel_outlined, 'Dispute window until',
-                        fmt(disputeDeadline(completedAt)!)),
-                  if (scheduledAt == null &&
-                      proposedScheduledAt == null &&
-                      status != 'completed')
-                    infoRow(Icons.info_outline, 'Status', statusLabel(status)),
-                ]),
-              )),
-          if (details.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Card(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16)),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Order information',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w800, fontSize: 15.5)),
-                        const SizedBox(height: 6),
-                        for (final e in details.entries) ...[
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  SizedBox(
-                                      width: 128,
-                                      child: Text(e.key,
-                                          style: const TextStyle(
-                                              color: AppColors.textSecondary,
-                                              fontSize: 12.5))),
-                                  Expanded(
-                                      child: Text(e.value,
-                                          style: const TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w500))),
-                                ]),
-                          ),
-                          if (e.key != details.keys.last)
-                            const Divider(height: 1),
-                        ],
-                      ]),
-                )),
+          if (BookingProgress.stepOf(status) != null) ...[
+            const SizedBox(height: AppSpace.md),
+            BookingProgress(status: status),
           ],
+          const SizedBox(height: AppSpace.md),
+          Card(
+              child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Column(children: [
+              if (scheduledAt != null)
+                infoRow(Icons.calendar_month_outlined, 'Scheduled',
+                    fmt(scheduledAt)),
+              if (proposedScheduledAt != null)
+                infoRow(Icons.schedule_outlined, 'Reschedule proposed',
+                    fmt(proposedScheduledAt)),
+              if (status == 'completed' && completedAt != null)
+                infoRow(Icons.gavel_outlined, 'Dispute window until',
+                    fmt(disputeDeadline(completedAt)!)),
+              if (scheduledAt == null &&
+                  proposedScheduledAt == null &&
+                  status != 'completed')
+                infoRow(Icons.info_outline, 'Status', statusLabel(status)),
+            ]),
+          )),
           const SizedBox(height: 18),
           if (awaitingWorker) ...[
-            Row(children: [
-              Expanded(
-                  flex: 3,
-                  child: PrimaryButton(
-                      label: 'Accept booking',
-                      loading: busy,
-                      onPressed: busy ? null : () => setStatus('booked'))),
-              const SizedBox(width: 10),
-              Expanded(
-                  flex: 2,
-                  child: SizedBox(
-                      height: 54,
-                      child: OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                              foregroundColor: AppColors.danger,
-                              side: const BorderSide(
-                                  color: AppColors.danger, width: 1.4),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14))),
-                          onPressed: busy
-                              ? null
-                              : () async {
-                                  final ok = await showDialog<bool>(
-                                    context: context,
-                                    builder: (_) => AlertDialog(
-                                      title:
-                                          const Text('Decline this booking?'),
-                                      content: const Text(
-                                          'The customer will be notified and '
-                                          'this booking will close.'),
-                                      actions: [
-                                        TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(context, false),
-                                            child: const Text('Keep booking')),
-                                        FilledButton(
-                                            onPressed: () =>
-                                                Navigator.pop(context, true),
-                                            child:
-                                                const Text('Decline booking')),
-                                      ],
-                                    ),
-                                  );
-                                  if (ok == true) setStatus('declined');
-                                },
-                          child: const Text('Decline',
-                              style: TextStyle(fontWeight: FontWeight.w700))))),
+            ActionRow(children: [
+              PrimaryButton(
+                  label: 'Accept booking',
+                  loading: busy,
+                  onPressed: busy ? null : () => setStatus('booked')),
+              ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 54),
+                  child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.danger,
+                          side: const BorderSide(
+                              color: AppColors.danger, width: 1.4),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14))),
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (_) => AlertDialog(
+                                  title: const Text('Decline this booking?'),
+                                  content: const Text(
+                                      'The customer will be notified and '
+                                      'this booking will close.'),
+                                  actions: [
+                                    TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(context, false),
+                                        child: const Text('Keep booking')),
+                                    FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(context, true),
+                                        child: const Text('Decline booking')),
+                                  ],
+                                ),
+                              );
+                              if (ok == true) setStatus('declined');
+                            },
+                      child: const Text('Decline',
+                          style: TextStyle(fontWeight: FontWeight.w700)))),
             ]),
             const SizedBox(height: 10),
           ],
@@ -1333,26 +1344,19 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 onPressed: onRejectReschedule),
           ],
           const SizedBox(height: 10),
-          Row(children: [
+          ActionRow(children: [
             if (onChat != null)
-              Expanded(
-                  child: OutlineButtonX(
-                      label: 'Chat',
-                      icon: Icons.chat_bubble_outline,
-                      onPressed: onChat)),
-            if (onChat != null &&
-                onProposeReschedule != null &&
-                (status == 'awaiting_acceptance' || status == 'booked') &&
-                proposedScheduledAt == null)
-              const SizedBox(width: 10),
+              OutlineButtonX(
+                  label: 'Chat',
+                  icon: Icons.chat_bubble_outline,
+                  onPressed: onChat),
             if (onProposeReschedule != null &&
                 (status == 'awaiting_acceptance' || status == 'booked') &&
                 proposedScheduledAt == null)
-              Expanded(
-                  child: OutlineButtonX(
-                      label: 'New schedule',
-                      icon: Icons.calendar_month_outlined,
-                      onPressed: onProposeReschedule)),
+              OutlineButtonX(
+                  label: 'New schedule',
+                  icon: Icons.calendar_month_outlined,
+                  onPressed: onProposeReschedule),
           ]),
           if (status == 'awaiting_acceptance' ||
               status == 'booked' ||
@@ -1382,6 +1386,45 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       },
                 icon: const Icon(Icons.cancel_outlined, size: 18),
                 label: const Text('Cancel booking')),
+          ],
+          if (details.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Card(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Order information',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 15.5)),
+                        const SizedBox(height: 6),
+                        for (final e in details.entries) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                      width: 128,
+                                      child: Text(e.key,
+                                          style: const TextStyle(
+                                              color: AppColors.textSecondary,
+                                              fontSize: 12.5))),
+                                  Expanded(
+                                      child: Text(e.value,
+                                          style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w500))),
+                                ]),
+                          ),
+                          if (e.key != details.keys.last)
+                            const Divider(height: 1),
+                        ],
+                      ]),
+                )),
           ],
         ]);
   }
@@ -1471,13 +1514,13 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       if (m['address'] != null && '${m['address']}'.isNotEmpty)
                         'Address': '${m['address']}',
                       if (_scheduledAt != null)
-                        'Scheduled': '${_scheduledAt!.toLocal()}',
+                        'Scheduled': _dateTimeLabel(_scheduledAt!),
                       if (ts(m['createdAt']) != null)
-                        'Booked on': '${ts(m['createdAt'])!.toLocal()}',
+                        'Booked on': _dateTimeLabel(ts(m['createdAt'])!),
                       if (_completedAt != null)
-                        'Completed': '${_completedAt!.toLocal()}',
+                        'Completed': _dateTimeLabel(_completedAt!),
                       if (ts(m['cancelledAt']) != null)
-                        'Cancelled': '${ts(m['cancelledAt'])!.toLocal()}',
+                        'Cancelled': _dateTimeLabel(ts(m['cancelledAt'])!),
                     },
                     onProposeReschedule: _proposeReschedule,
                     onAcceptReschedule: () => _updateBooking({
@@ -1655,19 +1698,21 @@ class _ReviewState extends State<ReviewScreen> {
         appBar: AppBar(
             leading: const AppBackButton(fallback: '/home'),
             title: const Text('Rate your worker')),
-        body: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(children: [
-            const SizedBox(height: 8),
+        body: ListView(
+          padding: const EdgeInsets.all(AppSpace.lg),
+          children: [
+            const SizedBox(height: AppSpace.sm),
             const Text('How was the work?',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 14),
+                textAlign: TextAlign.center, style: AppType.title),
+            const SizedBox(height: AppSpace.lg),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 for (var i = 1; i <= 5; i++)
                   IconButton(
-                    iconSize: 40,
+                    iconSize: 36,
+                    tooltip: '$i ${i == 1 ? 'star' : 'stars'}',
+                    isSelected: i == _rating,
                     onPressed: () => setState(() => _rating = i),
                     icon: Icon(i <= _rating ? Icons.star : Icons.star_border,
                         color: AppColors.accent),
@@ -1682,11 +1727,11 @@ class _ReviewState extends State<ReviewScreen> {
               decoration: const InputDecoration(
                   hintText: 'Write a few words about the work (optional)'),
             ),
-            const Spacer(),
-            PrimaryButton(
-                label: 'Submit review', loading: _busy, onPressed: _submit),
-          ]),
+          ],
         ),
+        bottomNavigationBar: BottomBarButton(
+            child: PrimaryButton(
+                label: 'Submit review', loading: _busy, onPressed: _submit)),
       );
 }
 
@@ -1771,9 +1816,7 @@ class _NotificationsState extends State<NotificationsScreen> {
                     onAction: () => setState(() => _retry++),
                   );
                 }
-                if (!snap.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+                if (!snap.hasData) return const SkeletonList(count: 5);
                 final prefs = {
                   'notifyOffers': LocalProfile.instance.notifyOffers,
                   'notifyChat': LocalProfile.instance.notifyChat,
@@ -1834,10 +1877,26 @@ class _NotificationsState extends State<NotificationsScreen> {
                               }
                             },
                             leading: Icon(
-                                unread
-                                    ? Icons.notifications_active_outlined
-                                    : Icons.notifications_outlined,
-                                color: AppColors.primary),
+                                switch (n['type']) {
+                                  'new_offer' ||
+                                  'offer_countered' ||
+                                  'offer_accepted' =>
+                                    Icons.handshake_outlined,
+                                  'new_request' => Icons.inbox_outlined,
+                                  'booking_update' =>
+                                    Icons.event_available_outlined,
+                                  'chat_message' => Icons.chat_bubble_outline,
+                                  'wallet_update' =>
+                                    Icons.account_balance_wallet_outlined,
+                                  'announcement' => Icons.campaign_outlined,
+                                  'dispute_update' => Icons.gavel_outlined,
+                                  'support_update' =>
+                                    Icons.support_agent_outlined,
+                                  _ => Icons.notifications_outlined,
+                                },
+                                color: unread
+                                    ? AppColors.primary
+                                    : AppColors.textSecondary),
                             title: Text(n['title'] as String? ?? 'Notification',
                                 style: TextStyle(
                                     fontWeight: unread
@@ -1846,7 +1905,9 @@ class _NotificationsState extends State<NotificationsScreen> {
                             subtitle: Text(n['body'] as String? ?? ''),
                             trailing: unread
                                 ? const Icon(Icons.circle,
-                                    size: 10, color: AppColors.primary)
+                                    size: 10,
+                                    color: AppColors.primary,
+                                    semanticLabel: 'Unread')
                                 : null,
                           ),
                         );
@@ -1879,36 +1940,44 @@ class AllCategoriesScreen extends ConsumerWidget {
                 icon: Icons.handyman_outlined,
                 title: 'No services yet',
                 subtitle: 'No service categories have been configured yet.')
-            : GridView.count(
-                crossAxisCount: 3,
-                padding: const EdgeInsets.all(14),
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 0.92,
+            : GridView.extent(
+                maxCrossAxisExtent: 150,
+                padding: AppSpace.page,
+                mainAxisSpacing: AppSpace.md,
+                crossAxisSpacing: AppSpace.md,
+                childAspectRatio:
+                    MediaQuery.textScalerOf(context).scale(1) > 1.3 ? .7 : .92,
                 children: [
                   for (final name in live)
-                    GestureDetector(
-                      onTap: () {
-                        ref.read(selectedCategoryProvider.notifier).state =
-                            name;
-                        context.push('/search');
-                      },
-                      child: Container(
-                        decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: AppColors.border)),
-                        child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(categoryIcon(name),
-                                  size: 34, color: AppColors.primary),
-                              const SizedBox(height: 8),
-                              Text(name,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600)),
-                            ]),
+                    Semantics(
+                      button: true,
+                      child: Card(
+                        child: InkWell(
+                          onTap: () {
+                            ref.read(selectedCategoryProvider.notifier).state =
+                                name;
+                            context.push('/search');
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSpace.sm),
+                            child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(categoryIcon(name),
+                                      size: 32, color: AppColors.primary),
+                                  const SizedBox(height: AppSpace.sm),
+                                  Flexible(
+                                    child: Text(name,
+                                        maxLines: 3,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600)),
+                                  ),
+                                ]),
+                          ),
+                        ),
                       ),
                     ),
                 ],

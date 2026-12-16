@@ -65,7 +65,7 @@ ThemeData buildTheme() {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: Colors.white,
-      hintStyle: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 14.5),
+      hintStyle: const TextStyle(color: AppColors.hint, fontSize: 14.5),
       labelStyle: const TextStyle(
           color: AppColors.textSecondary, fontWeight: FontWeight.w600),
       helperStyle:
@@ -73,7 +73,7 @@ ThemeData buildTheme() {
       errorStyle: const TextStyle(color: AppColors.danger, fontSize: 12.5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       border: inputBorder(AppColors.border),
-      enabledBorder: inputBorder(const Color(0xFFD7DEE6)),
+      enabledBorder: inputBorder(AppColors.borderStrong),
       focusedBorder: inputBorder(AppColors.primary, 2),
       errorBorder: inputBorder(AppColors.danger),
       focusedErrorBorder: inputBorder(AppColors.danger, 2),
@@ -96,7 +96,7 @@ ThemeData buildTheme() {
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
         disabledBackgroundColor: const Color(0xFFC9D6CE),
-        disabledForegroundColor: Colors.white,
+        disabledForegroundColor: AppColors.textSecondary,
         minimumSize: const Size(48, 52),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
@@ -118,7 +118,7 @@ ThemeData buildTheme() {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: AppColors.primaryPressed,
-        minimumSize: const Size(48, 44),
+        minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -135,7 +135,7 @@ ThemeData buildTheme() {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(999),
-        side: const BorderSide(color: Color(0xFFD7DEE6)),
+        side: const BorderSide(color: AppColors.borderStrong),
       ),
       showCheckmark: false,
     ),
@@ -222,7 +222,7 @@ ThemeData buildTheme() {
       thumbColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
             ? Colors.white
-            : const Color(0xFF9CA3AF),
+            : AppColors.hint,
       ),
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
@@ -237,7 +237,7 @@ ThemeData buildTheme() {
         foregroundColor: AppColors.textSecondary,
         selectedBackgroundColor: AppColors.primary,
         selectedForegroundColor: Colors.white,
-        side: const BorderSide(color: Color(0xFFD7DEE6)),
+        side: const BorderSide(color: AppColors.borderStrong),
         textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),

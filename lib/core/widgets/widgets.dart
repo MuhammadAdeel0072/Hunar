@@ -48,9 +48,10 @@ class PrimaryButton extends StatelessWidget {
   final bool loading;
   final Color? color;
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 54,
-        width: double.infinity,
+  Widget build(BuildContext context) => ConstrainedBox(
+        // Grows with large text instead of clipping the label.
+        constraints:
+            const BoxConstraints(minHeight: 54, minWidth: double.infinity),
         child: FilledButton(
           style: FilledButton.styleFrom(
               backgroundColor: color ?? AppColors.primary,
@@ -66,7 +67,8 @@ class PrimaryButton extends StatelessWidget {
               : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                   Flexible(
                       child: Text(label,
-                          maxLines: 1,
+                          maxLines: 2,
+                          textAlign: TextAlign.center,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               fontSize: 15, fontWeight: FontWeight.w600))),
@@ -86,12 +88,14 @@ class OutlineButtonX extends StatelessWidget {
   final VoidCallback? onPressed;
   final IconData? icon;
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 54,
-        width: double.infinity,
+  Widget build(BuildContext context) => ConstrainedBox(
+        // Grows with large text instead of clipping the label.
+        constraints:
+            const BoxConstraints(minHeight: 54, minWidth: double.infinity),
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
               side: const BorderSide(color: AppColors.primary, width: 1.5),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14))),
@@ -103,7 +107,8 @@ class OutlineButtonX extends StatelessWidget {
             ],
             Flexible(
                 child: Text(label,
-                    maxLines: 1,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontSize: 15, fontWeight: FontWeight.w600))),
@@ -127,9 +132,13 @@ class AppField extends StatefulWidget {
       this.inputFormatters,
       this.autofillHints,
       this.textInputAction,
+      this.label,
       this.onChanged});
   final TextEditingController controller;
   final String hint;
+
+  /// Stays visible after typing, unlike [hint].
+  final String? label;
   final IconData? icon;
   final bool password, phone;
   final TextInputType? keyboard;
@@ -164,6 +173,7 @@ class _AppFieldState extends State<AppField> {
                 : TextInputAction.next),
         style: const TextStyle(fontSize: 15, color: AppColors.text),
         decoration: InputDecoration(
+          labelText: widget.label,
           hintText: widget.hint,
           errorMaxLines: 3,
           prefixIcon: widget.phone
@@ -207,21 +217,23 @@ class SelectChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            constraints: const BoxConstraints(minHeight: 44),
-            alignment: Alignment.center,
+            constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
               color: selected ? AppColors.primary : Colors.white,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
-                  color:
-                      selected ? AppColors.primary : const Color(0xFFD1D5DB)),
+                  color: selected ? AppColors.primary : AppColors.borderStrong),
             ),
-            child: Text(label,
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: selected ? Colors.white : const Color(0xFF374151))),
+            // Only as wide as its label, so options share a row.
+            child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? Colors.white : AppColors.text))),
           ),
         ),
       );

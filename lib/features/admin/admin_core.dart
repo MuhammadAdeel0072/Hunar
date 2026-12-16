@@ -23,7 +23,9 @@ import '../../core/data/providers.dart';
 import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart' show WalletBalances, ledgerDocId;
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/states.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/widgets.dart';
 import '../worker/profile_completeness.dart' show missingWorkerFieldsFromDocs;
 
@@ -1287,7 +1289,9 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
         bool showBack = false,
         List<Widget> actions = const []}) =>
     PreferredSize(
-      preferredSize: const Size.fromHeight(92),
+      // Slim bar that still fits two lines at larger text sizes.
+      preferredSize: Size.fromHeight(
+          16 + MediaQuery.textScalerOf(context).scale(48).clamp(48, 96)),
       child: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -1295,19 +1299,15 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
-          boxShadow: [
-            BoxShadow(
-                color: Color(0x2E0A5C35), blurRadius: 14, offset: Offset(0, 6)),
-          ],
         ),
         child: SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(children: [
               if (showBack)
                 IconButton(
+                  tooltip: 'Back',
                   icon: const Icon(Icons.arrow_back, color: Colors.white),
                   onPressed: () {
                     if (context.canPop()) {
@@ -1321,6 +1321,7 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
                 const SizedBox(width: 8),
               Expanded(
                 child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(title,
@@ -1328,18 +1329,15 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 21,
-                              fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 8),
-                      Row(children: [
-                        Flexible(
-                            child: _adminPill(Icons.shield_outlined,
-                                subtitle ?? adminRoleLabel(AdminSession.role))),
-                        const SizedBox(width: 8),
-                        Flexible(
-                            child: _adminPill(
-                                Icons.timer_outlined, 'Session 30 min')),
-                      ]),
+                              fontSize: 19,
+                              height: 1.25,
+                              fontWeight: FontWeight.w800)),
+                      Text(
+                          '${subtitle ?? adminRoleLabel(AdminSession.role)} • 30 min session',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 12, height: 1.3)),
                     ]),
               ),
               ...actions,
@@ -1375,7 +1373,8 @@ class AdminNav extends StatelessWidget {
   const AdminNav({super.key, required this.index});
   final int index;
   @override
-  Widget build(BuildContext context) => NavigationBar(
+  Widget build(BuildContext context) => NavLabelScale(
+          child: NavigationBar(
         selectedIndex: index,
         backgroundColor: Colors.white,
         indicatorColor: AppColors.tint,
@@ -1388,7 +1387,9 @@ class AdminNav extends StatelessWidget {
         ][i]),
         destinations: [
           const NavigationDestination(
-              icon: Icon(Icons.grid_view), label: 'Dashboard'),
+              icon: Icon(Icons.grid_view),
+              selectedIcon: Icon(Icons.grid_view, color: AppColors.primary),
+              label: 'Dashboard'),
           NavigationDestination(
               icon: StreamBuilder<int>(
                   stream: pendingWorkerApprovalsCount(),
@@ -1401,13 +1402,19 @@ class AdminNav extends StatelessWidget {
                   }),
               label: 'Approvals'),
           const NavigationDestination(
-              icon: Icon(Icons.payments_outlined), label: 'Payments'),
+              icon: Icon(Icons.payments_outlined),
+              selectedIcon: Icon(Icons.payments, color: AppColors.primary),
+              label: 'Payments'),
           const NavigationDestination(
-              icon: Icon(Icons.support_agent), label: 'Support'),
+              icon: Icon(Icons.support_agent),
+              selectedIcon: Icon(Icons.support_agent, color: AppColors.primary),
+              label: 'Support'),
           const NavigationDestination(
-              icon: Icon(Icons.more_horiz), label: 'More'),
+              icon: Icon(Icons.more_horiz),
+              selectedIcon: Icon(Icons.more_horiz, color: AppColors.primary),
+              label: 'More'),
         ],
-      );
+      ));
 }
 
 class AdminSectionTitle extends StatelessWidget {
@@ -1669,6 +1676,8 @@ class AdminKpiCard extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
+                  // Also valid outside a fixed-height grid (Analytics).
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(children: [
@@ -1702,7 +1711,7 @@ class AdminKpiCard extends StatelessWidget {
                               ? const Color(0xFFB26A00)
                               : AppColors.textSecondary),
                     ]),
-                    const Spacer(),
+                    const SizedBox(height: 8),
                     Text(value,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1734,7 +1743,7 @@ class AdminBarChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final maxV = bars.fold<num>(1, (m, b) => b.$2 > m ? b.$2 : m);
     return SizedBox(
-      height: height + 46,
+      height: height + 12 + MediaQuery.textScalerOf(context).scale(34),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -1816,37 +1825,21 @@ class AdminStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = status.toLowerCase();
-    final (bg, fg) = switch (s) {
-      'approved' ||
-      'verified' ||
-      'paid' ||
-      'fee waived' ||
-      'completed' ||
-      'active' ||
-      'resolved' =>
-        (AppColors.tint, AppColors.primaryPressed),
-      'pending' ||
-      'unpaid' ||
-      'under_review' ||
-      'open' ||
-      'booked' ||
-      'offered' =>
-        (const Color(0xFFFFF3D6), const Color(0xFF9A6B00)),
-      'rejected' ||
-      'payment rejected' ||
-      'suspended' ||
-      'cancelled' ||
-      'hidden' =>
-        (const Color(0xFFFDECEA), AppColors.danger),
-      _ => (const Color(0xFFEEF2F7), AppColors.textSecondary),
+    // Labels used only in Admin first; stored statuses share one mapping
+    // with the customer and professional screens.
+    final tone = switch (s) {
+      'paid' || 'fee waived' || 'visible' => AppTone.success,
+      'payment rejected' || 'cancelled' || 'hidden' => AppTone.danger,
+      _ => statusTone(s),
     };
+    final (bg, fg) = (tone.background, tone.foreground);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration:
           BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
       child: Text(statusLabel(status),
           style:
-              TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
+              TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
     );
   }
 }

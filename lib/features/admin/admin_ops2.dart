@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/data/providers.dart' show adminClaimsProvider;
 
+import '../../core/data/journey_logic.dart' show statusLabel;
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
@@ -68,9 +71,10 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
               Icon(i <= rating ? Icons.star : Icons.star_border,
                   size: 17, color: AppColors.accent),
             const SizedBox(width: 8),
-            Text(fmtAdminDate(m['createdAt']),
-                style: const TextStyle(
-                    fontSize: 12, color: AppColors.textSecondary)),
+            Expanded(
+                child: Text(fmtAdminDate(m['createdAt']),
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.textSecondary))),
           ]),
           const SizedBox(height: 6),
           Text(adminStr(m, 'text')),
@@ -82,11 +86,11 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
                     icon: const Icon(Icons.visibility_outlined, size: 18),
                     label: const Text('Unhide'),
                     onPressed: () => _setHidden(m, false))
-                : OutlinedButton.icon(
+                : TextButton.icon(
                     icon: const Icon(Icons.visibility_off_outlined, size: 18),
                     label: const Text('Hide review'),
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.danger),
+                    style: TextButton.styleFrom(
+                        foregroundColor: AppColors.dangerText),
                     onPressed: () => _setHidden(m, true)),
           ),
         ]),
@@ -132,9 +136,7 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.rate_review_outlined,
@@ -233,9 +235,7 @@ class _AdminReportsState extends State<AdminReportsScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.flag_outlined,
@@ -325,9 +325,7 @@ class _AdminReportedChatsState extends State<AdminReportedChatsScreen> {
                         textAlign: TextAlign.center),
                   ));
                 }
-                if (!snap.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+                if (!snap.hasData) return const SkeletonList();
                 final docs = snap.data!.docs;
                 if (docs.isEmpty) {
                   return const Center(
@@ -378,9 +376,7 @@ class _AdminReportedChatsState extends State<AdminReportedChatsScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.forum_outlined,
@@ -490,7 +486,8 @@ class AdminAccountsScreen extends ConsumerWidget {
                                     TextStyle(color: AppColors.textSecondary))
                           else
                             Wrap(spacing: 6, runSpacing: 6, children: [
-                              for (final m in modules) Chip(label: Text(m)),
+                              for (final m in modules)
+                                Chip(label: Text(statusLabel(m))),
                             ]),
                           const SizedBox(height: 10),
                           OutlinedButton.icon(
@@ -575,7 +572,7 @@ class _AdminAuditState extends State<AdminAuditScreen> {
               child: ListTile(
                 leading: const Icon(Icons.history_outlined,
                     color: AppColors.primary),
-                title: Text(adminStr(m, 'action', 'action'),
+                title: Text(statusLabel(adminStr(m, 'action', 'action')),
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text([
                   adminStr(m, 'actorEmail', adminStr(m, 'actorId')),
@@ -610,9 +607,7 @@ class _AdminAuditState extends State<AdminAuditScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.history_outlined,
@@ -747,11 +742,14 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
   Widget _numField(TextEditingController c, String label, IconData icon) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: AppField(
-            controller: c,
-            hint: label,
-            icon: icon,
-            keyboard: TextInputType.number),
+        child: LabeledField(
+          label: label,
+          child: AppField(
+              controller: c,
+              hint: 'Enter a number',
+              icon: icon,
+              keyboard: TextInputType.number),
+        ),
       );
 
   @override
@@ -775,11 +773,14 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
                               Icons.radar_outlined),
                           _numField(_expiry, 'Request expiry (minutes, legacy)',
                               Icons.timer_outlined),
-                          AppField(
-                              controller: _bidPresets,
-                              hint:
-                                  'Bid duration presets (hours, comma separated)',
-                              icon: Icons.gavel_outlined),
+                          LabeledField(
+                            label:
+                                'Bid duration presets (hours, comma separated)',
+                            child: AppField(
+                                controller: _bidPresets,
+                                hint: 'For example: 6, 12, 24',
+                                icon: Icons.gavel_outlined),
+                          ),
                           const SizedBox(height: 12),
                           _numField(_bidDefault, 'Default bid duration (hours)',
                               Icons.hourglass_bottom_outlined),
@@ -793,10 +794,13 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
                               _otpCooldown,
                               'OTP resend cooldown (seconds)',
                               Icons.hourglass_bottom_outlined),
-                          AppField(
-                              controller: _minVersion,
-                              hint: 'Minimum app version (force update)',
-                              icon: Icons.system_update_outlined),
+                          LabeledField(
+                            label: 'Minimum app version (force update)',
+                            child: AppField(
+                                controller: _minVersion,
+                                hint: 'For example: 5.1.2',
+                                icon: Icons.system_update_outlined),
+                          ),
                           const SizedBox(height: 8),
                           Card(
                             child: SwitchListTile(
@@ -995,7 +999,8 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
   Widget build(BuildContext context) => AdminGate(
         module: 'bookings',
         builder: (context) => Scaffold(
-          appBar: AppBar(title: const Text('Disputes')),
+          appBar: adminBar(context, 'Disputes', showBack: true),
+          bottomNavigationBar: const AdminNav(index: 4),
           body: !adminBackendReady
               ? AdminBackendUnavailable(onRetry: () => setState(() => _retry++))
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -1013,8 +1018,7 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData)
-                      return const Center(child: CircularProgressIndicator());
+                    if (!snap.hasData) return const SkeletonList();
                     final docs = snap.data!.docs;
                     if (docs.isEmpty) {
                       return const FriendlyEmpty(
@@ -1030,22 +1034,56 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                         },
                         child: ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
+                            padding: AppSpace.page,
                             children: [
                               for (final d in docs)
-                                Card(
-                                    child: ListTile(
-                                  title: Text(
-                                      'Booking ${d.data()['bookingId']} — ${d.data()['status']}'),
-                                  subtitle: Text(
-                                      '${d.data()['reason']}\nCommission: ${d.data()['commissionState'] ?? 'deducted_frozen'}'
-                                      '${d.data()['decision'] != null ? '\nDecision: ${d.data()['decision']} — ${d.data()['decisionReason']}' : ''}'),
-                                  isThreeLine: true,
-                                  trailing: d.data()['status'] == 'open'
-                                      ? FilledButton(
-                                          onPressed: () => _decide(context, d),
-                                          child: const Text('Decide'))
-                                      : null,
-                                )),
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                      bottom: AppSpace.md),
+                                  child: Card(
+                                    child: Padding(
+                                      padding:
+                                          const EdgeInsets.all(AppSpace.lg),
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(children: [
+                                              Expanded(
+                                                  child: Text(
+                                                      'Booking ${d.data()['bookingId']}',
+                                                      style:
+                                                          AppType.bodyStrong)),
+                                              const SizedBox(
+                                                  width: AppSpace.sm),
+                                              AdminStatusChip(
+                                                  '${d.data()['status']}'),
+                                            ]),
+                                            const SizedBox(height: AppSpace.sm),
+                                            Text('${d.data()['reason']}',
+                                                style: AppType.body),
+                                            const SizedBox(height: AppSpace.xs),
+                                            Text(
+                                                'Commission: ${statusLabel(d.data()['commissionState'] ?? 'deducted_frozen')}'
+                                                '${d.data()['decision'] != null ? '\nDecision: ${statusLabel(d.data()['decision'])} — ${d.data()['decisionReason']}' : ''}',
+                                                style: AppType.caption),
+                                            if (d.data()['status'] ==
+                                                'open') ...[
+                                              const SizedBox(
+                                                  height: AppSpace.md),
+                                              SizedBox(
+                                                width: double.infinity,
+                                                child: FilledButton(
+                                                    onPressed: () =>
+                                                        _decide(context, d),
+                                                    child: const Text(
+                                                        'Review and decide')),
+                                              ),
+                                            ],
+                                          ]),
+                                    ),
+                                  ),
+                                ),
                             ]));
                   },
                 ),

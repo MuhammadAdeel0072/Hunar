@@ -44,11 +44,11 @@ class InfoBanner extends StatelessWidget {
         margin: margin,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-            color: const Color(0xFFFFF8E6),
+            color: AppColors.warningTint,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: const Color(0xFFE8C877))),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 20, color: const Color(0xFF9A6B00)),
+          Icon(icon, size: 20, color: AppColors.warningText),
           const SizedBox(width: 10),
           Expanded(
             child: Text(message,
