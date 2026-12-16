@@ -64,8 +64,127 @@ service cloud.firestore {
         && exists(/databases/$(db)/documents/workers/$(request.auth.uid))
         && get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.status == 'approved';
     }
+    // Stage 3 P1 suspension: users/{uid}.status is the account
+    // switch (admin suspend writes it, plus workers.status for an
+    // approved worker). A missing profile (admin-only account /
+    // legacy) is not treated as suspended; an explicit suspended
+    // or deleted status blocks every new marketplace/financial
+    // write below. Exit paths (cancel, withdraw, dispute, support,
+    // report, account deletion) stay open so suspension can never
+    // trap money or block an appeal. Auth sign-in itself cannot be
+    // disabled from rules on Spark (needs Admin SDK/Functions).
+    function accountActive(uid) {
+      return !exists(/databases/$(db)/documents/users/$(uid))
+        || !(get(/databases/$(db)/documents/users/$(uid)).data
+               .get('status', 'active') in ['suspended', 'deleted']);
+    }
+    function notSuspended() {
+      return signedIn() && accountActive(request.auth.uid);
+    }
     function unchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+    // ---- Stage 2 P0 money binding (Spark, no trusted server) ----
+    // Commission is never client-chosen: bps comes from
+    // settings/system (default 500 = 5% when the doc/field is
+    // absent, matching wallet_logic.dart) and paisa must be the
+    // exact half-up formula for the agreed price. The inequality
+    // form avoids division: c = floor((price*bps + 50) / 100)
+    // iff 100c-50 <= price*bps < 100c+50.
+    function settingsBps() {
+      return exists(/databases/$(db)/documents/settings/system)
+        ? get(/databases/$(db)/documents/settings/system).data.get('commissionBps', 500)
+        : 500;
+    }
+    function commissionFormulaOk(price, bps, paisa) {
+      return price is int && price > 0 && price <= 100000000
+        && bps is int && bps >= 0 && bps <= 5000
+        && paisa is int && paisa >= 0
+        && 100 * paisa - 50 <= price * bps
+        && price * bps < 100 * paisa + 50;
+    }
+    function bookingCommissionOk(d) {
+      return commissionFormulaOk(d.get('agreedPrice', 0),
+        d.get('commissionBps', -1), d.get('commissionPaisa', -1));
+    }
+    // Registration fee from settings/fees (PKR, default 500).
+    function feeSettingPaisa() {
+      return (exists(/databases/$(db)/documents/settings/fees)
+        ? get(/databases/$(db)/documents/settings/fees).data.get('registrationFee', 500)
+        : 500) * 100;
+    }
+    function feeSettingOk() {
+      return feeSettingPaisa() is int
+        && feeSettingPaisa() > 0 && feeSettingPaisa() <= 10000000;
+    }
+    function walletBeforeAvail(uid) {
+      return exists(/databases/$(db)/documents/wallets/$(uid))
+        ? get(/databases/$(db)/documents/wallets/$(uid)).data.get('availablePaisa', 0)
+        : 0;
+    }
+    function walletBeforeReserved(uid) {
+      return exists(/databases/$(db)/documents/wallets/$(uid))
+        ? get(/databases/$(db)/documents/wallets/$(uid)).data.get('reservedPaisa', 0)
+        : 0;
+    }
+    // The wallet document after this write must be exactly the
+    // bound operation: same worker, lastOp/lastOpRef naming the
+    // booking/funding operation, and balances moved by exactly
+    // the stated deltas from their pre-write values. A wallet
+    // write without its booking/ledger companions in the same
+    // transaction/batch therefore fails, and vice versa.
+    function walletAfterOk(uid, op, refId, availDelta, reservedDelta) {
+      return existsAfter(/databases/$(db)/documents/wallets/$(uid))
+        && getAfter(/databases/$(db)/documents/wallets/$(uid)).data.get('workerId', '') == uid
+        && getAfter(/databases/$(db)/documents/wallets/$(uid)).data.get('lastOp', '') == op
+        && getAfter(/databases/$(db)/documents/wallets/$(uid)).data.get('lastOpRef', '') == refId
+        && getAfter(/databases/$(db)/documents/wallets/$(uid)).data.get('currency', '') == 'PKR'
+        && getAfter(/databases/$(db)/documents/wallets/$(uid)).data.get('availablePaisa', 0)
+             == walletBeforeAvail(uid) + availDelta
+        && getAfter(/databases/$(db)/documents/wallets/$(uid)).data.get('reservedPaisa', 0)
+             == walletBeforeReserved(uid) + reservedDelta;
+    }
+    function ledgerAfterOk(ledgerId, opType, workerId, amount, refId) {
+      return existsAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId))
+        && getAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId)).data.get('type', '') == opType
+        && getAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId)).data.get('workerId', '') == workerId
+        && getAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId)).data.get('amountPaisa', -1) == amount
+        && getAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId)).data.get('reference', '') == refId
+        && getAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId)).data.get('actorId', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId)).data.get('status', '') == 'completed'
+        && getAfter(/databases/$(db)/documents/walletTransactions/$(ledgerId)).data.get('currency', '') == 'PKR';
+    }
+    // Deterministic in-transaction audit record for admin money /
+    // decision actions. createdAt == request.time means a
+    // pre-existing audit document cannot satisfy a later action.
+    function auditAfterOk(auditId, action, workerId, amount, refId) {
+      return existsAfter(/databases/$(db)/documents/auditLog/$(auditId))
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('action', '') == action
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('actorId', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('workerId', '') == workerId
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('amountPaisa', -1) == amount
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('reference', '') == refId
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('createdAt', null) == request.time;
+    }
+    function auditAfterActorOk(auditId, action, workerId, refId) {
+      return existsAfter(/databases/$(db)/documents/auditLog/$(auditId))
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('action', '') == action
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('actorId', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('workerId', '') == workerId
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('reference', '') == refId
+        && getAfter(/databases/$(db)/documents/auditLog/$(auditId)).data.get('createdAt', null) == request.time;
+    }
+    function bookingAfterExists(bookingId) {
+      return existsAfter(/databases/$(db)/documents/bookings/$(bookingId));
+    }
+    function bookingAfterData(bookingId) {
+      return getAfter(/databases/$(db)/documents/bookings/$(bookingId)).data;
+    }
+    function disputeAfterExists(disputeId) {
+      return existsAfter(/databases/$(db)/documents/disputes/$(disputeId));
+    }
+    function disputeAfterData(disputeId) {
+      return getAfter(/databases/$(db)/documents/disputes/$(disputeId)).data;
     }
     // Synced profile photo (v5.1.11): a capped base64 JPEG data URI
     // stored in the document itself (no Storage/Blaze needed), or ''
@@ -112,7 +231,7 @@ service cloud.firestore {
         && request.resource.data.get('online', null) is bool
         && request.resource.data.get('lastSeen', null) == request.time
         && request.resource.data.get('updatedAt', null) == request.time;
-      allow delete: if false;
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     match /users/{uid} {
@@ -167,7 +286,20 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'statusReason', 'statusUpdatedAt'])
         && request.resource.data.get('status', '') in ['active', 'suspended'];
-      allow delete: if false; // account deletion is a server-side flow (FR-AUTH-09)
+      // Account deletion (Stage 3, Spark client flow): the owner
+      // first flips ONLY status to 'deleted' (this alone blocks
+      // every marketplace write via notSuspended()), then deletes
+      // the document. Order in the client: worker deactivation,
+      // device tokens, this status flip, doc deletes, Auth delete
+      // last — a failure midway leaves a non-discoverable,
+      // non-writing account, never a live approved worker.
+      allow update: if signedIn() && request.auth.uid == uid
+        && resource.data.get('status', 'active') != 'deleted'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'statusUpdatedAt'])
+        && request.resource.data.get('status', '') == 'deleted';
+      allow delete: if signedIn() && request.auth.uid == uid
+        && resource.data.get('status', '') == 'deleted';
     }
 
     // Public listing only after approval (SRS FR-WRK-05). Note: rules cannot
@@ -185,6 +317,8 @@ service cloud.firestore {
         && request.resource.data.get('available', false) == false
         && request.resource.data.get('ratingAvg', 0) == 0
         && request.resource.data.get('reviewCount', 0) == 0
+        && request.resource.data.get('ratingSum', 0) == 0
+        && !('lastReviewId' in request.resource.data)
         && request.resource.data.get('verifiedId', false) == false
         && request.resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'pending']
         && photoDataOk(request.resource.data)
@@ -197,7 +331,8 @@ service cloud.firestore {
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
         && workerCategoriesOk(request.resource.data)
-        && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
+        && unchanged(['status', 'ratingAvg', 'reviewCount', 'ratingSum',
+                      'lastReviewId', 'lastReviewBookingId', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt',
                       'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
         && (request.resource.data.get('available', false) == false
@@ -213,7 +348,8 @@ service cloud.firestore {
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
         && workerCategoriesOk(request.resource.data)
-        && unchanged(['ratingAvg', 'reviewCount', 'verifiedId',
+        && unchanged(['ratingAvg', 'reviewCount', 'ratingSum',
+                      'lastReviewId', 'lastReviewBookingId', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'createdAt'])
         && ((resource.data.status in ['draft', 'rejected']
               && request.resource.data.status == 'under_review'
@@ -228,7 +364,8 @@ service cloud.firestore {
       allow update: if signedIn() && request.auth.uid == uid
         && photoDataOk(request.resource.data)
         && workerCategoriesOk(request.resource.data)
-        && unchanged(['status', 'ratingAvg', 'reviewCount', 'verifiedId',
+        && unchanged(['status', 'ratingAvg', 'reviewCount', 'ratingSum',
+                      'lastReviewId', 'lastReviewBookingId', 'verifiedId',
                       'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
         && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
         && request.resource.data.get('feeStatus', '') == 'pending';
@@ -242,6 +379,7 @@ service cloud.firestore {
       // the override. feeStatus itself cannot move here, so an
       // override can never fake a paid fee.
       allow update: if hasModule('approvals')
+        && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'approvedAt', 'rejectReason', 'updatedAt',
                        'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
@@ -253,16 +391,18 @@ service cloud.firestore {
               && request.resource.data.get('feeStatusAtApproval', '')
                    == resource.data.get('feeStatus', 'unpaid')
               && request.resource.data.get('approvedBy', '')
-                   == request.auth.uid)
+                   == request.auth.uid
+              && auditAfterActorOk('approveWorker_' + uid, 'approveWorker', uid, uid)
             || (resource.data.status in ['under_review', 'pending', 'draft']
               && request.resource.data.status == 'rejected'
               && request.resource.data.get('rejectReason', '') is string
-              && request.resource.data.get('rejectReason', '').size() > 0));
+              && request.resource.data.get('rejectReason', '').size() > 0)));
       // Admin fee verification (payments module): feeStatus moves,
       // and a verified fee queues a draft/rejected profile for
       // approval review — never demoting an approved worker. This
       // mirrors verifyPayment/rejectPayment exactly.
       allow update: if hasModule('payments')
+        && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['feeStatus', 'status', 'updatedAt'])
         && ((request.resource.data.get('feeStatus', '') == 'verified'
@@ -278,6 +418,7 @@ service cloud.firestore {
       // restores approval but not availability (worker switches it
       // back on). Mirrors adminSetUserStatus.
       allow update: if hasModule('approvals')
+        && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'available', 'suspendedFrom', 'updatedAt'])
         && ((resource.data.status == 'approved'
@@ -285,7 +426,61 @@ service cloud.firestore {
               && request.resource.data.get('available', true) == false)
             || (resource.data.status == 'suspended'
               && request.resource.data.status == 'approved'));
-      allow delete: if false;
+      // Rating aggregate (Stage 4): the booking's customer moves
+      // ONLY the aggregate fields, and only in the same transaction
+      // that creates the deterministic review document and flips
+      // bookings/{id}.reviewed. The delta is bound exactly:
+      // reviewCount +1, ratingSum += that review's rating (legacy
+      // docs without ratingSum derive it as ratingAvg*reviewCount,
+      // the same derivation the client uses), ratingAvg consistent
+      // with sum/count within one-decimal rounding. A second review
+      // for the same booking cannot exist (deterministic id +
+      // reviewed flag), so the aggregate counts each booking once.
+      allow update: if signedIn() && notSuspended()
+        && request.auth.uid != uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['ratingAvg', 'reviewCount', 'ratingSum',
+                       'lastReviewId', 'lastReviewBookingId'])
+        && request.resource.data.get('lastReviewId', '')
+             == 'review_' + request.resource.data.get('lastReviewBookingId', '')
+        && existsAfter(/databases/$(db)/documents/reviews/$(request.resource.data.lastReviewId))
+        && !exists(/databases/$(db)/documents/reviews/$(request.resource.data.lastReviewId))
+        && getAfter(/databases/$(db)/documents/reviews/$(request.resource.data.lastReviewId)).data.get('workerId', '') == uid
+        && getAfter(/databases/$(db)/documents/reviews/$(request.resource.data.lastReviewId)).data.get('customerId', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/reviews/$(request.resource.data.lastReviewId)).data.get('bookingId', '')
+             == request.resource.data.lastReviewBookingId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastReviewBookingId)).data.customerId == request.auth.uid
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastReviewBookingId)).data.workerId == uid
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastReviewBookingId)).data.status == 'completed'
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastReviewBookingId)).data.get('reviewed', false) != true
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastReviewBookingId)).data.get('reviewed', false) == true
+        && request.resource.data.reviewCount
+             == resource.data.get('reviewCount', 0) + 1
+        && request.resource.data.ratingSum
+             == resource.data.get('ratingSum',
+                  resource.data.get('ratingAvg', 0)
+                    * resource.data.get('reviewCount', 0))
+                + getAfter(/databases/$(db)/documents/reviews/$(request.resource.data.lastReviewId)).data.rating
+        && request.resource.data.ratingAvg >= 1
+        && request.resource.data.ratingAvg <= 5
+        && request.resource.data.ratingAvg * request.resource.data.reviewCount
+             >= request.resource.data.ratingSum
+                - 0.051 * request.resource.data.reviewCount
+        && request.resource.data.ratingAvg * request.resource.data.reviewCount
+             <= request.resource.data.ratingSum
+                + 0.051 * request.resource.data.reviewCount;
+      // Account deletion: owner may move ONLY to 'deleted' +
+      // available=false (leaves public search at once; read rule
+      // above already hides non-approved workers), then delete
+      // the document once deleted. No other self status move.
+      allow update: if signedIn() && request.auth.uid == uid
+        && resource.data.status != 'deleted'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'available', 'updatedAt'])
+        && request.resource.data.status == 'deleted'
+        && request.resource.data.get('available', true) == false;
+      allow delete: if signedIn() && request.auth.uid == uid
+        && resource.data.status == 'deleted';
     }
 
     match /categories/{id} {
@@ -310,9 +505,13 @@ service cloud.firestore {
       allow create, update: if (isSuper() || hasModule('settings'))
         && request.resource.data.keys().size() <= 30
         && (!('commissionBps' in request.resource.data)
-            || (request.resource.data.commissionBps is number
+            || (request.resource.data.commissionBps is int
                 && request.resource.data.commissionBps >= 0
-                && request.resource.data.commissionBps <= 5000));
+                && request.resource.data.commissionBps <= 5000))
+        && (!('registrationFee' in request.resource.data)
+            || (request.resource.data.registrationFee is int
+                && request.resource.data.registrationFee >= 0
+                && request.resource.data.registrationFee <= 100000));
       allow delete: if false;
     }
     // App branding (v5.1.7 logo, v5.1.9 app name):
@@ -384,7 +583,7 @@ service cloud.firestore {
       // and writes it at create. The customer is choosing who may
       // read their own request, so this cannot expose anyone else's
       // data; the list is capped and the count must match it.
-      allow create: if notMaintenance() && contactVerified()
+      allow create: if notMaintenance() && contactVerified() && notSuspended()
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.status == 'open'
         && request.resource.data.get('offerCount', 0) == 0
@@ -425,7 +624,7 @@ service cloud.firestore {
              .hasOnly(['status', 'cancelReason', 'cancelledAt']);
       // Customer accepts an offer: request becomes booked (batch with the
       // booking create + offer accept below).
-      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+      allow update: if signedIn() && notSuspended() && resource.data.customerId == request.auth.uid
         && resource.data.status in ['open', 'offered']
         && request.resource.data.status == 'booked'
         && resource.data.get('expiresAt', request.time) > request.time
@@ -433,7 +632,7 @@ service cloud.firestore {
              .hasOnly(['status', 'bookingId', 'assignedWorkerId']);
       // Phase 5: customer edits before winner selection, while open
       // and unexpired (FR-REQ-005). Category/location/assignment frozen.
-      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+      allow update: if signedIn() && notSuspended() && resource.data.customerId == request.auth.uid
         && resource.data.status in ['open', 'offered']
         && resource.data.get('expiresAt', request.time) > request.time
         && request.resource.data.status == resource.data.status
@@ -443,7 +642,7 @@ service cloud.firestore {
         && request.resource.data.get('description', '').size() >= 5
         && request.resource.data.get('proposedPrice', 0) > 0;
       // Phase 5: exactly one +24h extension (FR-BID-010/BR-009).
-      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+      allow update: if signedIn() && notSuspended() && resource.data.customerId == request.auth.uid
         && resource.data.status in ['open', 'offered']
         && resource.data.get('extensionUsed', false) == false
         && resource.data.get('expiresAt', request.time) > request.time
@@ -455,7 +654,7 @@ service cloud.firestore {
       // While waiting, the customer may ADD newly-available workers
       // to the notified list (never remove anyone, never edit the
       // request itself).
-      allow update: if signedIn() && resource.data.customerId == request.auth.uid
+      allow update: if signedIn() && notSuspended() && resource.data.customerId == request.auth.uid
         && resource.data.status == 'open'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['notifiedWorkerIds', 'notifiedCount'])
@@ -469,7 +668,7 @@ service cloud.firestore {
       // notified list (approved/available after posting): may add
       // ONLY themselves, count moves by exactly one. Without this
       // a legit worker is permanently blocked from offering.
-      allow update: if isApprovedWorker() && contactVerified()
+      allow update: if isApprovedWorker() && contactVerified() && notSuspended()
         && resource.data.status == 'open'
         && resource.data.get('expiresAt', request.time) > request.time
         && resource.data.customerId != request.auth.uid
@@ -489,7 +688,7 @@ service cloud.firestore {
             || resource.data.category
               in get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('categories', []));
       // Approved worker sends an offer: only the counter may move, by one.
-      allow update: if isApprovedWorker()
+      allow update: if isApprovedWorker() && notSuspended()
         && resource.data.status == 'open'
         && resource.data.get('expiresAt', request.time) > request.time
         && request.resource.data.diff(resource.data).affectedKeys()
@@ -498,26 +697,15 @@ service cloud.firestore {
       allow delete: if false;
 
       match /offers/{oid} {
-        // Offers are visible to the requesting customer, the offering worker
-        // and bookings admins — not to every signed-in user.
+        // Legacy subcollection offers: no client writes these any
+        // more (the app uses top-level /offers). Writes are
+        // disabled outright so the weaker legacy shape cannot be
+        // used to plant or tamper with an offer; reads stay
+        // participant/admin-only for historical documents.
         allow read: if signedIn() && (resource.data.workerId == request.auth.uid
           || get(/databases/$(db)/documents/requests/$(id)).data.customerId == request.auth.uid
           || hasModule('bookings'));
-        // Only an approved worker may offer, and only on an open request.
-        allow create: if notMaintenance() && contactVerified()
-          && request.resource.data.workerId == request.auth.uid
-          && request.resource.data.get('status', 'active') == 'active'
-          && request.resource.data.get('price', 0) is number
-          && request.resource.data.get('price', 0) > 0
-          && request.resource.data.get('price', 0) <= 100000000
-          && request.resource.data.keys().size() <= 15
-          && get(/databases/$(db)/documents/requests/$(id)).data.status == 'open'
-          && get(/databases/$(db)/documents/requests/$(id)).data.customerId != request.auth.uid
-          && get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.status == 'approved';
-        allow update: if signedIn() && resource.data.workerId == request.auth.uid
-          && unchanged(['workerId', 'createdAt'])
-          && request.resource.data.get('status', 'active') in ['active', 'withdrawn'];
-        allow delete: if false;
+        allow create, update, delete: if false;
       }
     }
 
@@ -533,16 +721,28 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid
         || get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
         || hasModule('bookings'));
-      allow create: if notMaintenance() && contactVerified() && isApprovedWorker()
+      // Create: exact shape, no counter fields can be planted.
+      allow create: if notMaintenance() && contactVerified() && isApprovedWorker() && notSuspended()
+        && request.resource.data.keys().hasOnly([
+             'requestId', 'workerId', 'workerName', 'category', 'price',
+             'etaMinutes', 'message', 'status', 'createdAt'])
         && request.resource.data.workerId == request.auth.uid
         && id == request.resource.data.requestId + '_' + request.auth.uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.price is number
+        && request.resource.data.price is int
         && request.resource.data.price > 0
         && request.resource.data.price <= 100000000
-        && request.resource.data.keys().size() <= 20
+        && request.resource.data.get('workerName', '') is string
+        && request.resource.data.get('workerName', '').size() <= 80
+        && request.resource.data.get('category', '')
+             == get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.category
+        && (request.resource.data.get('etaMinutes', null) == null
+            || (request.resource.data.etaMinutes is int
+                && request.resource.data.etaMinutes >= 1
+                && request.resource.data.etaMinutes <= 10080))
         && request.resource.data.get('message', '') is string
         && request.resource.data.get('message', '').size() <= 1000
+        && request.resource.data.get('createdAt', null) == request.time
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status == 'open'
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('expiresAt', request.time) > request.time
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId != request.auth.uid
@@ -551,18 +751,134 @@ service cloud.firestore {
               == get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.category
             || get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.category
               in get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('categories', []));
-      // Worker withdraws/re-prices own offer; customer counters or accepts.
+      // Worker accepts the customer's counter: price moves to the
+      // counter price in the same write, status back to pending.
+      // This is the ONLY write that may set counterAccepted true.
+      allow update: if signedIn() && notSuspended()
+        && resource.data.workerId == request.auth.uid
+        && resource.data.status == 'countered'
+        && resource.data.get('counterPrice', 0) is int
+        && resource.data.get('counterPrice', 0) > 0
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['price', 'counterAccepted', 'status'])
+        && request.resource.data.price == resource.data.counterPrice
+        && request.resource.data.get('counterAccepted', false) == true
+        && request.resource.data.status == 'pending'
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.status in ['open', 'offered']
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.get('expiresAt', request.time) > request.time;
+      // Worker rejects the counter: counter cleared, own price kept.
       allow update: if signedIn()
-        && unchanged(['requestId', 'workerId', 'createdAt'])
-        && ((resource.data.workerId == request.auth.uid
-              && request.resource.data.status in ['pending', 'withdrawn'])
-            || (get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
-              && resource.data.status in ['pending', 'countered']
-              && request.resource.data.status
-                   in ['countered', 'accepted', 'declined',
-                       'not_selected', 'cancelled']
-              && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasOnly(['status', 'counterPrice'])));
+        && resource.data.workerId == request.auth.uid
+        && resource.data.status == 'countered'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['counterPrice', 'counterAccepted', 'status'])
+        && request.resource.data.get('counterPrice', null) == null
+        && request.resource.data.get('counterAccepted', true) == false
+        && request.resource.data.status == 'pending';
+      // Worker edits own bid / re-offers after withdraw, decline,
+      // not-selected or cancel: counter state MUST be cleared, the
+      // request must still be open, unexpired, notified and
+      // category-matching (same gates as create). An accepted
+      // offer can never be edited: 'accepted' is not a from-state.
+      allow update: if notMaintenance() && contactVerified() && isApprovedWorker() && notSuspended()
+        && resource.data.workerId == request.auth.uid
+        && resource.data.status in ['pending', 'countered', 'withdrawn',
+                                    'declined', 'not_selected', 'cancelled']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['workerName', 'category', 'price', 'etaMinutes',
+                       'message', 'counterPrice', 'counterAccepted', 'status'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.price is int
+        && request.resource.data.price > 0
+        && request.resource.data.price <= 100000000
+        && request.resource.data.get('counterPrice', null) == null
+        && request.resource.data.get('counterAccepted', true) == false
+        && (!('workerName' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.get('workerName', '') is string
+                && request.resource.data.get('workerName', '').size() <= 80))
+        && (request.resource.data.get('category', '') == resource.data.get('category', '')
+            || request.resource.data.get('category', '')
+                 == get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.category)
+        && (!('etaMinutes' in request.resource.data.diff(resource.data).affectedKeys())
+            || request.resource.data.get('etaMinutes', null) == null
+            || (request.resource.data.etaMinutes is int
+                && request.resource.data.etaMinutes >= 1
+                && request.resource.data.etaMinutes <= 10080))
+        && (!('message' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.get('message', '') is string
+                && request.resource.data.get('message', '').size() <= 1000))
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.status == 'open'
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.get('expiresAt', request.time) > request.time
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId != request.auth.uid
+        && request.auth.uid in get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.get('notifiedWorkerIds', [])
+        && (get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('mainTrade', '')
+              == get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.category
+            || get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.category
+              in get(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('categories', []));
+      // Worker withdraws: status only.
+      allow update: if signedIn()
+        && resource.data.workerId == request.auth.uid
+        && resource.data.status in ['pending', 'countered']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status'])
+        && request.resource.data.status == 'withdrawn';
+      // Customer counters / RE-counters: counterAccepted MUST be
+      // cleared in the same write. A re-counter can therefore
+      // never inherit acceptance of an earlier counter.
+      allow update: if signedIn() && notSuspended()
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
+        && resource.data.status in ['pending', 'countered']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'counterPrice', 'counterAccepted'])
+        && request.resource.data.status == 'countered'
+        && request.resource.data.counterPrice is int
+        && request.resource.data.counterPrice > 0
+        && request.resource.data.counterPrice <= 100000000
+        && request.resource.data.get('counterAccepted', true) == false
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.status in ['open', 'offered']
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.get('expiresAt', request.time) > request.time;
+      // Customer declines one offer: status only.
+      allow update: if signedIn()
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
+        && resource.data.status in ['pending', 'countered']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status'])
+        && request.resource.data.status == 'declined';
+      // Winner selection, atomically bound to the booking create:
+      // the winning offer may become accepted only in the same
+      // transaction that creates its booking at the currently
+      // valid price and books the request; losers may become
+      // not_selected only with that same booking/request outcome.
+      allow update: if signedIn() && notSuspended()
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
+        && resource.data.status in ['pending', 'countered']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status'])
+        && request.resource.data.status == 'accepted'
+        && bookingAfterExists('booking_' + resource.data.requestId)
+        && bookingAfterData('booking_' + resource.data.requestId).get('offerId', '') == id
+        && bookingAfterData('booking_' + resource.data.requestId).get('workerId', '') == resource.data.workerId
+        && bookingAfterData('booking_' + resource.data.requestId).get('customerId', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.get('status', '') == 'booked';
+      allow update: if signedIn() && notSuspended()
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
+        && resource.data.status in ['pending', 'countered']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status'])
+        && request.resource.data.status == 'not_selected'
+        && bookingAfterExists('booking_' + resource.data.requestId)
+        && bookingAfterData('booking_' + resource.data.requestId).get('offerId', '') != id
+        && bookingAfterData('booking_' + resource.data.requestId).get('customerId', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.get('status', '') == 'booked';
+      // Customer cancels the whole request: active offers close
+      // only with the request itself becoming cancelled.
+      allow update: if signedIn()
+        && get(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.customerId == request.auth.uid
+        && resource.data.status in ['pending', 'countered']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status'])
+        && request.resource.data.status == 'cancelled'
+        && getAfter(/databases/$(db)/documents/requests/$(resource.data.requestId)).data.get('status', '') == 'cancelled';
       allow delete: if false;
     }
 
@@ -575,79 +891,186 @@ service cloud.firestore {
         && !exists(/databases/$(db)/documents/bookings/$(id));
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
         || resource.data.workerId == request.auth.uid || hasModule('bookings'));
-      allow create: if notMaintenance() && contactVerified()
+      // Create (customer selects winner): exact shape, offer bound
+      // to this request/worker, agreed price is the CURRENTLY valid
+      // price (counter price only in the exact accepted-counter
+      // state: pending + counterAccepted + price already moved),
+      // commission stamped from settings/system by formula, and
+      // the offer-accepted + request-booked companions must land
+      // in the same transaction.
+      allow create: if notMaintenance() && contactVerified() && notSuspended()
+        && accountActive(request.resource.data.get('workerId', ''))
+        && request.resource.data.keys().hasOnly([
+             'requestId', 'customerId', 'workerId', 'workerName',
+             'category', 'agreedPrice', 'offerId', 'scheduledAt',
+             'status', 'commissionPaisa', 'commissionBps',
+             'commissionState', 'createdAt'])
         && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.workerId != request.auth.uid
         && request.resource.data.status == 'awaiting_acceptance'
         && id == 'booking_' + request.resource.data.requestId
+        && request.resource.data.offerId
+             == request.resource.data.requestId + '_' + request.resource.data.workerId
+        && request.resource.data.get('workerName', '') is string
+        && request.resource.data.get('workerName', '').size() <= 80
+        && request.resource.data.get('category', '') is string
+        && request.resource.data.get('category', '').size() <= 80
+        && (request.resource.data.get('scheduledAt', null) == null
+            || request.resource.data.scheduledAt is timestamp)
+        && request.resource.data.get('createdAt', null) == request.time
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId == request.auth.uid
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.status in ['open', 'offered']
         && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('expiresAt', request.time) > request.time
+        && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.requestId
+             == request.resource.data.requestId
         && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.workerId
              == request.resource.data.workerId
         && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.status
              in ['pending', 'countered']
+        && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.status == 'approved'
+        && request.resource.data.agreedPrice is int
         && request.resource.data.agreedPrice > 0
-        && (request.resource.data.agreedPrice
-              == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.price
-            || (get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.get('counterAccepted', false) == true
+        && request.resource.data.agreedPrice <= 100000000
+        && ((get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.status == 'pending'
+              && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.get('counterAccepted', false) == true
+              && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.get('counterPrice', 0)
+                   == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.price
+              && request.resource.data.agreedPrice
+                   == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.counterPrice)
+            || (!(get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.status == 'pending'
+                  && get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.get('counterAccepted', false) == true)
                 && request.resource.data.agreedPrice
-                   == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.counterPrice));
-      // Phase 6 lifecycle (mirrors booking_logic.dart): agreed price
-      // and identity immutable; only the authorized party may make
-      // each transition; customer can never force progress/completion;
-      // dispute only within 12h of server-stamped completion.
+                     == get(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.price))
+        && request.resource.data.commissionBps == settingsBps()
+        && bookingCommissionOk(request.resource.data)
+        && request.resource.data.commissionState == 'pending'
+        && getAfter(/databases/$(db)/documents/offers/$(request.resource.data.offerId)).data.get('status', '') == 'accepted'
+        && getAfter(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('status', '') == 'booked'
+        && getAfter(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('bookingId', '') == id
+        && getAfter(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.get('assignedWorkerId', '') == request.resource.data.workerId;
+      // Worker accepts: commission revalidated against the CURRENT
+      // settings (a planted/legacy stamp cannot zero it), then
+      // immutable. Reserve is atomic: wallet delta exactly
+      // -c/+c with the -Rs.250 floor, deterministic reserve ledger,
+      // all in the same transaction. Exactly-once via ledger id.
+      allow update: if signedIn() && isApprovedWorker() && notSuspended()
+        && resource.data.workerId == request.auth.uid
+        && resource.data.status == 'awaiting_acceptance'
+        && request.resource.data.status == 'booked'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'statusUpdatedAt', 'acceptedAt',
+                       'commissionPaisa', 'commissionBps', 'commissionState'])
+        && request.resource.data.commissionBps == settingsBps()
+        && bookingCommissionOk(request.resource.data)
+        && request.resource.data.commissionState == 'reserved'
+        && walletAfterOk(resource.data.workerId, 'commission_reserve', id,
+             -request.resource.data.commissionPaisa,
+             request.resource.data.commissionPaisa)
+        && getAfter(/databases/$(db)/documents/wallets/$(resource.data.workerId)).data.get('availablePaisa', 0) >= -25000
+        && ledgerAfterOk(id + '_commission_reserve', 'commission_reserve',
+             resource.data.workerId, request.resource.data.commissionPaisa, id);
+      // Worker declines / either party cancels before acceptance:
+      // nothing was reserved, so no wallet/ledger write is allowed
+      // to accompany it (commission fields untouched).
+      allow update: if signedIn()
+        && resource.data.status == 'awaiting_acceptance'
+        && ((resource.data.workerId == request.auth.uid
+              && request.resource.data.status == 'declined'
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['status', 'statusUpdatedAt', 'declinedAt']))
+            || ((resource.data.customerId == request.auth.uid
+                  || resource.data.workerId == request.auth.uid)
+                && request.resource.data.status == 'cancelled'
+                && request.resource.data.diff(resource.data).affectedKeys()
+                     .hasOnly(['status', 'statusUpdatedAt', 'cancelledAt',
+                               'cancelReason'])));
+      // Progress: worker only, commission frozen while reserved.
+      allow update: if signedIn() && notSuspended()
+        && resource.data.workerId == request.auth.uid
+        && ((resource.data.status == 'booked'
+              && request.resource.data.status == 'on_the_way')
+            || (resource.data.status == 'on_the_way'
+              && request.resource.data.status == 'in_progress'))
+        && resource.data.get('commissionState', '') == 'reserved'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'statusUpdatedAt']);
+      // Completion: deduction + earnings exactly once, atomic.
+      // Zero commission settles the same way (0-amount ledgers).
+      allow update: if signedIn() && notSuspended()
+        && resource.data.workerId == request.auth.uid
+        && resource.data.status in ['in_progress', 'done_by_worker']
+        && request.resource.data.status == 'completed'
+        && request.resource.data.get('completedAt', null) == request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'statusUpdatedAt', 'completedAt',
+                       'commissionState'])
+        && resource.data.get('commissionState', '') == 'reserved'
+        && request.resource.data.commissionState == 'deducted'
+        && bookingCommissionOk(resource.data)
+        && walletAfterOk(resource.data.workerId, 'commission_deduction', id,
+             0, -resource.data.commissionPaisa)
+        && ledgerAfterOk(id + '_commission_deduction', 'commission_deduction',
+             resource.data.workerId, resource.data.commissionPaisa, id)
+        && ledgerAfterOk(id + '_earnings_record', 'earnings_record',
+             resource.data.workerId, resource.data.agreedPrice * 100, id);
+      // Cancel after reserve (either party): release exactly once,
+      // atomic. The customer may move the worker wallet ONLY via
+      // this bound release (see wallet rule).
       allow update: if signedIn()
         && (resource.data.customerId == request.auth.uid
             || resource.data.workerId == request.auth.uid)
-        && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
-                      'agreedPrice', 'createdAt', 'scheduledAt'])
+        && resource.data.status in ['booked', 'on_the_way']
+        && request.resource.data.status == 'cancelled'
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reviewed', 'statusUpdatedAt',
-                       'acceptedAt', 'declinedAt', 'cancelledAt',
-                       'completedAt', 'disputedAt', 'disputeReason',
-                       'cancelReason',
-                       // Commission reserve/deduct/release written by
-                       // the same client transaction that moves the
-                       // booking (accept/complete/cancel). Omitting
-                       // these denied every Accept booking.
-                       'commissionPaisa', 'commissionBps',
-                       'commissionState'])
-        && request.resource.data.get('commissionPaisa', 0) is number
-        && request.resource.data.get('commissionPaisa', 0) >= 0
-        && request.resource.data.get('commissionPaisa', 0)
-             <= resource.data.agreedPrice * 100
-        && request.resource.data.get('commissionBps', 0) is number
-        && request.resource.data.get('commissionBps', 0) >= 0
-        && request.resource.data.get('commissionBps', 0) <= 5000
-        && request.resource.data.get('commissionState', 'reserved')
-             in ['reserved', 'deducted', 'released', 'deducted_frozen']
-        && (
-          (resource.data.workerId == request.auth.uid
-            && ((resource.data.status == 'awaiting_acceptance'
-                   && request.resource.data.status in ['booked', 'declined'])
-                || (resource.data.status == 'booked'
-                      && request.resource.data.status == 'on_the_way')
-                || (resource.data.status == 'on_the_way'
-                      && request.resource.data.status == 'in_progress')
-                || (resource.data.status in ['in_progress', 'done_by_worker']
-                      && request.resource.data.status == 'completed'
-                      && request.resource.data.get('completedAt', null)
-                           == request.time)))
-          || (resource.data.status in ['awaiting_acceptance', 'booked', 'on_the_way']
-                && request.resource.data.status == 'cancelled')
-          || (resource.data.customerId == request.auth.uid
-                && resource.data.status == 'completed'
-                && request.resource.data.status == 'disputed'
-                && resource.data.get('completedAt', request.time)
-                     + duration.value(12, 'h') >= request.time
-                && request.resource.data.get('disputeReason', '') is string
-                && request.resource.data.get('disputeReason', '').size() > 0
-                && request.resource.data.get('disputeReason', '').size() <= 1000)
-          // Review flag only, status untouched.
-          || (request.resource.data.status == resource.data.status
-                && request.resource.data.diff(resource.data).affectedKeys()
-                     .hasOnly(['reviewed']))
-        );
+             .hasOnly(['status', 'statusUpdatedAt', 'cancelledAt',
+                       'cancelReason', 'commissionState'])
+        && resource.data.get('commissionState', '') == 'reserved'
+        && request.resource.data.commissionState == 'released'
+        && bookingCommissionOk(resource.data)
+        && walletAfterOk(resource.data.workerId, 'commission_release', id,
+             resource.data.commissionPaisa, -resource.data.commissionPaisa)
+        && ledgerAfterOk(id + '_commission_release', 'commission_release',
+             resource.data.workerId, resource.data.commissionPaisa, id);
+      // Dispute within 12h: commission stays deducted (frozen);
+      // no wallet movement is possible from disputed. The dispute
+      // document must land in the same batch.
+      allow update: if signedIn()
+        && resource.data.customerId == request.auth.uid
+        && resource.data.status == 'completed'
+        && request.resource.data.status == 'disputed'
+        && resource.data.get('completedAt', request.time)
+             + duration.value(12, 'h') >= request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'statusUpdatedAt', 'disputedAt',
+                       'disputeReason', 'commissionState'])
+        && request.resource.data.get('disputeReason', '') is string
+        && request.resource.data.get('disputeReason', '').size() > 0
+        && request.resource.data.get('disputeReason', '').size() <= 1000
+        && ((resource.data.get('commissionState', '') == 'deducted'
+              && request.resource.data.get('commissionState', '')
+                   in ['deducted', 'deducted_frozen'])
+            || (resource.data.get('commissionState', '') == 'reserved'
+              && resource.data.get('commissionPaisa', -1) == 0
+              && request.resource.data.get('commissionState', '')
+                   == 'deducted_frozen'))
+        && disputeAfterExists('dispute_' + id)
+        && disputeAfterData('dispute_' + id).get('status', '') == 'open'
+        && disputeAfterData('dispute_' + id).get('customerId', '') == request.auth.uid
+        && disputeAfterData('dispute_' + id).get('workerId', '') == resource.data.workerId;
+      // Review flag only (Stage 4 tightened): the customer, after
+      // completion, false -> true, and only when the deterministic
+      // review document exists in the same transaction (or already
+      // exists, for older builds that wrote it first). The worker
+      // can no longer flip it to block a review.
+      allow update: if signedIn()
+        && resource.data.customerId == request.auth.uid
+        && resource.data.status == 'completed'
+        && resource.data.get('reviewed', false) != true
+        && request.resource.data.get('reviewed', false) == true
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['reviewed'])
+        && existsAfter(/databases/$(db)/documents/reviews/$('review_' + id));
       // Reschedule proposal: either party, before work starts, future
       // time only. The other party accepts/rejects (consent) below;
       // no fee exists (OD-02 undecided).
@@ -656,7 +1079,8 @@ service cloud.firestore {
             || resource.data.workerId == request.auth.uid)
         && resource.data.status in ['awaiting_acceptance', 'booked']
         && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
-                      'agreedPrice', 'createdAt', 'status', 'scheduledAt'])
+                      'agreedPrice', 'createdAt', 'status', 'scheduledAt',
+                      'commissionPaisa', 'commissionBps', 'commissionState'])
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['proposedScheduledAt', 'proposedBy'])
         && request.resource.data.get('proposedBy', '') == request.auth.uid
@@ -668,7 +1092,8 @@ service cloud.firestore {
         && resource.data.get('proposedBy', '') != request.auth.uid
         && resource.data.get('proposedBy', '') != ''
         && unchanged(['requestId', 'offerId', 'customerId', 'workerId',
-                      'agreedPrice', 'createdAt', 'status'])
+                      'agreedPrice', 'createdAt', 'status',
+                      'commissionPaisa', 'commissionBps', 'commissionState'])
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['scheduledAt', 'proposedScheduledAt', 'proposedBy'])
         && request.resource.data.get('proposedScheduledAt', null) == null
@@ -676,17 +1101,61 @@ service cloud.firestore {
               == resource.data.get('proposedScheduledAt', null)
             || request.resource.data.get('scheduledAt', null)
                  == resource.data.get('scheduledAt', null));
-      // Admin cancel / force-complete without Cloud Functions
-      // (bookings module), mirroring adminBookingAction.
+      // Admin cancel / force-complete (bookings module): never own
+      // booking, audit record in the same transaction, and
+      // settlement bound exactly like the participant paths.
+      // Force-complete requires a reserved commission (worker must
+      // have accepted); cancel before reserve moves no money.
       allow update: if hasModule('bookings')
-        && resource.data.status in ['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress']
+        && request.auth.uid != resource.data.workerId
+        && request.auth.uid != resource.data.customerId
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'adminAction', 'adminReason',
                        'adminActorId', 'cancelledAt', 'completedAt',
-                       'forcedComplete'])
-        && request.resource.data.get('status', '')
-             in ['cancelled', 'completed']
-        && request.resource.data.get('adminActorId', '') == request.auth.uid;
+                       'forcedComplete', 'commissionState'])
+        && request.resource.data.get('adminActorId', '') == request.auth.uid
+        && request.resource.data.get('adminReason', '') is string
+        && request.resource.data.get('adminReason', '').size() > 0
+        && request.resource.data.get('adminReason', '').size() <= 1000
+        && ((resource.data.status in ['awaiting_acceptance', 'booked',
+                                       'on_the_way', 'in_progress']
+              && request.resource.data.status == 'cancelled'
+              && request.resource.data.get('adminAction', '') == 'cancel'
+              && auditAfterOk('booking_admin_cancel_' + id,
+                   'adminBookingAction_cancel', resource.data.workerId,
+                   resource.data.get('commissionState', '') == 'reserved'
+                     ? resource.data.get('commissionPaisa', 0) : 0, id)
+              && (resource.data.get('commissionState', '') == 'reserved'
+                    ? (request.resource.data.commissionState == 'released'
+                        && bookingCommissionOk(resource.data)
+                        && walletAfterOk(resource.data.workerId,
+                             'commission_release', id,
+                             resource.data.commissionPaisa,
+                             -resource.data.commissionPaisa)
+                        && ledgerAfterOk(id + '_commission_release',
+                             'commission_release', resource.data.workerId,
+                             resource.data.commissionPaisa, id))
+                    : request.resource.data.get('commissionState', '')
+                        == resource.data.get('commissionState', '')))
+            || (resource.data.status in ['booked', 'on_the_way', 'in_progress']
+              && request.resource.data.status == 'completed'
+              && request.resource.data.get('adminAction', '') == 'forceComplete'
+              && request.resource.data.get('forcedComplete', false) == true
+              && request.resource.data.get('completedAt', null) == request.time
+              && resource.data.get('commissionState', '') == 'reserved'
+              && request.resource.data.commissionState == 'deducted'
+              && bookingCommissionOk(resource.data)
+              && auditAfterOk('booking_admin_complete_' + id,
+                   'adminBookingAction_forceComplete', resource.data.workerId,
+                   resource.data.commissionPaisa, id)
+              && walletAfterOk(resource.data.workerId,
+                   'commission_deduction', id,
+                   0, -resource.data.commissionPaisa)
+              && ledgerAfterOk(id + '_commission_deduction',
+                   'commission_deduction', resource.data.workerId,
+                   resource.data.commissionPaisa, id)
+              && ledgerAfterOk(id + '_earnings_record', 'earnings_record',
+                   resource.data.workerId, resource.data.agreedPrice * 100, id)));
       allow delete: if false;
     }
 
@@ -699,7 +1168,7 @@ service cloud.firestore {
       allow read: if resource.data.get('hidden', false) == false
         || (signedIn() && resource.data.customerId == request.auth.uid)
         || hasModule('moderation');
-      allow create: if contactVerified()
+      allow create: if contactVerified() && notSuspended()
         && request.resource.data.get('hidden', false) == false
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.rating is number
@@ -748,6 +1217,20 @@ service cloud.firestore {
         return signedIn() && (request.auth.uid in data.get('participants', [])
           || request.auth.uid in data.get('participantIds', []));
       }
+      // Owner rule (2026-12-16): chat lives only while the service
+      // is active. A completed/disputed/cancelled/declined/expired
+      // booking closes the thread for both sides (dispute/support
+      // are separate flows); a newer live bid may reopen it.
+      function bookingChatOpen(bookingId, customerId, workerId) {
+        return bookingId is string && bookingId != ''
+          && get(/databases/$(db)/documents/bookings/$(bookingId)).data.customerId
+               == customerId
+          && get(/databases/$(db)/documents/bookings/$(bookingId)).data.workerId
+               == workerId
+          && !(get(/databases/$(db)/documents/bookings/$(bookingId)).data.get('status', '')
+               in ['completed', 'disputed', 'cancelled', 'declined',
+                   'expired']);
+      }
       // Optional-field type checks shared by create and update. Absent
       // fields take a correctly-typed default, so old documents that
       // predate a field still pass when a participant updates them.
@@ -774,12 +1257,55 @@ service cloud.firestore {
                .hasOnly(d.get('participants', []))
           && d.get('typing', {}).keys().hasOnly(d.get('participants', []));
       }
+      // Stage 3 ownership: per-user fields may only ever move for
+      // the caller. listOwnOnly = symmetric difference subset of
+      // {uid} (toggle own membership, never touch the other
+      // side's pin/mute/archive/block/star/delete-for-me);
+      // mapOwnOnly = map diff keys subset of {uid} (own reaction,
+      // typing, name, photo). Unread is the one cross-user field:
+      // own count may only reset to 0, the other side's may only
+      // rise by exactly 1 in the same write that attributes the
+      // last message to the caller.
+      function otherUid(d) {
+        return d.get('participants', d.get('participantIds', []))[0]
+                 == request.auth.uid
+          ? d.get('participants', d.get('participantIds', []))[1]
+          : d.get('participants', d.get('participantIds', []))[0];
+      }
+      function listOwnOnly(oldList, newList) {
+        return oldList.hasOnly(newList.concat([request.auth.uid]))
+          && newList.hasOnly(oldList.concat([request.auth.uid]));
+      }
+      function mapOwnOnly(oldMap, newMap) {
+        return oldMap.diff(newMap).affectedKeys()
+          .hasOnly([request.auth.uid]);
+      }
+      function unreadOk(oldD, newD) {
+        return oldD.get('unreadCounts', {})
+                 .diff(newD.get('unreadCounts', {})).affectedKeys()
+                 .hasOnly([request.auth.uid, otherUid(oldD)])
+          && (!oldD.get('unreadCounts', {})
+                 .diff(newD.get('unreadCounts', {})).affectedKeys()
+                 .hasAny([request.auth.uid])
+              || newD.get('unreadCounts', {}).get(request.auth.uid, -1) == 0)
+          && (!oldD.get('unreadCounts', {})
+                 .diff(newD.get('unreadCounts', {})).affectedKeys()
+                 .hasAny([otherUid(oldD)])
+              || (newD.get('unreadCounts', {}).get(otherUid(oldD), -1)
+                    == oldD.get('unreadCounts', {}).get(otherUid(oldD), 0) + 1
+                  && newD.get('lastSenderId', '') == request.auth.uid));
+      }
       // get() on a not-yet-existing chat must not deny (resource is
       // null); first chat between a pair checks existence this way.
       allow get: if signedIn()
         && !exists(/databases/$(db)/documents/chats/$(id));
-      allow read: if isParticipant(resource.data) || hasModule('support');
-      allow create: if notMaintenance() && contactVerified()
+      // Support admins read ONLY chats a participant reported
+      // (reported == true, the admin queue query shape) — never
+      // arbitrary private threads.
+      allow read: if isParticipant(resource.data)
+        || (hasModule('support')
+            && resource.data.get('reported', false) == true);
+      allow create: if notMaintenance() && contactVerified() && notSuspended()
         && request.resource.data.keys().hasOnly([
              'participants', 'participantIds', 'participantNames',
              'participantPhotos', 'customerId', 'workerId', 'requestId',
@@ -807,15 +1333,26 @@ service cloud.firestore {
         && photoValueOk(request.resource.data.get('participantPhotos', {})
              .get(request.resource.data.participants[1], ''))
         && chatMembersOnly(request.resource.data)
+        && request.resource.data.get('pinnedBy', [])
+             .hasOnly([request.auth.uid])
+        && request.resource.data.get('mutedBy', [])
+             .hasOnly([request.auth.uid])
+        && request.resource.data.get('archivedBy', [])
+             .hasOnly([request.auth.uid])
+        && request.resource.data.get('blockedBy', [])
+             .hasOnly([request.auth.uid])
+        && request.resource.data.get('unreadCounts', {})
+             .get(request.resource.data.participants[0], 0) == 0
+        && request.resource.data.get('unreadCounts', {})
+             .get(request.resource.data.participants[1], 0) == 0
+        && request.resource.data.get('typing', {}).keys()
+             .hasOnly([request.auth.uid])
         // FR-CHAT-001: a chat exists only for a bid or its booking,
         // between that request's customer and bidding professional.
         && (
-          (request.resource.data.get('bookingId', '') is string
-            && request.resource.data.get('bookingId', '') != ''
-            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
-                 == request.resource.data.customerId
-            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
-                 == request.resource.data.workerId)
+          bookingChatOpen(request.resource.data.get('bookingId', ''),
+            request.resource.data.customerId,
+            request.resource.data.workerId)
           || (request.resource.data.get('requestId', '') is string
             && request.resource.data.get('requestId', '') != ''
             && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId
@@ -842,11 +1379,16 @@ service cloud.firestore {
         // attach an unrelated bookingId to keep messaging).
         && (request.resource.data.get('bookingId', '')
               == resource.data.get('bookingId', '')
-            || (request.resource.data.get('bookingId', '') != ''
-              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
-                   == resource.data.customerId
-              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
-                   == resource.data.workerId))
+            // Clearing the linkage is allowed only when the old
+            // booking is closed, so a new request between the same
+            // pair can reopen the thread under that request.
+            || (request.resource.data.get('bookingId', '') == ''
+              && resource.data.get('bookingId', '') != ''
+              && get(/databases/$(db)/documents/bookings/$(resource.data.bookingId)).data.get('status', '')
+                   in ['completed', 'disputed', 'cancelled', 'declined',
+                       'expired'])
+            || bookingChatOpen(request.resource.data.get('bookingId', ''),
+                 resource.data.customerId, resource.data.workerId))
         && (request.resource.data.get('requestId', '')
               == resource.data.get('requestId', '')
             || (request.resource.data.get('requestId', '') != ''
@@ -858,7 +1400,45 @@ service cloud.firestore {
         && (!('lastSenderId' in request.resource.data.diff(resource.data)
                 .affectedKeys())
             || request.resource.data.get('lastSenderId', '')
-                 == request.auth.uid);
+                 == request.auth.uid)
+        && listOwnOnly(resource.data.get('pinnedBy', []),
+             request.resource.data.get('pinnedBy', []))
+        && listOwnOnly(resource.data.get('mutedBy', []),
+             request.resource.data.get('mutedBy', []))
+        && listOwnOnly(resource.data.get('archivedBy', []),
+             request.resource.data.get('archivedBy', []))
+        // Block ownership: toggle only your own block; you can
+        // never add or remove the other side's block entry.
+        && listOwnOnly(resource.data.get('blockedBy', []),
+             request.resource.data.get('blockedBy', []))
+        && mapOwnOnly(resource.data.get('typing', {}),
+             request.resource.data.get('typing', {}))
+        && mapOwnOnly(resource.data.get('participantNames', {}),
+             request.resource.data.get('participantNames', {}))
+        && mapOwnOnly(resource.data.get('participantPhotos', {}),
+             request.resource.data.get('participantPhotos', {}))
+        && unreadOk(resource.data, request.resource.data)
+        // reported is one-way: a participant may flag the thread
+        // for support review, never un-flag it.
+        && (request.resource.data.get('reported', false)
+              == resource.data.get('reported', false)
+            || request.resource.data.get('reported', false) == true)
+        // Block enforcement on thread state: while either side
+        // has blocked, no new last-message/unread/typing activity
+        // may be planted (the delete-for-everyone preview text is
+        // the single exception). Unblocking itself stays allowed.
+        && (resource.data.get('blockedBy', []).size() == 0
+            || (!request.resource.data.diff(resource.data).affectedKeys()
+                  .hasAny(['lastSenderId', 'lastMessageAt', 'typing'])
+                && (!('unreadCounts' in request.resource.data
+                        .diff(resource.data).affectedKeys())
+                    || !resource.data.get('unreadCounts', {})
+                         .diff(request.resource.data.get('unreadCounts', {}))
+                         .affectedKeys().hasAny([otherUid(resource.data)]))
+                && (request.resource.data.get('lastMessage', '')
+                      == resource.data.get('lastMessage', '')
+                    || request.resource.data.get('lastMessage', '')
+                         == 'This message was deleted')));
       allow delete: if false;
       match /messages/{mid} {
         function parentChat() {
@@ -872,19 +1452,31 @@ service cloud.firestore {
             && d.get('readBy', []) is list;
         }
         // Participants, plus support admins moderating a reported chat.
-        allow read: if isParticipant(parentChat()) || hasModule('support');
-        allow create: if notMaintenance() && contactVerified()
+        allow read: if isParticipant(parentChat())
+          || (hasModule('support')
+              && parentChat().get('reported', false) == true);
+        allow create: if notMaintenance() && contactVerified() && notSuspended()
           && isParticipant(parentChat())
+          // Block enforcement: if either participant blocked the
+          // other, neither side can send until the blocker
+          // unblocks (client UI mirrors this for both directions).
+          && parentChat().get('blockedBy', []).size() == 0
           // Losing/closed bids reject new messages (FR-CHAT-001);
           // the winner's booking chat continues.
-          && ((parentChat().get('bookingId', '') != ''
-              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.customerId
-                   == parentChat().customerId
-              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.workerId
-                   == parentChat().workerId)
-              || parentChat().get('requestId', '') == ''
-              || get(/databases/$(db)/documents/offers/$(parentChat().requestId + '_' + parentChat().workerId)).data.status
-                   in ['pending', 'countered', 'accepted'])
+          // The winning offer stays 'accepted' after completion,
+          // so the bid branch must not resurrect a closed booking's
+          // chat: it only counts for a DIFFERENT (newer) request
+          // than the linked booking's.
+          && (bookingChatOpen(parentChat().get('bookingId', ''),
+                parentChat().customerId, parentChat().workerId)
+              || (parentChat().get('bookingId', '') == ''
+                  && parentChat().get('requestId', '') == '')
+              || (parentChat().get('requestId', '') != ''
+                  && get(/databases/$(db)/documents/offers/$(parentChat().requestId + '_' + parentChat().workerId)).data.status
+                       in ['pending', 'countered', 'accepted']
+                  && (parentChat().get('bookingId', '') == ''
+                      || get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.get('requestId', '')
+                           != parentChat().requestId)))
           && request.resource.data.keys().hasOnly([
                'senderId', 'type', 'text', 'mediaUrl', 'mediaPath',
                'mediaName', 'mediaSize', 'mediaMime', 'durationMs', 'lat',
@@ -926,14 +1518,61 @@ service cloud.firestore {
               || (request.resource.data.lng is number
                   && request.resource.data.lng >= -180
                   && request.resource.data.lng <= 180))
-          && metaTypesOk(request.resource.data);
-        // Any participant may react, star, delete-for-me, and move the
-        // delivered/read receipts — nothing else.
+          && metaTypesOk(request.resource.data)
+          // No planted receipts/reactions at birth: ticks start
+          // empty (only the recipient may add themselves below).
+          && request.resource.data.get('reactions', {}).size() == 0
+          && request.resource.data.get('starredBy', []).size() == 0
+          && request.resource.data.get('deletedFor', []).size() == 0
+          && request.resource.data.get('deliveredTo', [])
+               .hasOnly([request.auth.uid])
+          && request.resource.data.get('readBy', [])
+               .hasOnly([request.auth.uid])
+          // Stage 4 dedupe: clientId is a bounded string, and a
+          // deterministic msg_ id must be exactly
+          // msg_{senderId}_{clientId} (older builds with random
+          // ids keep working; they just cannot dedupe retries).
+          && request.resource.data.get('clientId', '') is string
+          && request.resource.data.get('clientId', '').size() <= 64
+          && (!mid.matches('msg_.*')
+              || mid == 'msg_' + request.auth.uid + '_'
+                   + request.resource.data.get('clientId', ''));
+        // Meta ownership: react/star/delete-for-me move only the
+        // caller's own entry; delivered/read ticks may only be
+        // ADDED by the recipient (never by the sender, never
+        // removed, never for the other side).
         allow update: if isParticipant(parentChat())
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['reactions', 'starredBy', 'deletedFor',
                          'deliveredTo', 'readBy'])
-          && metaTypesOk(request.resource.data);
+          && metaTypesOk(request.resource.data)
+          && mapOwnOnly(resource.data.get('reactions', {}),
+               request.resource.data.get('reactions', {}))
+          && (!(request.auth.uid
+                 in request.resource.data.get('reactions', {}))
+              || (request.resource.data.get('reactions', {})
+                    .get(request.auth.uid, '') is string
+                  && request.resource.data.get('reactions', {})
+                       .get(request.auth.uid, '').size() >= 1
+                  && request.resource.data.get('reactions', {})
+                       .get(request.auth.uid, '').size() <= 16))
+          && listOwnOnly(resource.data.get('starredBy', []),
+               request.resource.data.get('starredBy', []))
+          && listOwnOnly(resource.data.get('deletedFor', []),
+               request.resource.data.get('deletedFor', []))
+          && resource.data.get('deliveredTo', [])
+               .hasOnly(request.resource.data.get('deliveredTo', []))
+          && request.resource.data.get('deliveredTo', [])
+               .hasOnly(resource.data.get('deliveredTo', [])
+                          .concat([request.auth.uid]))
+          && resource.data.get('readBy', [])
+               .hasOnly(request.resource.data.get('readBy', []))
+          && request.resource.data.get('readBy', [])
+               .hasOnly(resource.data.get('readBy', [])
+                          .concat([request.auth.uid]))
+          && (resource.data.get('senderId', '') != request.auth.uid
+              || (!request.resource.data.diff(resource.data).affectedKeys()
+                    .hasAny(['deliveredTo', 'readBy'])));
         // The sender may edit their own text within 5 minutes.
         allow update: if isParticipant(parentChat())
           && resource.data.get('senderId', '') == request.auth.uid
@@ -946,8 +1585,11 @@ service cloud.firestore {
           && resource.data.get('createdAt', request.time) is timestamp
           && request.time
                < resource.data.createdAt + duration.value(5, 'm');
-        // The sender may delete their own message for everyone: the flag
-        // goes true and the text (and any media pointer) is cleared.
+        // Delete for everyone: SENDER ONLY, at any time (owner
+        // decision — deliberately no time window, unlike the
+        // 5-minute edit gate above; a recipient can never delete
+        // the sender's message for everyone, only for themselves).
+        // The flag goes true and text/media pointers are cleared.
         allow update: if isParticipant(parentChat())
           && resource.data.get('senderId', '') == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
@@ -964,12 +1606,12 @@ service cloud.firestore {
     }
 
     match /feePayments/{id} {
-      allow create: if contactVerified()
+      allow create: if contactVerified() && notSuspended()
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.amount is number
         && request.resource.data.amount > 0
-        && request.resource.data.amount <= 10000000
+        && request.resource.data.amount <= 1000000
         && request.resource.data.keys().size() <= 15;
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
       // Admin verify/reject without Cloud Functions (payments
@@ -977,11 +1619,18 @@ service cloud.firestore {
       // document's feeStatus moves in the same batch under the
       // workers payments rule above.
       allow update: if hasModule('payments')
+        && request.auth.uid != resource.data.workerId
         && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'reviewerId', 'reviewedAt', 'reason'])
         && request.resource.data.get('status', '') in ['verified', 'rejected']
-        && request.resource.data.get('reviewerId', '') == request.auth.uid;
+        && request.resource.data.get('reviewerId', '') == request.auth.uid
+        && auditAfterOk(
+             (request.resource.data.status == 'verified'
+               ? 'fee_verify_' : 'fee_reject_') + id,
+             request.resource.data.status == 'verified'
+               ? 'verifyPayment' : 'rejectPayment',
+             resource.data.workerId, resource.data.amount * 100, id);
       allow delete: if false;
     }
 
@@ -1007,15 +1656,129 @@ service cloud.firestore {
     match /notifications/{id} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid
         || hasModule('support'));
+      // Stage 3 anti-impersonation: senderId == auth uid is not
+      // enough — the TYPE must match a real relationship between
+      // sender and recipient, verified against the referenced
+      // request/offer/booking/chat/announcement document. A user
+      // can therefore never fake an announcement, a wallet or
+      // verification update, a booking update for someone else's
+      // booking, or spam arbitrary recipients: every non-admin
+      // type names a subject the recipient is a party to.
+      // Admin types are module-gated (announcements fan-out also
+      // binds title/body/segment to the announcement document).
+      function nReq() {
+        return get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data;
+      }
+      function nBooking() {
+        return get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data;
+      }
+      function nOffer(workerId) {
+        return get(/databases/$(db)/documents/offers/$(request.resource.data.requestId + '_' + workerId)).data;
+      }
+      function nChat() {
+        return get(/databases/$(db)/documents/chats/$(request.resource.data.chatId)).data;
+      }
+      function nAnn() {
+        return get(/databases/$(db)/documents/announcements/$(request.resource.data.announcementId)).data;
+      }
+      function recipientRoles() {
+        return get(/databases/$(db)/documents/users/$(request.resource.data.userId)).data.get('roles', []);
+      }
+      function typeBindingOk() {
+        return
+          // Customer -> a worker notified about their own open request.
+          (request.resource.data.type == 'new_request'
+            && request.resource.data.get('requestId', '') is string
+            && nReq().customerId == request.auth.uid
+            && nReq().status in ['open', 'offered']
+            && request.resource.data.userId
+                 in nReq().get('notifiedWorkerIds', []))
+          // Worker -> the customer of a request they actually bid on.
+          || (request.resource.data.type == 'new_offer'
+            && request.resource.data.get('requestId', '') is string
+            && nReq().customerId == request.resource.data.userId
+            && nOffer(request.auth.uid).workerId == request.auth.uid
+            && nOffer(request.auth.uid).status
+                 in ['pending', 'countered', 'accepted'])
+          // Customer -> the worker whose offer they countered.
+          || (request.resource.data.type == 'offer_countered'
+            && request.resource.data.get('requestId', '') is string
+            && nReq().customerId == request.auth.uid
+            && nOffer(request.resource.data.userId).workerId
+                 == request.resource.data.userId
+            && nOffer(request.resource.data.userId).status == 'countered')
+          // Customer -> the winning worker of their booking.
+          || (request.resource.data.type == 'offer_accepted'
+            && request.resource.data.get('bookingId', '') is string
+            && nBooking().customerId == request.auth.uid
+            && nBooking().workerId == request.resource.data.userId)
+          // Booking participant -> the other participant, or a
+          // bookings admin -> either participant.
+          || (request.resource.data.type == 'booking_update'
+            && request.resource.data.get('bookingId', '') is string
+            && ((nBooking().customerId == request.auth.uid
+                  && nBooking().workerId == request.resource.data.userId)
+                || (nBooking().workerId == request.auth.uid
+                  && nBooking().customerId == request.resource.data.userId)
+                || (hasModule('bookings')
+                  && request.resource.data.userId
+                       in [nBooking().customerId, nBooking().workerId]
+                  && request.auth.uid != nBooking().customerId
+                  && request.auth.uid != nBooking().workerId)))
+          // Chat participant -> the other participant.
+          || (request.resource.data.type == 'chat_message'
+            && request.resource.data.get('chatId', '') is string
+            && request.auth.uid in nChat().get('participants', nChat().get('participantIds', []))
+            && request.resource.data.userId in nChat().get('participants', nChat().get('participantIds', []))
+            && nChat().get('blockedBy', []).size() == 0)
+          // Announcement: announcements module only, content and
+          // segment bound to the announcement doc, recipient in
+          // segment and not suspended.
+          || (request.resource.data.type == 'announcement'
+            && hasModule('announcements')
+            && request.resource.data.get('announcementId', '') is string
+            && nAnn().get('sentBy', '') == request.auth.uid
+            && nAnn().get('title', '') == request.resource.data.title
+            && nAnn().get('body', '') == request.resource.data.body
+            && (nAnn().get('segment', '') == 'all'
+                || (nAnn().get('segment', '') == 'customers'
+                    && 'customer' in recipientRoles())
+                || (nAnn().get('segment', '') == 'workers'
+                    && 'worker' in recipientRoles())))
+          // Admin-only informational types.
+          || (request.resource.data.type == 'verification_update'
+            && hasModule('approvals'))
+          || (request.resource.data.type == 'wallet_update'
+            && hasModule('payments'))
+          || (request.resource.data.type == 'support_update'
+            && hasModule('support'))
+          || (request.resource.data.type == 'dispute_update'
+            && hasModule('bookings')
+            && request.resource.data.get('bookingId', '') is string
+            && request.resource.data.userId
+                 in [nBooking().customerId, nBooking().workerId])
+          // Self prompt only, on own still-open request with no
+          // offers, at least 15 minutes after it was created.
+          || (request.resource.data.type == 'request_no_offers'
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.get('requestId', '') is string
+            && nReq().customerId == request.auth.uid
+            && nReq().status == 'open'
+            && nReq().get('offerCount', 0) == 0
+            && nReq().get('createdAt', request.time) is timestamp
+            && request.time
+                 >= nReq().createdAt + duration.value(15, 'm'));
+      }
       allow create: if contactVerified()
+        && (notSuspended() || isAdmin())
         && request.resource.data.keys().hasOnly([
              'userId', 'senderId', 'type', 'title', 'body', 'requestId',
              'bookingId', 'chatId', 'announcementId', 'read', 'createdAt'])
         && request.resource.data.get('senderId', '') == request.auth.uid
         && request.resource.data.get('userId', '') is string
         && request.resource.data.get('userId', '') != ''
-        // Self-notification is allowed ONLY for the client-side
-        // 15-minute no-offer prompt on the customer's own request.
+        && exists(/databases/$(db)/documents/users/$(request.resource.data.userId))
+        && accountActive(request.resource.data.userId)
         && (request.resource.data.get('userId', '') != request.auth.uid
             || request.resource.data.get('type', '') == 'request_no_offers')
         && request.resource.data.get('type', '') in [
@@ -1024,13 +1787,28 @@ service cloud.firestore {
              'chat_message', 'dispute_update', 'wallet_update',
              'support_update', 'verification_update', 'request_no_offers']
         && request.resource.data.get('title', '') is string
+        && request.resource.data.get('title', '').size() > 0
         && request.resource.data.get('title', '').size() <= 120
         && request.resource.data.get('body', '') is string
         && request.resource.data.get('body', '').size() <= 1000
+        && (!('requestId' in request.resource.data)
+            || (request.resource.data.requestId is string
+                && request.resource.data.requestId.size() <= 200))
+        && (!('bookingId' in request.resource.data)
+            || (request.resource.data.bookingId is string
+                && request.resource.data.bookingId.size() <= 200))
+        && (!('chatId' in request.resource.data)
+            || (request.resource.data.chatId is string
+                && request.resource.data.chatId.size() <= 200))
+        && (!('announcementId' in request.resource.data)
+            || (request.resource.data.announcementId is string
+                && request.resource.data.announcementId.size() <= 200))
         && request.resource.data.get('read', true) == false
-        && request.resource.data.get('createdAt', null) == request.time;
+        && request.resource.data.get('createdAt', null) == request.time
+        && typeBindingOk();
       allow update: if signedIn() && resource.data.userId == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt'])
+        && request.resource.data.get('read', false) is bool;
       allow delete: if false;
     }
 
@@ -1066,7 +1844,9 @@ service cloud.firestore {
         && request.resource.data.get('actorId', '') == request.auth.uid
         && request.resource.data.keys().size() <= 12
         && request.resource.data.get('action', '') is string
-        && request.resource.data.get('action', '').size() <= 80;
+        && request.resource.data.get('action', '').size() > 0
+        && request.resource.data.get('action', '').size() <= 80
+        && request.resource.data.get('createdAt', null) == request.time;
       allow update, delete: if false;
     }
     // Announcements: on Spark the Admin app writes the announcement
@@ -1075,11 +1855,22 @@ service cloud.firestore {
     match /announcements/{id} {
       allow read: if hasModule('announcements');
       allow create: if hasModule('announcements')
+        && request.resource.data.keys().hasOnly([
+             'segment', 'segmentValue', 'title', 'body', 'sentBy',
+             'sentCount', 'createdAt'])
+        && request.resource.data.get('segment', '')
+             in ['all', 'customers', 'workers']
         && request.resource.data.get('sentBy', '') == request.auth.uid
         && request.resource.data.get('title', '') is string
+        && request.resource.data.get('title', '').size() > 0
         && request.resource.data.get('title', '').size() <= 120
         && request.resource.data.get('body', '') is string
-        && request.resource.data.get('body', '').size() <= 1000;
+        && request.resource.data.get('body', '').size() > 0
+        && request.resource.data.get('body', '').size() <= 1000
+        && request.resource.data.get('sentCount', -1) is int
+        && request.resource.data.get('sentCount', -1) >= 0
+        && request.resource.data.get('sentCount', -1) <= 500
+        && request.resource.data.get('createdAt', null) == request.time;
       allow update, delete: if false;
     }
 
@@ -1110,81 +1901,394 @@ service cloud.firestore {
     match /platform/{id} { allow read, write: if false; }
     match /platform/{id}/{document=**} { allow read, write: if false; }
 
-    // Phase 7 wallet: owner/admin read. Balance writes only by
-    // payments admin (bank credit) or owner reserve/release/deduct
-    // transitions with non-negative balances and no total increase.
-    // NOTE: client transactions are not a trusted server; production
-    // financial processing requires server verification (Spark limit).
+    // Phase 7 wallet, Stage 2 P0 binding: a wallet balance may
+    // move ONLY as one of the five bound operations below, each
+    // requiring its booking/funding/worker transition, its
+    // deterministic ledger entry and (for admin ops) its audit
+    // record in the same transaction/batch via getAfter(). There
+    // is no arbitrary admin credit/debit path: payments module
+    // credits only by approving a worker's bank top-up request,
+    // approvals/payments debit only the settings registration fee
+    // at worker approval. Safepay credit is disabled on Spark
+    // (no trusted webhook verifier).
     match /wallets/{id} {
       allow read: if signedIn() && (id == request.auth.uid || hasModule('payments'));
-      // Registration fee: approval charges the fee to the wallet,
-      // so an admin (payments/approvals) may create/update a
-      // negative available balance down to the fee cap. The owner
-      // path still cannot increase the total or go below zero by
-      // their own write beyond an existing admin-set debt.
-      allow create: if request.resource.data.workerId == id
-        && request.resource.data.reservedPaisa >= 0
-        && (((hasModule('payments') || hasModule('approvals'))
-            && request.resource.data.availablePaisa >= -100000000)
-          // Owner first commission reserve from a 0 balance: wallet
-          // may be created negative down to the -Rs. 250 credit
-          // limit, total never positive (no self-credit).
-          || (id == request.auth.uid && contactVerified()
-            && request.resource.data.availablePaisa >= -25000
-            && request.resource.data.availablePaisa
-               + request.resource.data.reservedPaisa <= 0));
-      allow update: if request.resource.data.workerId == id
-        && request.resource.data.reservedPaisa >= 0
-        && ((hasModule('payments') || hasModule('approvals'))
-            && request.resource.data.availablePaisa >= -100000000
-          || (id == request.auth.uid && contactVerified()
-            // Owner reserve/release/deduct: available may go
-            // negative only to -Rs. 250 (commission credit), or
-            // improve an existing deeper admin-set fee debt;
-            // total can never increase (no self-credit).
-            && (request.resource.data.availablePaisa >= -25000
-              || request.resource.data.availablePaisa >= resource.data.availablePaisa)
-            && request.resource.data.availablePaisa + request.resource.data.reservedPaisa
-               <= resource.data.availablePaisa + resource.data.reservedPaisa));
+      // Common shape for every bound operation (create = first
+      // reserve/top-up/fee from a zero balance).
+      function walletShapeOk() {
+        return request.resource.data.workerId == id
+          && request.resource.data.availablePaisa is int
+          && request.resource.data.availablePaisa >= -100000000
+          && request.resource.data.availablePaisa <= 10000000000
+          && request.resource.data.reservedPaisa is int
+          && request.resource.data.reservedPaisa >= 0
+          && request.resource.data.reservedPaisa <= 10000000000
+          && request.resource.data.get('currency', '') == 'PKR'
+          && request.resource.data.get('updatedAt', null) == request.time
+          && request.resource.data.keys().size() <= 10;
+      }
+      function availBefore() {
+        return resource == null ? 0 : resource.data.get('availablePaisa', 0);
+      }
+      function reservedBefore() {
+        return resource == null ? 0 : resource.data.get('reservedPaisa', 0);
+      }
+      // Commission reserve on worker acceptance (-Rs.250 floor).
+      allow create, update: if walletShapeOk()
+        && id == request.auth.uid && contactVerified()
+        && request.resource.data.get('lastOp', '') == 'commission_reserve'
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.workerId == id
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.status == 'awaiting_acceptance'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('status', '') == 'booked'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('commissionState', '') == 'reserved'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('commissionBps', -1) == settingsBps()
+        && bookingCommissionOk(getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data)
+        && request.resource.data.availablePaisa
+             == availBefore()
+                - getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa
+        && request.resource.data.reservedPaisa
+             == reservedBefore()
+                + getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa
+        && request.resource.data.availablePaisa >= -25000
+        && ledgerAfterOk(request.resource.data.lastOpRef + '_commission_reserve',
+             'commission_reserve', id,
+             getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa,
+             request.resource.data.lastOpRef);
+      // Commission release on cancel after reserve. Actor is the
+      // booking customer, the worker, or a bookings admin (audit).
+      allow create, update: if walletShapeOk() && signedIn()
+        && request.resource.data.get('lastOp', '') == 'commission_release'
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.workerId == id
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.status
+             in ['booked', 'on_the_way', 'in_progress']
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('commissionState', '') == 'reserved'
+        && bookingCommissionOk(get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data)
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('status', '') == 'cancelled'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('commissionState', '') == 'released'
+        && request.resource.data.availablePaisa
+             == availBefore()
+                + get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa
+        && request.resource.data.reservedPaisa
+             == reservedBefore()
+                - get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa
+        && ledgerAfterOk(request.resource.data.lastOpRef + '_commission_release',
+             'commission_release', id,
+             get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa,
+             request.resource.data.lastOpRef)
+        && (request.auth.uid == id
+            || request.auth.uid
+                 == get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.customerId
+            || (hasModule('bookings')
+                && request.auth.uid
+                     != get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.customerId
+                && auditAfterOk('booking_admin_cancel_' + request.resource.data.lastOpRef,
+                     'adminBookingAction_cancel', id,
+                     get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa,
+                     request.resource.data.lastOpRef)));
+      // Commission deduction on completion / admin force-complete.
+      allow create, update: if walletShapeOk() && signedIn()
+        && request.resource.data.get('lastOp', '') == 'commission_deduction'
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.workerId == id
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.status
+             in ['booked', 'on_the_way', 'in_progress', 'done_by_worker']
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('commissionState', '') == 'reserved'
+        && bookingCommissionOk(get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data)
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('status', '') == 'completed'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.get('commissionState', '') == 'deducted'
+        && request.resource.data.availablePaisa == availBefore()
+        && request.resource.data.reservedPaisa
+             == reservedBefore()
+                - get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa
+        && ledgerAfterOk(request.resource.data.lastOpRef + '_commission_deduction',
+             'commission_deduction', id,
+             get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa,
+             request.resource.data.lastOpRef)
+        && ledgerAfterOk(request.resource.data.lastOpRef + '_earnings_record',
+             'earnings_record', id,
+             get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.agreedPrice * 100,
+             request.resource.data.lastOpRef)
+        && (request.auth.uid == id
+            || (hasModule('bookings')
+                && request.auth.uid
+                     != get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.customerId
+                && auditAfterOk('booking_admin_complete_' + request.resource.data.lastOpRef,
+                     'adminBookingAction_forceComplete', id,
+                     get(/databases/$(db)/documents/bookings/$(request.resource.data.lastOpRef)).data.commissionPaisa,
+                     request.resource.data.lastOpRef)));
+      // Bank top-up credit: payments module ONLY, never own wallet,
+      // amount exactly the pending funding request, capped.
+      allow create, update: if walletShapeOk()
+        && hasModule('payments') && request.auth.uid != id
+        && request.resource.data.get('lastOp', '') == 'bank_topup'
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.workerId == id
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.status == 'pending'
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.method == 'bank_transfer'
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.amountPaisa is int
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.amountPaisa > 0
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.amountPaisa <= 100000000
+        && getAfter(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.get('status', '') == 'approved'
+        && getAfter(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.get('reviewerId', '') == request.auth.uid
+        && request.resource.data.availablePaisa
+             == availBefore()
+                + get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.amountPaisa
+        && request.resource.data.reservedPaisa == reservedBefore()
+        && ledgerAfterOk(request.resource.data.lastOpRef + '_credit',
+             'bank_topup', id,
+             get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.amountPaisa,
+             get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.get('reference', ''))
+        && auditAfterOk('wallet_topup_' + request.resource.data.lastOpRef,
+             'wallet_topup_approve', id,
+             get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.amountPaisa,
+             request.resource.data.lastOpRef);
+      // Registration-fee debit at worker approval: amount exactly
+      // the settings fee, never own wallet, audit required.
+      allow create, update: if walletShapeOk()
+        && (hasModule('approvals') || hasModule('payments'))
+        && request.auth.uid != id
+        && request.resource.data.get('lastOp', '') == 'registration_fee'
+        && request.resource.data.get('lastOpRef', '') == 'registration_fee'
+        && feeSettingOk()
+        && get(/databases/$(db)/documents/workers/$(id)).data.status
+             in ['under_review', 'pending']
+        && get(/databases/$(db)/documents/workers/$(id)).data.get('feeRequired', true) != false
+        && get(/databases/$(db)/documents/workers/$(id)).data.get('feeStatus', 'unpaid') != 'verified'
+        && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('status', '') == 'approved'
+        && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('approvedBy', '') == request.auth.uid
+        && request.resource.data.availablePaisa == availBefore() - feeSettingPaisa()
+        && request.resource.data.reservedPaisa == reservedBefore()
+        && ledgerAfterOk('regfee_' + id, 'registration_fee', id,
+             feeSettingPaisa(), 'registration_fee')
+        && auditAfterOk('regfee_' + id, 'registration_fee_charge', id,
+             feeSettingPaisa(), 'registration_fee')
+        && auditAfterOk('approveWorker_' + id, 'approveWorker', id,
+             feeSettingPaisa(), id);
       allow delete: if false;
     }
     match /walletTransactions/{id} {
+      // Existence check for a not-yet-created deterministic ledger
+      // entry must not deny (resource is null on a missing doc).
+      allow get: if signedIn()
+        && !exists(/databases/$(db)/documents/walletTransactions/$(id));
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
-      allow create: if contactVerified()
-        && request.resource.data.amountPaisa is int
-        && request.resource.data.amountPaisa >= 0
-        && request.resource.data.amountPaisa <= 1000000000
-        && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record','bank_topup','safepay_topup','registration_fee']
-        && request.resource.data.keys().size() <= 15
-        && request.resource.data.currency == 'PKR'
-        && request.resource.data.status == 'completed'
-        && (hasModule('payments')
-          || (hasModule('approvals')
-            && request.resource.data.type == 'registration_fee'
-            && id == 'regfee_' + request.resource.data.workerId)
-          || (request.resource.data.workerId == request.auth.uid
-            && request.resource.data.actorId == request.auth.uid
-            && request.resource.data.type in ['commission_reserve','commission_deduction','commission_release','earnings_record']));
+      // Ledger entries are create-only with deterministic ids
+      // (exactly-once) and bound to the same atomic operation as
+      // the wallet/booking/funding move. No fake amount, booking
+      // or type can be planted; safepay_topup is disabled on Spark.
+      function ledgerShapeOk(keys) {
+        return request.resource.data.keys().hasOnly(keys)
+          && request.resource.data.workerId is string
+          && request.resource.data.workerId != ''
+          && request.resource.data.amountPaisa is int
+          && request.resource.data.amountPaisa >= 0
+          && request.resource.data.currency == 'PKR'
+          && request.resource.data.status == 'completed'
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.get('createdAt', null) == request.time;
+      }
+      allow create: if contactVerified() && notSuspended()
+        && request.resource.data.type == 'commission_reserve'
+        && ledgerShapeOk(['workerId', 'type', 'amountPaisa', 'currency',
+             'status', 'reference', 'bookingId', 'commissionBps',
+             'agreedPricePkr', 'actorId', 'createdAt'])
+        && id == request.resource.data.bookingId + '_commission_reserve'
+        && request.resource.data.reference == request.resource.data.bookingId
+        && request.resource.data.workerId == request.auth.uid
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+             == request.resource.data.workerId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status
+             == 'awaiting_acceptance'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('status', '') == 'booked'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('commissionState', '') == 'reserved'
+        && bookingCommissionOk(getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data)
+        && request.resource.data.amountPaisa
+             == getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.commissionPaisa
+        && request.resource.data.commissionBps
+             == getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.commissionBps
+        && request.resource.data.agreedPricePkr
+             == getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.agreedPrice
+        && walletAfterOk(request.resource.data.workerId, 'commission_reserve',
+             request.resource.data.bookingId,
+             -request.resource.data.amountPaisa, request.resource.data.amountPaisa);
+      allow create: if signedIn()
+        && request.resource.data.type == 'commission_release'
+        && ledgerShapeOk(['workerId', 'type', 'amountPaisa', 'currency',
+             'status', 'reference', 'bookingId', 'commissionBps',
+             'agreedPricePkr', 'actorId', 'createdAt'])
+        && id == request.resource.data.bookingId + '_commission_release'
+        && request.resource.data.reference == request.resource.data.bookingId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+             == request.resource.data.workerId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status
+             in ['booked', 'on_the_way', 'in_progress']
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('commissionState', '') == 'reserved'
+        && bookingCommissionOk(get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data)
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('status', '') == 'cancelled'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('commissionState', '') == 'released'
+        && request.resource.data.amountPaisa
+             == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.commissionPaisa
+        && request.resource.data.commissionBps
+             == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.commissionBps
+        && request.resource.data.agreedPricePkr
+             == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.agreedPrice
+        && walletAfterOk(request.resource.data.workerId, 'commission_release',
+             request.resource.data.bookingId,
+             request.resource.data.amountPaisa, -request.resource.data.amountPaisa)
+        && (request.auth.uid == request.resource.data.workerId
+            || request.auth.uid
+                 == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
+            || (hasModule('bookings')
+                && auditAfterOk('booking_admin_cancel_' + request.resource.data.bookingId,
+                     'adminBookingAction_cancel', request.resource.data.workerId,
+                     request.resource.data.amountPaisa, request.resource.data.bookingId)));
+      allow create: if signedIn()
+        && request.resource.data.type == 'commission_deduction'
+        && ledgerShapeOk(['workerId', 'type', 'amountPaisa', 'currency',
+             'status', 'reference', 'bookingId', 'commissionBps',
+             'agreedPricePkr', 'actorId', 'createdAt'])
+        && id == request.resource.data.bookingId + '_commission_deduction'
+        && request.resource.data.reference == request.resource.data.bookingId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+             == request.resource.data.workerId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.status
+             in ['booked', 'on_the_way', 'in_progress', 'done_by_worker']
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('commissionState', '') == 'reserved'
+        && bookingCommissionOk(get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data)
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('status', '') == 'completed'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('commissionState', '') == 'deducted'
+        && request.resource.data.amountPaisa
+             == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.commissionPaisa
+        && request.resource.data.commissionBps
+             == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.commissionBps
+        && request.resource.data.agreedPricePkr
+             == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.agreedPrice
+        && walletAfterOk(request.resource.data.workerId, 'commission_deduction',
+             request.resource.data.bookingId, 0, -request.resource.data.amountPaisa)
+        && ledgerAfterOk(request.resource.data.bookingId + '_earnings_record',
+             'earnings_record', request.resource.data.workerId,
+             get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.agreedPrice * 100,
+             request.resource.data.bookingId)
+        && (request.auth.uid == request.resource.data.workerId
+            || (hasModule('bookings')
+                && auditAfterOk('booking_admin_complete_' + request.resource.data.bookingId,
+                     'adminBookingAction_forceComplete', request.resource.data.workerId,
+                     request.resource.data.amountPaisa, request.resource.data.bookingId)));
+      // Earnings record: fixed amount from the completed booking,
+      // deterministic id, worker/admin actor only. No balance
+      // effect; the deduction path above requires it atomically.
+      allow create: if signedIn()
+        && request.resource.data.type == 'earnings_record'
+        && ledgerShapeOk(['workerId', 'type', 'amountPaisa', 'currency',
+             'status', 'reference', 'bookingId', 'actorId', 'createdAt'])
+        && id == request.resource.data.bookingId + '_earnings_record'
+        && request.resource.data.reference == request.resource.data.bookingId
+        && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
+             == request.resource.data.workerId
+        && bookingCommissionOk(get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data)
+        && request.resource.data.amountPaisa
+             == get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.agreedPrice * 100
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('status', '') == 'completed'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('commissionState', '')
+             in ['deducted', 'deducted_frozen']
+        && existsAfter(/databases/$(db)/documents/wallets/$(request.resource.data.workerId))
+        && getAfter(/databases/$(db)/documents/wallets/$(request.resource.data.workerId)).data.get('lastOp', '') == 'commission_deduction'
+        && getAfter(/databases/$(db)/documents/wallets/$(request.resource.data.workerId)).data.get('lastOpRef', '') == request.resource.data.bookingId
+        && (request.auth.uid == request.resource.data.workerId
+            || hasModule('bookings'));
+      allow create: if hasModule('payments')
+        && request.resource.data.type == 'bank_topup'
+        && ledgerShapeOk(['workerId', 'type', 'amountPaisa', 'currency',
+             'status', 'reference', 'fundingRequestId', 'actorId', 'createdAt'])
+        && request.auth.uid != request.resource.data.workerId
+        && id == request.resource.data.fundingRequestId + '_credit'
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.fundingRequestId)).data.workerId
+             == request.resource.data.workerId
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.fundingRequestId)).data.status == 'pending'
+        && get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.fundingRequestId)).data.method == 'bank_transfer'
+        && request.resource.data.amountPaisa
+             == get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.fundingRequestId)).data.amountPaisa
+        && request.resource.data.amountPaisa > 0
+        && request.resource.data.amountPaisa <= 100000000
+        && request.resource.data.reference
+             == get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.fundingRequestId)).data.get('reference', '')
+        && getAfter(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.fundingRequestId)).data.get('status', '') == 'approved'
+        && getAfter(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.fundingRequestId)).data.get('reviewerId', '') == request.auth.uid
+        && walletAfterOk(request.resource.data.workerId, 'bank_topup',
+             request.resource.data.fundingRequestId,
+             request.resource.data.amountPaisa, 0)
+        && auditAfterOk('wallet_topup_' + request.resource.data.fundingRequestId,
+             'wallet_topup_approve', request.resource.data.workerId,
+             request.resource.data.amountPaisa, request.resource.data.fundingRequestId);
+      allow create: if (hasModule('approvals') || hasModule('payments'))
+        && request.resource.data.type == 'registration_fee'
+        && ledgerShapeOk(['workerId', 'type', 'amountPaisa', 'currency',
+             'status', 'reference', 'actorId', 'createdAt'])
+        && request.auth.uid != request.resource.data.workerId
+        && id == 'regfee_' + request.resource.data.workerId
+        && request.resource.data.reference == 'registration_fee'
+        && feeSettingOk()
+        && request.resource.data.amountPaisa == feeSettingPaisa()
+        && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.status
+             in ['under_review', 'pending']
+        && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeRequired', true) != false
+        && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeStatus', 'unpaid') != 'verified'
+        && getAfter(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('status', '') == 'approved'
+        && getAfter(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('approvedBy', '') == request.auth.uid
+        && walletAfterOk(request.resource.data.workerId, 'registration_fee',
+             'registration_fee', -request.resource.data.amountPaisa, 0)
+        && auditAfterOk('regfee_' + request.resource.data.workerId,
+             'registration_fee_charge', request.resource.data.workerId,
+             request.resource.data.amountPaisa, 'registration_fee')
+        && auditAfterOk('approveWorker_' + request.resource.data.workerId,
+             'approveWorker', request.resource.data.workerId,
+             request.resource.data.amountPaisa, request.resource.data.workerId);
       allow update, delete: if false;
     }
     match /walletFundingRequests/{id} {
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid || hasModule('payments'));
-      allow create: if notMaintenance() && contactVerified()
+      allow create: if notMaintenance() && contactVerified() && notSuspended()
+        && request.resource.data.keys().hasOnly([
+             'workerId', 'method', 'amountPaisa', 'currency',
+             'reference', 'senderName', 'status', 'createdAt'])
         && request.resource.data.workerId == request.auth.uid
+        && id.matches(request.auth.uid + '_.*')
         && request.resource.data.amountPaisa is int
         && request.resource.data.amountPaisa > 0
-        && request.resource.data.amountPaisa <= 1000000000
-        && request.resource.data.keys().size() <= 15
+        && request.resource.data.amountPaisa <= 100000000
         && request.resource.data.currency == 'PKR'
+        && request.resource.data.get('reference', '') is string
+        && request.resource.data.get('reference', '').size() > 0
+        && request.resource.data.get('reference', '').size() <= 120
+        && request.resource.data.get('senderName', '') is string
+        && request.resource.data.get('senderName', '').size() <= 80
+        && request.resource.data.get('createdAt', null) == request.time
         && ((request.resource.data.method == 'bank_transfer' && request.resource.data.status == 'pending')
           || (request.resource.data.method == 'safepay' && request.resource.data.status == 'pending_verification'));
+      // Payments admin decides, never own request, audit in the
+      // same transaction; approval additionally requires the
+      // bound wallet credit + ledger in that transaction.
       allow update: if hasModule('payments')
+        && request.auth.uid != resource.data.workerId
         && resource.data.status == 'pending'
         && resource.data.method == 'bank_transfer'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status','reviewerId','reviewedAt','reason'])
-        && request.resource.data.status in ['approved','rejected']
-        && request.resource.data.reviewerId == request.auth.uid;
+        && request.resource.data.reviewerId == request.auth.uid
+        && ((request.resource.data.status == 'approved'
+              && resource.data.amountPaisa is int
+              && resource.data.amountPaisa > 0
+              && resource.data.amountPaisa <= 100000000
+              && walletAfterOk(resource.data.workerId, 'bank_topup', id,
+                   resource.data.amountPaisa, 0)
+              && ledgerAfterOk(id + '_credit', 'bank_topup',
+                   resource.data.workerId, resource.data.amountPaisa,
+                   resource.data.get('reference', ''))
+              && auditAfterOk('wallet_topup_' + id, 'wallet_topup_approve',
+                   resource.data.workerId, resource.data.amountPaisa, id))
+            || (request.resource.data.status == 'rejected'
+              && request.resource.data.get('reason', '') is string
+              && request.resource.data.get('reason', '').size() > 0
+              && auditAfterOk('wallet_topup_reject_' + id, 'wallet_topup_reject',
+                   resource.data.workerId, resource.data.amountPaisa, id)));
       allow delete: if false;
     }
     match /transactions/{id} { allow read, write: if false; }
@@ -1195,6 +2299,11 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
         || resource.data.workerId == request.auth.uid || hasModule('bookings'));
       allow create: if contactVerified()
+        && request.resource.data.keys().hasOnly([
+             'bookingId', 'customerId', 'workerId', 'reason', 'status',
+             'commissionState', 'createdAt'])
+        && request.resource.data.get('commissionState', '') == 'deducted_frozen'
+        && getAfter(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('status', '') == 'disputed'
         && id == 'dispute_' + request.resource.data.bookingId
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.status == 'open'
@@ -1208,6 +2317,10 @@ service cloud.firestore {
         && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.get('completedAt', request.time)
              + duration.value(12, 'h') >= request.time;
       allow update: if hasModule('bookings')
+        && request.auth.uid != resource.data.workerId
+        && request.auth.uid != resource.data.customerId
+        && auditAfterOk('dispute_decision_' + id, 'dispute_decision',
+             resource.data.workerId, 0, id)
         && resource.data.status == 'open'
         && request.resource.data.status == 'decided'
         && request.resource.data.get('decision', '') in ['customer_upheld', 'professional_upheld', 'no_action']

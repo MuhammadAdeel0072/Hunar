@@ -26,6 +26,12 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Hunar uses the camera only when you choose to take a photo for your profile, portfolio or chat.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Hunar accesses your photo library only when you choose a photo or video to share in chat or on your profile.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Hunar uses the microphone only when you record a voice note in chat.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Hunar uses your location only when you tap Current location, to show nearby workers and centre the map. You can always search or move the pin instead.</string>
 	<key>UIApplicationSceneManifest</key>

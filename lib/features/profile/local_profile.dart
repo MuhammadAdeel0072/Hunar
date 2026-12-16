@@ -66,6 +66,19 @@ class LocalProfile extends ChangeNotifier {
 
   bool get hasPhoto => photoBytes != null || (photoUrl?.startsWith('http') ?? false);
 
+  /// Cross-account guard: cached name/photo/favourites/addresses
+  /// belong to [_ownerUid]. When a different account is signed
+  /// in, clear them before anything can prefill from them.
+  void _adoptOwner(String uid) {
+    if (_ownerUid == uid) return;
+    _ownerUid = uid;
+    name = bio = city = '';
+    photoBase64 = photoData = photoUrl = null;
+    favourites.clear();
+    addresses.clear();
+    _syncedForUid = null;
+  }
+
   Future<void> ensureLoaded() async {
     if (_loaded) return;
     _loaded = true;
@@ -93,6 +106,11 @@ class LocalProfile extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('LocalProfile load failed: $e');
+    }
+    final uid = firebaseReady ? FirebaseAuth.instance.currentUser?.uid : null;
+    if (uid != null && _ownerUid != uid) {
+      _adoptOwner(uid);
+      await save();
     }
     notifyListeners();
   }
@@ -256,13 +274,7 @@ class LocalProfile extends ChangeNotifier {
     _syncing = true;
     try {
       await ensureLoaded();
-      if (_ownerUid != uid) {
-        _ownerUid = uid;
-        name = bio = city = '';
-        photoBase64 = photoData = photoUrl = null;
-        favourites.clear();
-        addresses.clear();
-      }
+      _adoptOwner(uid);
       final doc =
           await FirebaseFirestore.instance.collection('users').doc(uid).get();
       final m = doc.data();
@@ -340,6 +352,7 @@ class LocalProfile extends ChangeNotifier {
   }
 
   Future<void> resetForTest() async {
+    _ownerUid = null;
     name = bio = city = '';
     language = 'en';
     photoBase64 = photoData = photoUrl = null;

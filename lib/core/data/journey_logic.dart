@@ -351,6 +351,8 @@ Map<String, dynamic> bookingDocShape({
   required Object createdAt,
   String? offerId,
   Object? scheduledAt,
+  int? commissionPaisa,
+  int? commissionBps,
 }) =>
     {
       'requestId': requestId,
@@ -362,6 +364,15 @@ Map<String, dynamic> bookingDocShape({
       if (offerId != null) 'offerId': offerId,
       'scheduledAt': scheduledAt,
       'status': 'awaiting_acceptance',
+      // Commission stamped at booking creation from
+      // settings/system (rules recompute the formula, so a
+      // modified client cannot plant zero/negative commission).
+      // Worker acceptance revalidates against the then-current
+      // settings; after that the fields are immutable in rules.
+      if (commissionPaisa != null) 'commissionPaisa': commissionPaisa,
+      if (commissionBps != null) 'commissionBps': commissionBps,
+      if (commissionPaisa != null && commissionBps != null)
+        'commissionState': 'pending',
       'createdAt': createdAt,
     };
 
@@ -377,12 +388,15 @@ const notificationTypes = [
   'wallet_update',
   'support_update',
   'verification_update',
+  'request_no_offers',
 ];
 
 /// In-app notification written by the other party (no Cloud
 /// Functions on the Spark plan). Rules require: senderId == uid,
-/// userId != uid, type in [notificationTypes], read == false,
-/// title <= 120 chars, body <= 1000 chars, whitelisted keys only.
+/// type in [notificationTypes] AND bound to a real relationship
+/// (request/offer/booking/chat/announcement) between sender and
+/// recipient — announcement/wallet/verification/support types are
+/// admin-module only. read == false, title <= 120, body <= 1000.
 Map<String, dynamic> notificationDocShape({
   required String userId,
   required String senderId,

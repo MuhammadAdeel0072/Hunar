@@ -14,6 +14,12 @@
 ///
 /// These MUST stay `const bool.fromEnvironment(...)`: a runtime bool
 /// would keep the admin code in the public binary.
+///
+/// Owner decision 2026-12-16: the default is TRUE so the GitHub
+/// Pages and APK builds include the Admin login entry (Admin access
+/// remains gated by Firebase custom claims). Pass
+/// --dart-define=ADMIN_BUILD=false for a public build with no
+/// admin code.
 const bool kAdminBuild =
     bool.fromEnvironment('ADMIN_BUILD', defaultValue: true);
 

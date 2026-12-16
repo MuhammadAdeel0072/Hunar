@@ -81,23 +81,38 @@ Future<void> openChat(BuildContext context, String otherUid,
     final existing = await _db
         .collection('chats')
         .where('participants', arrayContains: me)
+        .limit(200)
         .get();
     final snap = existing.docs.where((d) => d.id == chatId).firstOrNull;
+    // Owner rule: chat ends when the service completes. Opening a
+    // completed/closed booking's chat is refused (dispute/support
+    // have their own flow); a NEW request with the same worker
+    // reopens the thread under the new request instead.
+    Map<String, dynamic>? bookingData;
+    if (bookingId != null) {
+      try {
+        bookingData =
+            (await _db.collection('bookings').doc(bookingId).get()).data();
+      } catch (_) {}
+      if (requestId == null &&
+          chatClosedForBookingStatus(bookingData?['status'] as String?)) {
+        if (context.mounted) {
+          _snack(
+              context, 'This service is completed, so chat for it is closed.');
+        }
+        return;
+      }
+    }
     if (snap == null) {
       // Roles: from the booking when there is one (a worker opening
       // the chat first must not be recorded as the customer);
       // otherwise the other side is the worker (profile/offer entry).
       var customerId = me;
       var workerId = otherUid;
-      if (bookingId != null) {
-        try {
-          final booking = await _db.collection('bookings').doc(bookingId).get();
-          final b = booking.data();
-          if (b?['customerId'] is String && b?['workerId'] is String) {
-            customerId = b!['customerId'] as String;
-            workerId = b['workerId'] as String;
-          }
-        } catch (_) {}
+      if (bookingData?['customerId'] is String &&
+          bookingData?['workerId'] is String) {
+        customerId = bookingData!['customerId'] as String;
+        workerId = bookingData['workerId'] as String;
       }
       // Other side's synced photo from their public worker doc.
       String? otherPhoto;
@@ -123,10 +138,28 @@ Future<void> openChat(BuildContext context, String otherUid,
       });
     }
     if (snap != null && (requestId != null || bookingId != null)) {
+      // Same pair, new request, but the thread still points at the
+      // old completed booking: clear that linkage or the reopened
+      // chat would stay hidden/closed. Rules allow clearing only
+      // when the old booking is in a closed status.
+      var clearBooking = false;
+      final storedBookingId = snap.data()['bookingId'] as String?;
+      if (bookingId == null &&
+          requestId != null &&
+          storedBookingId != null &&
+          storedBookingId.isNotEmpty) {
+        try {
+          final old =
+              await _db.collection('bookings').doc(storedBookingId).get();
+          clearBooking =
+              chatClosedForBookingStatus(old.data()?['status'] as String?);
+        } catch (_) {}
+      }
       try {
         await ref.update({
           if (requestId != null) 'requestId': requestId,
           if (bookingId != null) 'bookingId': bookingId,
+          if (clearBooking) 'bookingId': '',
         });
       } catch (_) {}
     }
@@ -134,10 +167,9 @@ Future<void> openChat(BuildContext context, String otherUid,
       // Repair missing/generic names so inbox search by the person's
       // real name works (older chats could store '' or 'Customer').
       final storedNames = (snap.data()['participantNames'] as Map?) ?? const {};
+      // Own entry only: rules reject writing the other side's
+      // name (they maintain their own entry).
       final repairs = <String, dynamic>{
-        if (otherName.trim().isNotEmpty &&
-            ((storedNames[otherUid] as String?)?.trim().isEmpty ?? true))
-          'participantNames.$otherUid': otherName.trim(),
         if (LocalProfile.instance.name.trim().isNotEmpty &&
             ((storedNames[me] as String?)?.trim().isEmpty ?? true))
           'participantNames.$me': LocalProfile.instance.name.trim(),
@@ -184,10 +216,14 @@ Future<void> openChatWithWorker(BuildContext context, String workerUid,
         .limit(5)
         .get()
         .timeout(const Duration(seconds: 6));
-    if (bookings.docs.isNotEmpty) {
+    // Only an ACTIVE booking keeps chat open; a completed one must
+    // not reopen the thread (a fresh bid below still can).
+    final activeBooking = bookings.docs.where(
+        (d) => !chatClosedForBookingStatus(d.data()['status'] as String?));
+    if (activeBooking.isNotEmpty) {
       if (context.mounted) {
         await openChat(context, workerUid,
-            otherName: otherName, bookingId: bookings.docs.first.id);
+            otherName: otherName, bookingId: activeBooking.first.id);
       }
       return;
     }
@@ -198,6 +234,10 @@ Future<void> openChatWithWorker(BuildContext context, String workerUid,
         .get()
         .timeout(const Duration(seconds: 6));
     for (final offer in offers.docs) {
+      if (!const {'pending', 'countered', 'accepted'}
+          .contains(offer.data()['status'])) {
+        continue;
+      }
       final requestId = offer.data()['requestId'] as String?;
       if (requestId == null) continue;
       final req = await _db.collection('requests').doc(requestId).get();
@@ -221,6 +261,64 @@ Future<void> openChatWithWorker(BuildContext context, String workerUid,
 }
 
 // ---------------------------------------------------------------- inbox
+
+/// Live inbox data: my chats plus the status of every booking I am
+/// part of, so a thread disappears from the list the moment its
+/// booking completes (owner rule 2026-12-16) without a refresh.
+/// Emits (chats snapshot, bookingId -> status).
+Stream<(QuerySnapshot<Map<String, dynamic>>, Map<String, String>)> _inboxStream(
+    String me) {
+  late StreamController<
+      (QuerySnapshot<Map<String, dynamic>>, Map<String, String>)> ctrl;
+  QuerySnapshot<Map<String, dynamic>>? chats;
+  final statuses = <String, String>{};
+  final subs = <StreamSubscription<dynamic>>[];
+  void emit() {
+    if (chats != null && !ctrl.isClosed) {
+      ctrl.add((chats!, Map.of(statuses)));
+    }
+  }
+
+  void onBookings(QuerySnapshot<Map<String, dynamic>> snap) {
+    for (final d in snap.docs) {
+      final s = d.data()['status'];
+      if (s is String) statuses[d.id] = s;
+    }
+    emit();
+  }
+
+  ctrl = StreamController(onListen: () {
+    subs.add(_db
+        .collection('chats')
+        .where('participants', arrayContains: me)
+        .limit(200)
+        .snapshots()
+        .listen((snap) {
+      chats = snap;
+      emit();
+    }, onError: ctrl.addError));
+    // Bounded; a completed booking old enough to fall outside these
+    // windows keeps its (already long-closed) thread listed until
+    // the room check — never the reverse (active chat hidden).
+    subs.add(_db
+        .collection('bookings')
+        .where('customerId', isEqualTo: me)
+        .limit(200)
+        .snapshots()
+        .listen(onBookings, onError: (_) {}));
+    subs.add(_db
+        .collection('bookings')
+        .where('workerId', isEqualTo: me)
+        .limit(200)
+        .snapshots()
+        .listen(onBookings, onError: (_) {}));
+  }, onCancel: () async {
+    for (final s in subs) {
+      await s.cancel();
+    }
+  });
+  return ctrl.stream;
+}
 
 class _InboxRow {
   _InboxRow({
@@ -469,12 +567,15 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                       actionLabel: 'Login',
                       onAction: () => context.go('/login'),
                     )
-                  : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  : StreamBuilder<
+                      (
+                        QuerySnapshot<Map<String, dynamic>>,
+                        Map<String, String>
+                      )>(
                       key: ValueKey(_retry),
-                      stream: _db
-                          .collection('chats')
-                          .where('participants', arrayContains: me)
-                          .snapshots(),
+                      // Chats + live booking statuses: a completed
+                      // booking's thread leaves this list at once.
+                      stream: _inboxStream(me),
                       builder: (context, snap) {
                         if (snap.hasError) {
                           logLoadError('chats', snap.error!);
@@ -491,7 +592,13 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                           return const Center(
                               child: CircularProgressIndicator());
                         }
-                        final rows = snap.data!.docs.map((d) {
+                        final (chatSnap, bookingStatuses) = snap.data!;
+                        final rows = chatSnap.docs
+                            // Completed/closed booking: thread is
+                            // gone from the chat list for both sides.
+                            .where((d) => chatVisibleForBooking(
+                                d.data(), bookingStatuses))
+                            .map((d) {
                           final m = d.data();
                           final names =
                               (m['participantNames'] as Map?) ?? const {};
@@ -542,7 +649,20 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                             ],
                           );
                         }).toList();
-                        return _list(_sorted(rows));
+                        final capped = chatSnap.docs.length >= 200;
+                        return Column(children: [
+                          Expanded(child: _list(_sorted(rows))),
+                          if (capped)
+                            const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Text(
+                                  'Showing 200 chats. Older chats are '
+                                  'not listed here.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      color: AppColors.textSecondary)),
+                            ),
+                        ]);
                       },
                     ),
         ),
@@ -590,7 +710,11 @@ class _Msg {
 }
 
 class _QueuedMedia {
-  _QueuedMedia(this.bytes, this.type, this.name, this.mime, {this.durationMs});
+  _QueuedMedia(this.bytes, this.type, this.name, this.mime, {this.durationMs})
+      // Stable per queued item (Stage 4): retries reuse it, so the
+      // deterministic message id dedupes an ambiguous first send.
+      : clientId = '${DateTime.now().microsecondsSinceEpoch}';
+  final String clientId;
   final Uint8List bytes;
   final String type, name, mime;
   int get size => bytes.length;
@@ -620,7 +744,44 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   String _otherUid = '';
   String? _otherPhoto;
   bool _otherPhotoTried = false;
-  bool _blocked = false;
+  bool _blocked = false; // I blocked them
+  bool _blockedByOther = false; // they blocked me
+  bool _chatClosed = false; // booking completed/closed: chat ended
+  String? _offerCheckKey;
+  Future<bool>? _offerCheckFuture;
+
+  /// Cached: is there still a live bid for this thread's request?
+  /// (Same pair, new request after an old completed booking.)
+  Future<bool> _offerStillActive(String requestId, String workerId) {
+    final key = '${requestId}_$workerId';
+    if (_offerCheckKey != key) {
+      _offerCheckKey = key;
+      _offerCheckFuture = _db
+          .collection('offers')
+          .doc(key)
+          .get()
+          .then((d) => const {'pending', 'countered', 'accepted'}
+              .contains(d.data()?['status']))
+          .catchError((_) => false);
+    }
+    return _offerCheckFuture!;
+  }
+
+  Widget _chatClosedEmpty() => FriendlyEmpty(
+        icon: Icons.check_circle_outline,
+        title: 'Service completed',
+        subtitle: 'This service is completed, so chat for it is closed. '
+            'For any issue, use the dispute option on the booking or '
+            'contact support.',
+        actionLabel: 'Back to chats',
+        onAction: () => context.go('/chats'),
+      );
+  bool get _sendBlocked => _blocked || _blockedByOther || _chatClosed;
+  String get _blockedMessage => _chatClosed
+      ? 'This service is completed, so chat for it is closed.'
+      : _blocked
+          ? 'You have blocked this user. Unblock them to send a message.'
+          : 'You cannot send messages in this chat.';
   bool _recording = false;
   DateTime? _recordStart;
   Timer? _recordTimer;
@@ -630,6 +791,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   String? _playingId;
   final List<_QueuedMedia> _uploads = [];
   Timer? _typingTimer;
+  // Stable id for the current text draft (Stage 4): generated on
+  // first send attempt, kept across a failed retry of the same
+  // draft, cleared on success or when the draft text changes.
+  String? _pendingTextClientId;
+  String? _pendingTextDraft;
   bool _typingSent = false;
 
   @override
@@ -710,40 +876,54 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Future<void> _sendReal(Map<String, dynamic> shape, String preview) async {
     final me = _uid!;
-    // _otherUid is filled from the chat stream in build(); if a send
-    // races it, resolve from the chat document instead of silently
-    // skipping the recipient's unread increment (badge stayed 0).
+    final clientId = '${shape['clientId'] ?? ''}';
+    final msgRef =
+        _chatRef.collection('messages').doc(messageDocId(me, clientId));
+    // Stage 4 duplicate prevention: message + unread increment in
+    // one transaction keyed by the deterministic message id. If a
+    // previous attempt actually committed but its response was
+    // lost, the retry sees the existing document and does nothing
+    // — no duplicate message, unread bump or notification.
+    var alreadySent = false;
     var other = _otherUid;
-    if (other.isEmpty) {
-      final doc = await _chatRef.get();
-      other = ((doc.data()?['participants'] as List?) ?? const [])
-          .whereType<String>()
-          .firstWhere((p) => p != me, orElse: () => '');
-      if (other.isNotEmpty) _otherUid = other;
-    }
-    // Message + unread increment atomically: a partial send must not
-    // deliver a message the recipient's badge never counts.
-    final batch = _db.batch();
-    batch.set(_chatRef.collection('messages').doc(), {
-      ...shape,
-      'createdAt': FieldValue.serverTimestamp(),
+    await _db.runTransaction((tx) async {
+      final existing = await tx.get(msgRef);
+      if (existing.exists) {
+        alreadySent = true;
+        return;
+      }
+      // Resolve the recipient inside the transaction when the chat
+      // stream has not filled _otherUid yet, instead of silently
+      // skipping the unread increment (badge stayed 0).
+      if (other.isEmpty) {
+        final doc = await tx.get(_chatRef);
+        other = ((doc.data()?['participants'] as List?) ?? const [])
+            .whereType<String>()
+            .firstWhere((p) => p != me, orElse: () => '');
+        if (other.isNotEmpty) _otherUid = other;
+      }
+      tx.set(msgRef, {
+        ...shape,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      tx.update(_chatRef, {
+        'lastMessage': preview,
+        'lastSenderId': me,
+        'lastMessageAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
+      });
     });
-    batch.update(_chatRef, {
-      'lastMessage': preview,
-      'lastSenderId': me,
-      'lastMessageAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-      if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
-    });
-    await batch.commit();
-    if (other.isNotEmpty) {
+    if (!alreadySent && other.isNotEmpty) {
       await sendNotification(
         userId: other,
         type: 'chat_message',
         title: 'New message',
         body: 'You have a new chat message.',
         chatId: _chatRef.id,
-        dedupeEvent: DateTime.now().millisecondsSinceEpoch.toString(),
+        // Deterministic per message: a retry overwrites the same
+        // notification document instead of duplicating it.
+        dedupeEvent: clientId,
       );
     }
   }
@@ -751,9 +931,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   Future<void> _sendText() async {
     final text = _ctrl.text.trim();
     if (text.isEmpty) return;
-    if (_blocked) {
-      _snack(context,
-          'You have blocked this user. Unblock them to send a message.');
+    if (_sendBlocked) {
+      _snack(context, _blockedMessage);
       return;
     }
     if (_uid == null) {
@@ -763,6 +942,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     _ctrl.clear();
     final reply = _replyTo;
     setState(() => _replyTo = null);
+    // Same draft retried after a failure reuses its clientId.
+    if (_pendingTextDraft != text) {
+      _pendingTextDraft = text;
+      _pendingTextClientId = '${DateTime.now().microsecondsSinceEpoch}';
+    }
     try {
       await _sendReal(
         messageDocShape(
@@ -771,10 +955,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           text: text,
           replyToId: reply?.id,
           replyToText: reply?.text,
-          clientId: '${DateTime.now().microsecondsSinceEpoch}',
+          clientId: _pendingTextClientId!,
         ),
         text,
       );
+      _pendingTextDraft = null;
+      _pendingTextClientId = null;
       _scrollDown();
     } catch (e) {
       logLoadError('send message', e);
@@ -862,11 +1048,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (mounted) _snack(context, 'Sign in to send media.');
       return;
     }
-    if (_blocked) {
-      if (mounted) {
-        _snack(context,
-            'You have blocked this user. Unblock them to send a message.');
-      }
+    if (_sendBlocked) {
+      if (mounted) _snack(context, _blockedMessage);
       return;
     }
     final q = _QueuedMedia(bytes, type, name, mime, durationMs: durationMs);
@@ -888,7 +1071,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         mediaSize: q.size,
         mediaMime: q.mime,
         durationMs: q.durationMs,
-        clientId: '${DateTime.now().microsecondsSinceEpoch}',
+        clientId: q.clientId,
       );
       await _sendReal(shape, messagePreview(shape));
       if (mounted) setState(() => _uploads.remove(q));
@@ -959,9 +1142,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       }
       return;
     }
-    if (_blocked) {
-      _snack(context,
-          'You have blocked this user. Unblock them to send a message.');
+    if (_sendBlocked) {
+      _snack(context, _blockedMessage);
       return;
     }
     // Some browsers throw on the permissions query itself; that must
@@ -1103,9 +1285,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       _snack(context, 'Sign in to share your location.');
       return;
     }
-    if (_blocked) {
-      _snack(context,
-          'You have blocked this user. Unblock them to send a message.');
+    if (_sendBlocked) {
+      _snack(context, _blockedMessage);
       return;
     }
     // Real pin only: the user's actual GPS position, never a canned point.
@@ -1474,7 +1655,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           .where('participants', arrayContains: me)
           .limit(50)
           .get();
-      targets = snap.docs.where((d) => d.id != widget.chatId).toList();
+      targets = snap.docs
+          .where((d) =>
+              d.id != widget.chatId &&
+              ((d.data()['blockedBy'] as List?) ?? const []).isEmpty)
+          .toList();
     } catch (e) {
       logLoadError('forward targets', e);
       if (mounted) _snack(context, chatErrorMessage(e));
@@ -1531,26 +1716,37 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         forwarded: true,
         clientId: '${DateTime.now().microsecondsSinceEpoch}',
       );
-      await picked.reference.collection('messages').add({
-        ...shape,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      // Atomic + deterministic id (Stage 4), same as _sendReal.
       final other = otherOf(picked);
-      await picked.reference.update({
-        'lastMessage': messagePreview(shape),
-        'lastSenderId': me,
-        'lastMessageAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-        if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
+      final fwdRef = picked.reference
+          .collection('messages')
+          .doc(messageDocId(me, '${shape['clientId']}'));
+      var alreadySent = false;
+      await _db.runTransaction((tx) async {
+        if ((await tx.get(fwdRef)).exists) {
+          alreadySent = true;
+          return;
+        }
+        tx.set(fwdRef, {
+          ...shape,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        tx.update(picked.reference, {
+          'lastMessage': messagePreview(shape),
+          'lastSenderId': me,
+          'lastMessageAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
+        });
       });
-      if (other.isNotEmpty) {
+      if (!alreadySent && other.isNotEmpty) {
         await sendNotification(
           userId: other,
           type: 'chat_message',
           title: 'New message',
           body: 'You have a new chat message.',
           chatId: picked.id,
-          dedupeEvent: DateTime.now().millisecondsSinceEpoch.toString(),
+          dedupeEvent: '${shape['clientId']}',
         );
       }
       if (mounted) _snack(context, 'Message forwarded.');
@@ -1913,26 +2109,74 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               }
             }).catchError((_) {});
           }
-          _blocked = ((cm['blockedBy'] as List?) ?? const []).contains(me);
+          final blockedBy = (cm['blockedBy'] as List?) ?? const [];
+          _blocked = blockedBy.contains(me);
+          _blockedByOther =
+              _otherUid.isNotEmpty && blockedBy.contains(_otherUid);
           final typing = (cm['typing'] as Map?) ?? const {};
           final otherTyping = typing[_otherUid] is Timestamp &&
               DateTime.now()
                       .difference((typing[_otherUid] as Timestamp).toDate())
                       .inSeconds <
                   8;
-          return Column(children: [
-            if (otherTyping)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text('typing…',
-                    style: TextStyle(
-                        color: AppColors.primary,
-                        fontStyle: FontStyle.italic,
-                        fontSize: 12.5)),
-              ),
-            Expanded(child: _messagesStream()),
-            _composer(),
-          ]);
+          Widget thread() => Column(children: [
+                if (otherTyping)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text('typing…',
+                        style: TextStyle(
+                            color: AppColors.primary,
+                            fontStyle: FontStyle.italic,
+                            fontSize: 12.5)),
+                  ),
+                Expanded(child: _messagesStream()),
+                _composer(),
+              ]);
+          final bookingId = cm['bookingId'] as String?;
+          if (bookingId == null || bookingId.isEmpty) {
+            _chatClosed = false;
+            return thread();
+          }
+          // Live booking status: the moment the service completes,
+          // this room closes for both sides (no composer, thread
+          // leaves the inbox). A newer live bid between the same
+          // pair keeps the thread open under that request.
+          return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+            key: ValueKey('booking-$bookingId'),
+            stream: _db.collection('bookings').doc(bookingId).snapshots(),
+            builder: (context, bookingSnap) {
+              final status = bookingSnap.data?.data()?['status'] as String?;
+              if (!chatClosedForBookingStatus(status)) {
+                _chatClosed = false;
+                return thread();
+              }
+              final requestId = cm['requestId'] as String?;
+              final workerId = cm['workerId'] as String?;
+              // The winning offer stays 'accepted' after completion;
+              // only a bid for a different (newer) request reopens.
+              final bookingRequestId =
+                  bookingSnap.data?.data()?['requestId'] as String?;
+              if (requestId == null ||
+                  requestId.isEmpty ||
+                  requestId == bookingRequestId ||
+                  workerId == null ||
+                  workerId.isEmpty) {
+                _chatClosed = true;
+                return _chatClosedEmpty();
+              }
+              return FutureBuilder<bool>(
+                future: _offerStillActive(requestId, workerId),
+                builder: (context, offerSnap) {
+                  if (offerSnap.data == true) {
+                    _chatClosed = false;
+                    return thread();
+                  }
+                  _chatClosed = true;
+                  return _chatClosedEmpty();
+                },
+              );
+            },
+          );
         }
         return const Center(child: CircularProgressIndicator());
       },
@@ -2228,6 +2472,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close, size: 17),
                   onPressed: () => setState(() => _replyTo = null)),
+            ]),
+          ),
+        if (_blockedByOther && !_blocked)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+                color: const Color(0xFFFDECEA),
+                borderRadius: BorderRadius.circular(10)),
+            child: const Row(children: [
+              Expanded(child: Text('You cannot send messages in this chat.')),
             ]),
           ),
         if (_blocked)

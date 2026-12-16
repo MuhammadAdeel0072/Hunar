@@ -223,11 +223,12 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                         Navigator.pop(sheetContext);
                         ref.read(selectedCategoryProvider.notifier).state =
                             w.service;
-                        ref.read(requestDraftProvider.notifier).state = ref
-                            .read(requestDraftProvider)
-                            .copyWith(
+                        // Fresh targeted draft: no description,
+                        // price or target from an earlier flow.
+                        ref.read(requestDraftProvider.notifier).state =
+                            RequestDraft(
                                 category: w.service, targetWorkerId: w.id);
-                        context.push('/request/new');
+                        context.push('/request/new?targeted=1');
                       })),
             ]),
           ]),

@@ -138,11 +138,30 @@ bool bidActive(Map<String, dynamic> o) =>
 /// the professional's own bid price. A pending counteroffer can
 /// never silently become the booking price.
 num agreedBidPrice(Map<String, dynamic> o) {
-  if (o['counterAccepted'] == true && o['counterPrice'] is num) {
+  // A counter price is valid ONLY in the exact state the worker's
+  // Accept-counter write produces: counterAccepted true, status back
+  // to pending, and price already moved to the counter price. A
+  // re-counter (status countered again) or any stale/tampered
+  // counterAccepted flag therefore falls back to the worker's own
+  // price, never to a counter the worker has not accepted.
+  if (o['counterAccepted'] == true &&
+      o['status'] != 'countered' &&
+      o['counterPrice'] is num &&
+      o['counterPrice'] == o['price']) {
     return o['counterPrice'] as num;
   }
   return (o['price'] as num?) ?? 0;
 }
+
+/// Customer counter / re-counter write. Clearing counterAccepted is
+/// mandatory: without it a second counter inherited the worker's
+/// acceptance of the first one and priced the booking at a counter
+/// nobody accepted. Firestore rules require exactly this shape.
+Map<String, dynamic> counterOfferFields(int price) => {
+      'counterPrice': price,
+      'counterAccepted': false,
+      'status': 'countered',
+    };
 
 /// Chat opens after a bid exists and stays for the winner; losing /
 /// withdrawn / declined bids close to new negotiation (FR-CHAT-001,
@@ -213,7 +232,7 @@ String? offerEligibilityReason({
   final category = '${request['category'] ?? ''}';
   if (!workerOffersCategory(worker, category)) {
     return 'Offer not sent: this request is for $category, which is not '
-        'in your profile categories (${worker['mainTrade'] ?? ''}). '
+        'in your profile professions (${[worker['mainTrade'], ...((worker['categories'] as List?) ?? const [])].where((e) => '$e'.trim().isNotEmpty).toSet().join(', ')}). '
         'Add $category in Worker Profile.';
   }
   final notified = request['notifiedWorkerIds'];

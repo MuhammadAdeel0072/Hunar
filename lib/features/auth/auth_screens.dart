@@ -14,7 +14,6 @@ import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
-import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/app_config.dart';
 import '../../core/build_flags.dart';
@@ -22,6 +21,7 @@ import 'auth_repository.dart';
 import 'auth_validators.dart';
 import 'email_verification.dart';
 import 'phone_auth.dart';
+import 'profession_picker.dart';
 import 'profile_sync.dart';
 import 'verify_email_screen.dart';
 
@@ -316,7 +316,7 @@ class _SignupState extends State<SignupScreen> {
   /// Phase 2: e-mail verification link is the only verification
   /// channel. Mobile is an optional contact field only.
   final int _method = 0;
-  String? _trade;
+  List<String> _trades = [];
   bool _loading = false;
   @override
   void dispose() {
@@ -355,13 +355,19 @@ class _SignupState extends State<SignupScreen> {
 
   Future<void> _next(WidgetRef ref) async {
     if (!_form.currentState!.validate()) return;
+    if (_worker && _trades.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Choose at least one profession.')));
+      return;
+    }
     setState(() => _loading = true);
     final data = SignupData(
         role: widget.role,
         name: _name.text.trim(),
         phone: _phone.text.trim(),
         password: _pass.text,
-        trade: _trade,
+        trade: _trades.isEmpty ? null : _trades.first,
+        trades: _trades,
         email: _email.text.trim().isEmpty ? null : _email.text.trim());
     if (_byEmail) {
       // E-mail-first: create the account, mail the verification link,
@@ -380,6 +386,18 @@ class _SignupState extends State<SignupScreen> {
       } on FirebaseAuthException catch (e) {
         if (!mounted) return;
         setState(() => _loading = false);
+        if (e.code == 'verification-send-failed') {
+          // Account created but the mail did not send: go to the
+          // verification screen where Resend is available; the
+          // account cannot enter the app until verified.
+          context.go('/verify-email',
+              extra: VerifyEmailArgs(
+                  email: data.email,
+                  errorCode: e.message,
+                  next: _dest,
+                  signupData: data, fromAuth: true));
+          return;
+        }
         if (e.code == 'email-already-in-use') {
           // Same e-mail can hold BOTH roles: sign in to the existing
           // account and the other role is added to it.
@@ -392,7 +410,8 @@ class _SignupState extends State<SignupScreen> {
                   email: data.email ?? '',
                   addRole: widget.role,
                   phone: data.phone,
-                  trade: data.trade));
+                  trade: data.trade,
+                  trades: data.allTrades));
           return;
         }
         ScaffoldMessenger.of(context).showSnackBar(
@@ -560,8 +579,8 @@ class _SignupState extends State<SignupScreen> {
                       const Padding(
                           padding: EdgeInsets.only(top: 4),
                           child: Text(
-                              'At least 8 characters, one letter and one number. '
-                              'No spaces; do not use your name or email.',
+                              '8 to 15 characters. Letters, numbers, or both '
+                              '(for example abc12345). No spaces.',
                               style: TextStyle(
                                   fontSize: 12,
                                   color: AppColors.textSecondary))),
@@ -583,25 +602,18 @@ class _SignupState extends State<SignupScreen> {
                               AuthValidators.confirmPassword(v, _pass.text)),
                       if (_worker) ...[
                         const SizedBox(height: 12),
-                        const Text('Select Your Main Profession',
+                        const Text('Select Your Professions',
                             style: TextStyle(
                                 fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 6),
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          initialValue: _trade,
-                          decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.work_outline,
-                                  color: AppColors.textSecondary),
-                              hintText: 'Choose your profession'),
-                          items: [
-                            for (final name
-                                in ref.watch(categoriesProvider).valueOrNull ??
-                                    const <String>[])
-                              DropdownMenuItem(value: name, child: Text(name))
-                          ],
-                          onChanged: (v) => setState(() => _trade = v),
-                          validator: AuthValidators.profession,
+                        // Live admin-managed list; pick one or more
+                        // (first pick is the main profession).
+                        ProfessionPicker(
+                          options:
+                              ref.watch(categoriesProvider).valueOrNull ??
+                                  const <String>[],
+                          selected: _trades,
+                          onChanged: (v) => setState(() => _trades = v),
                         ),
                       ],
                     ]),
@@ -780,11 +792,13 @@ class _OtpState extends ConsumerState<OtpScreen> {
 /// Login route arguments, incl. adding the other role to an
 /// existing account with the same e-mail.
 class LoginArgs {
-  const LoginArgs({this.email = '', this.addRole, this.phone, this.trade});
+  const LoginArgs(
+      {this.email = '', this.addRole, this.phone, this.trade, this.trades = const []});
   final String email;
   final String? addRole; // customer | worker
   final String? phone;
   final String? trade;
+  final List<String> trades;
 }
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -830,6 +844,43 @@ class _LoginState extends ConsumerState<LoginScreen> {
         await repo.loginWithMobile(_id.text, _pass.text);
       }
       if (!mounted) return;
+      // Single login form: judge the account from its claims, not
+      // from a Customer/Worker selector (there is none). An
+      // admin-claim account goes to the Admin gate in Admin builds.
+      var adminClaim = false;
+      try {
+        final claims = (await FirebaseAuth.instance.currentUser
+                ?.getIdTokenResult()
+                .timeout(const Duration(seconds: 3)))
+            ?.claims;
+        adminClaim = claims?['adminRole'] != null;
+      } catch (_) {}
+      if (!mounted) return;
+      if (adminClaim && kAdminBuild && widget.args?.addRole == null) {
+        context.go('/admin-login');
+        return;
+      }
+      // Mandatory e-mail verification: an unverified customer/worker
+      // never enters the system, even with an existing profile.
+      // Reload first so a link tapped in the mail app is picked up.
+      final loginService = ref.read(emailServiceProvider);
+      if (loginService.realAccountEmail != null &&
+          !loginService.accountEmailVerified) {
+        try {
+          await loginService.checkVerified();
+        } catch (_) {}
+        if (!mounted) return;
+        if (!loginService.accountEmailVerified) {
+          context.go('/verify-email',
+              extra: VerifyEmailArgs(
+                  email: loginService.realAccountEmail,
+                  next: '/complete-profile',
+                  signupData: const SignupData(
+                      role: 'customer', name: '', phone: '', password: ''),
+                  fromAuth: true));
+          return;
+        }
+      }
       // Resumable registration (v5.1.3): refresh the token (claims
       // may be stale after a verification link tap) and retry any
       // queued profile before deciding where to route.
@@ -884,6 +935,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
           await repo.addRoleToCurrentAccount(
               role: addRole,
               trade: widget.args?.trade,
+              trades: widget.args?.trades ?? const [],
               phone: widget.args?.phone);
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -894,9 +946,11 @@ class _LoginState extends ConsumerState<LoginScreen> {
         context.go(addRole == 'worker' ? '/worker/profile' : '/home');
         return;
       }
-      // Workers land on their dashboard; everyone else on customer home.
+      // Role judged from the account: worker-only -> Worker
+      // dashboard, customer/dual-role -> Customer Home.
       final roles = (profile?['roles'] as List?) ?? const [];
-      context.go(homeRouteForRoles(roles));
+      context.go(loginRouteForAccount(
+          roles: roles, adminClaim: adminClaim, adminBuild: kAdminBuild));
     } on FirebaseAuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -999,21 +1053,10 @@ class _LoginState extends ConsumerState<LoginScreen> {
                         trailing: Icons.arrow_forward,
                         loading: _busy,
                         onPressed: _login),
-                    const SizedBox(height: 16),
-                    const Center(
-                        child: Text('New to Hunar? Create an account as',
-                            style: AppType.caption)),
-                    const SizedBox(height: AppSpace.sm),
-                    ActionRow(children: [
-                      OutlineButtonX(
-                          label: 'Customer',
-                          icon: Icons.person_outline,
-                          onPressed: () => context.push('/choose-service')),
-                      OutlineButtonX(
-                          label: 'Worker',
-                          icon: Icons.engineering_outlined,
-                          onPressed: () => context.push('/signup/worker')),
-                    ]),
+                    // One login form only: no Customer/Worker
+                    // selector — the account's roles/claims decide
+                    // the destination after sign-in. Registration
+                    // lives on the welcome screen.
                     // Private Admin build only (const-guarded, v5.1.2).
                     if (kAdminBuild) ...[
                       const SizedBox(height: 18),

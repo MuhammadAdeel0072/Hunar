@@ -4,7 +4,6 @@ import { getAuth } from "firebase-admin/auth";
 import { getMessaging } from "firebase-admin/messaging";
 import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
-import { OWNER_SETUP_CODE_SHA256, setupCodeMatches, canClaim } from "./setupCode";
 
 initializeApp();
 const db = getFirestore();
@@ -160,78 +159,13 @@ export const setAdminRole = onCall(async (req) => {
   return { ok: true };
 });
 
-// ---------------------------------------------------------------------------
-// One-time owner claim. The first (and only) SuperAdmin is claimed with a
-// setup code whose SHA-256 hash is baked into setupCode.ts (env-overridable);
-// the plaintext code is nowhere in this repo. Once platform/owner exists or
-// any superAdmin claim exists, this path is sealed forever. Every attempt,
-// success or failure, is rate-limited (5/hour/account) and audited.
-// ---------------------------------------------------------------------------
-export const claimSuperAdmin = onCall(async (req) => {
-  if (!req.auth) throw new HttpsError("unauthenticated", "Sign in first, then claim owner setup");
-  const uid = req.auth.uid;
-  const setupCode = reqString(req, "setupCode");
-
-  // Rate limit first, in a transaction so parallel guesses cannot slip past.
-  const hourBucket = Math.floor(Date.now() / 3_600_000);
-  const attemptsRef = db.collection("platform").doc("setupAttempts");
-  const attemptKey = `${uid}_${hourBucket}`;
-  const attempts = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(attemptsRef);
-    const count = Number(snap.data()?.[attemptKey] ?? 0) + 1;
-    tx.set(attemptsRef, { [attemptKey]: count, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    return count;
-  });
-  if (attempts > 5) {
-    await audit(req, "owner.claimFailed", { reason: "rate_limited" });
-    throw new HttpsError("resource-exhausted", "Too many setup attempts. Try again in an hour.");
-  }
-
-  const expectedHash = process.env.OWNER_SETUP_CODE_SHA256 || OWNER_SETUP_CODE_SHA256;
-  if (!setupCodeMatches(setupCode, expectedHash)) {
-    await audit(req, "owner.claimFailed", { reason: "bad_code" });
-    throw new HttpsError("permission-denied", "Invalid setup code");
-  }
-
-  // An existing superAdmin (however created) seals the claim path.
-  const auth = getAuth();
-  let superAdminExists = false;
-  let pageToken: string | undefined;
-  let scanned = 0;
-  do {
-    const page = await auth.listUsers(1000, pageToken);
-    scanned += page.users.length;
-    if (page.users.some((u) => u.customClaims?.adminRole === "superAdmin")) superAdminExists = true;
-    pageToken = page.pageToken;
-  } while (!superAdminExists && pageToken && scanned < 10000);
-
-  // Transaction on platform/owner closes the race between two claimants.
-  const ownerRef = db.collection("platform").doc("owner");
-  const claimed = await db.runTransaction(async (tx) => {
-    const owner = await tx.get(ownerRef);
-    if (!canClaim({ ownerExists: owner.exists, superAdminExists })) return false;
-    tx.set(ownerRef, { superAdminUid: uid, claimedAt: FieldValue.serverTimestamp(), method: "setupCode" });
-    return true;
-  });
-  if (!claimed) {
-    await audit(req, "owner.claimFailed", { reason: "already_claimed" });
-    throw new HttpsError("failed-precondition", "Owner setup already completed");
-  }
-
-  try {
-    const user = await auth.getUser(uid);
-    await auth.setCustomUserClaims(uid, {
-      ...(user.customClaims ?? {}), adminRole: "superAdmin", adminModules: [],
-    });
-  } catch (e) {
-    // Roll the owner record back so a transient failure cannot lock the
-    // real owner out of claiming.
-    await ownerRef.delete().catch(() => undefined);
-    throw e;
-  }
-  await audit(req, "owner.claim", { uid });
-  return { ok: true, role: "superAdmin" };
-});
+// Owner-claim path REMOVED (Stage 3 security): there is no
+// setup-code endpoint that can mint a SuperAdmin. Admin claims
+// are provisioned only by the owner with the Firebase Admin SDK
+// (assign-admin-claims.js), never through a callable. If this
+// codebase is ever deployed to Blaze, deploying this revision
+// must also delete any previously deployed claimSuperAdmin
+// function; on Spark nothing here is deployed at all.
 
 // ---------------------------------------------------------------------------
 // Admin account management (SuperAdmin only).

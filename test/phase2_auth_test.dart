@@ -19,7 +19,7 @@ void main() {
     });
 
     test('signed-in unverified is redirected to verify-email', () {
-      for (final path in ['/home', '/worker', '/profile', '/requests']) {
+      for (final path in ['/home', '/worker', '/profile', '/requests', '/categories', '/location-picker', '/complete-profile', '/support', '/worker-profile/abc']) {
         expect(
             appRedirect(
                 path: path,
@@ -31,7 +31,7 @@ void main() {
       }
     });
 
-    test('unverified may reach verify-email and complete-profile', () {
+    test('unverified may reach only verify-email and auth screens', () {
       expect(
           appRedirect(
               path: '/verify-email',
@@ -41,7 +41,7 @@ void main() {
           isNull);
       expect(
           appRedirect(
-              path: '/complete-profile',
+              path: '/login',
               signedIn: true,
               firebaseReady: true,
               emailVerified: false),

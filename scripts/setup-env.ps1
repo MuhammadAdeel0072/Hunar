@@ -12,11 +12,22 @@ $rnd=New-Object byte[] 64
 $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
 try{$rng.GetBytes($rnd)}finally{$rng.Dispose()}
 $secret=[Convert]::ToBase64String($rnd)
+# Stage 5: the dev database password is generated here, never
+# hardcoded in the repo. It is written to backend/.env and to the
+# repo-root .env that docker-compose reads (both gitignored).
+# ROTATION NOTE: an older hardcoded dev password existed in git
+# history - treat it as compromised. Existing local Postgres
+# volumes keep their old password until changed inside Postgres
+# (ALTER USER) or the volume is recreated; compose env alone does
+# not rotate it.
+$dbRnd=New-Object byte[] 24
+$rng.GetBytes($dbRnd)
+$dbPassword=([Convert]::ToBase64String($dbRnd)).Replace('+','A').Replace('/','B').Replace('=','')
 # Avoid leaking generated credentials to version control; backend/.env is gitignored.
 $text=@"
 PORT=4000
 NODE_ENV=development
-DATABASE_URL=postgres://hunar:hunar_dev_password@localhost:5432/hunar
+DATABASE_URL=postgresql://hunar:$dbPassword@localhost:5432/hunar?schema=public
 JWT_SECRET=$secret
 CORS_ORIGINS=http://localhost:3000
 ADMIN_PHONE=$phone
@@ -27,6 +38,9 @@ WORKER_EASYPaisa_NUMBER=
 WORKER_JAZZCASH_NUMBER=
 "@
 Set-Content -Path $api -Value $text -Encoding UTF8
+$rootEnv=Join-Path $project '.env'
+if(!(Test-Path $rootEnv)){Set-Content -Path $rootEnv -Value "POSTGRES_PASSWORD=$dbPassword" -Encoding UTF8}
+else{Write-Host 'Root .env already exists; make sure its POSTGRES_PASSWORD matches backend/.env DATABASE_URL.'}
 $admin=Join-Path $project 'admin\.env.local'
 if(!(Test-Path $admin)){Set-Content -Path $admin -Value 'BACKEND_INTERNAL_URL=http://localhost:4000' -Encoding UTF8}
 Write-Host 'Environment files created. Keep backend/.env private and change database credentials before deploying publicly.'

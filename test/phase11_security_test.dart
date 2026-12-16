@@ -19,12 +19,12 @@ void main() {
     test('phase 11 validation caps present', () {
       expect(rules, contains('commissionBps <= 5000'));
       expect(rules, contains("hasOnly(['token', 'platform', 'updatedAt'])"));
-      expect(rules, contains('amountPaisa <= 1000000000'));
+      expect(rules, contains('amountPaisa <= 100000000'));
       expect(rules, contains("request.resource.data.get('createdAt', null) == request.time"));
       expect(rules, contains('description\', \'\').size() <= 3000'));
     });
     test('financial integrity guards', () {
-      expect(rules, contains('availablePaisa + request.resource.data.reservedPaisa'));
+      expect(rules, contains('function walletAfterOk('));
       expect(rules, contains("status == 'pending_verification'"));
       expect(rules, contains('allow update, delete: if false;'));
     });

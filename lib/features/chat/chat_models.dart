@@ -15,6 +15,15 @@ String chatIdForPair(String a, String b) {
 
 List<String> sortedPair(String a, String b) => [a, b]..sort();
 
+/// Deterministic message document id from the sender's stable
+/// clientId (Stage 4): a retry after an ambiguous failure (commit
+/// landed, response lost) targets the SAME document, so the send
+/// transaction can see it already exists and skip the duplicate
+/// message, unread increment and notification. clientId must be
+/// generated once per composed message and reused on every retry.
+String messageDocId(String senderId, String clientId) =>
+    'msg_${senderId}_$clientId';
+
 /// Chat document shape written by openChat. Must stay in lock-step with
 /// the chats/{id} block in firestore.rules.
 Map<String, dynamic> chatDocShape({
@@ -348,6 +357,50 @@ String voicePlaybackMime({String? mediaMime, String? mediaUrl}) {
   return raw.split(';').first.trim().toLowerCase();
 }
 
+/// Owner rule (2026-12-16): customer ↔ worker chat lives only while
+/// the service is active. Once the booking reaches a closed status
+/// (completed — including a later dispute, which goes through the
+/// separate dispute/support flow — cancelled, declined or expired)
+/// the thread disappears from both chat lists and no new message may
+/// be sent. Bid chats (no booking yet) stay open while the bid is
+/// live; firestore.rules already rejects sends for closed bids.
+const chatClosedBookingStatuses = {
+  'completed',
+  'disputed',
+  'cancelled',
+  'declined',
+  'expired',
+};
+
+bool chatClosedForBookingStatus(String? status) =>
+    status != null && chatClosedBookingStatuses.contains(status);
+
+/// Whether a chat document belongs in the inbox / unread badge,
+/// given the live status of its linked booking ([bookingStatuses]
+/// maps bookingId -> status). A chat with no booking (bid stage) is
+/// visible. A booking whose status is not known yet (not loaded /
+/// legacy) stays visible rather than vanishing on a guess; the room
+/// itself checks the exact booking before allowing a send.
+bool chatVisibleForBooking(
+  Map<String, dynamic> chat,
+  Map<String, String> bookingStatuses,
+) {
+  final bookingId = chat['bookingId'];
+  if (bookingId is! String || bookingId.isEmpty) return true;
+  return !chatClosedForBookingStatus(bookingStatuses[bookingId]);
+}
+
+/// Unread total counting only chats still visible (a completed
+/// booking's thread must not keep the nav badge lit).
+int chatVisibleUnreadTotal(
+  Iterable<Map<String, dynamic>> chats,
+  String me,
+  Map<String, String> bookingStatuses,
+) =>
+    chats
+        .where((c) => chatVisibleForBooking(c, bookingStatuses))
+        .fold(0, (sum, c) => sum + chatUnreadFor(c, me));
+
 /// Unread messages for [me] in one chat document (never negative).
 int chatUnreadFor(Map<String, dynamic> chat, String me) {
   final n = ((chat['unreadCounts'] as Map?)?[me] as num?)?.toInt() ?? 0;
@@ -361,11 +414,14 @@ int chatUnreadTotal(Iterable<Map<String, dynamic>> chats, String me) =>
 /// Chat badge text: 1..9 as-is, above 9 shows 9+.
 String chatBadgeLabel(int count) => count > 9 ? '9+' : '$count';
 
-/// Presence heartbeat cadence / staleness. The app writes
-/// presence/{uid} every 30s while open; older than 90s (or an
-/// explicit offline flag on background/sign-out) means offline.
-const presenceHeartbeat = Duration(seconds: 30);
-const presenceStaleAfter = Duration(seconds: 90);
+/// Presence heartbeat cadence / staleness (Stage 4 quota cut).
+/// The app writes presence/{uid} every 3 minutes while open
+/// (was 30s: ~2,880 writes/day/user on Spark); a lastSeen older
+/// than 7 minutes — more than two missed beats — or an explicit
+/// offline flag on background/sign-out means offline. Trade-off:
+/// a crashed/killed app can look online for up to ~7 minutes.
+const presenceHeartbeat = Duration(minutes: 3);
+const presenceStaleAfter = Duration(minutes: 7);
 
 bool isPresenceOnline({
   required bool? online,

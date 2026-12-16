@@ -226,7 +226,7 @@ class AuthRepository {
     }
     final profileOutcome =
         await createOrQueueProfile(
-            name: d.name, role: d.role, trade: d.trade, phone: d.phone);
+            name: d.name, role: d.role, trade: d.trade, trades: d.allTrades, phone: d.phone);
     // Optional e-mail on the mobile path: mail the verification link
     // now that the account and profile exist. Any failure is reported,
     // never fatal — the account works fully with the mobile number.
@@ -269,10 +269,11 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    List<String> trades = const [],
     String? phone,
   }) async {
     final outcome = await _createProfileOnce(
-        name: name, role: role, trade: trade, phone: phone);
+        name: name, role: role, trade: trade, trades: trades, phone: phone);
     return outcome == ProfileCreateOutcome.created;
   }
 
@@ -284,11 +285,12 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    List<String> trades = const [],
     String? phone,
   }) async {
     try {
       final outcome = await _createProfileOnce(
-          name: name, role: role, trade: trade, phone: phone);
+          name: name, role: role, trade: trade, trades: trades, phone: phone);
       lastProfileErrorCode = null;
       if (outcome != ProfileCreateOutcome.queued) {
         await _pending.clear();
@@ -303,6 +305,7 @@ class AuthRepository {
             name: name,
             role: role,
             trade: trade,
+            trades: trades,
             phone: phone,
             errorCode: lastProfileErrorCode));
       }
@@ -310,7 +313,15 @@ class AuthRepository {
     }
   }
 
-  Future<PendingProfile?> pendingProfile() => _pending.load();
+  /// Queued profile for the CURRENT account only. A pending
+  /// profile left by a different account on this device must
+  /// never prefill (name/phone/role) into this account's
+  /// Complete Profile screen.
+  Future<PendingProfile?> pendingProfile() async {
+    final pending = await _pending.load();
+    if (pending == null || pending.uid != _emailService.uid) return null;
+    return pending;
+  }
 
   /// Retries a queued profile for the signed-in user. Returns true
   /// when nothing is pending anymore (synced or already existed).
@@ -324,6 +335,7 @@ class AuthRepository {
         name: pending.name,
         role: pending.role,
         trade: pending.trade,
+        trades: pending.allTrades,
         phone: pending.phone);
     return outcome != ProfileCreateOutcome.queued;
   }
@@ -332,6 +344,7 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    List<String> trades = const [],
     String? phone,
   }) async {
     final uid = _emailService.uid!;
@@ -340,12 +353,12 @@ class AuthRepository {
     await _emailService.refreshIdToken();
     try {
       return await _writeProfile(uid,
-          name: name, role: role, trade: trade, phone: phone);
+          name: name, role: role, trade: trade, trades: trades, phone: phone);
     } catch (e) {
       if (errorCodeOf(e) != 'permission-denied') rethrow;
       await _emailService.refreshIdToken();
       return _writeProfile(uid,
-          name: name, role: role, trade: trade, phone: phone);
+          name: name, role: role, trade: trade, trades: trades, phone: phone);
     }
   }
 
@@ -355,12 +368,13 @@ class AuthRepository {
   Future<void> addRoleToCurrentAccount({
     required String role,
     String? trade,
+    List<String> trades = const [],
     String? phone,
   }) async {
     final profile = await fetchMyProfile();
     final name = (profile?['name'] as String?) ?? '';
     await createOrQueueProfile(
-        name: name, role: role, trade: trade, phone: phone);
+        name: name, role: role, trade: trade, trades: trades, phone: phone);
   }
 
   Future<ProfileCreateOutcome> _writeProfile(
@@ -368,6 +382,7 @@ class AuthRepository {
     required String name,
     required String role,
     String? trade,
+    List<String> trades = const [],
     String? phone,
   }) async {
     final existing = await _profiles.fetchUser(uid);
@@ -395,7 +410,7 @@ class AuthRepository {
             name: name, role: role, createdAt: FieldValue.serverTimestamp());
         if (fields.isNotEmpty) await _profiles.updateUser(uid, fields);
       }
-      if (role == 'worker') await _ensureWorker(uid, name, trade);
+      if (role == 'worker') await _ensureWorker(uid, name, trade, trades);
       return ProfileCreateOutcome.alreadyExists;
     }
     final email = _emailService.realAccountEmail;
@@ -427,18 +442,25 @@ class AuthRepository {
       'termsVersion': '1.2',
       'createdAt': FieldValue.serverTimestamp(),
     });
-    if (role == 'worker') await _ensureWorker(uid, name, trade);
+    if (role == 'worker') await _ensureWorker(uid, name, trade, trades);
     return ProfileCreateOutcome.created;
   }
 
-  Future<void> _ensureWorker(String uid, String name, String? trade) =>
-      _profiles.createWorkerIfAbsent(uid, {
+  Future<void> _ensureWorker(
+      String uid, String name, String? trade, List<String> trades) {
+    final picked = trades.isNotEmpty
+        ? trades
+        : [if (trade != null && trade.trim().isNotEmpty) trade.trim()];
+    return _profiles.createWorkerIfAbsent(uid, {
         'displayName': name,
-        'mainTrade': trade ?? '',
+        // Multi-profession: full list + primary mirror (first pick).
+        if (picked.isNotEmpty) 'categories': picked,
+        'mainTrade': picked.isEmpty ? '' : picked.first,
         'status': 'draft',
         'available': false,
         'ratingAvg': 0,
         'reviewCount': 0,
+        'ratingSum': 0,
         'baseFee': 0,
         'radiusKm': 10,
         'areaLabel': '',
@@ -446,6 +468,7 @@ class AuthRepository {
         'feeStatus': 'unpaid',
         'createdAt': FieldValue.serverTimestamp(),
       });
+  }
 
   /// The signed-in user's profile document, or null when registration
   /// has not finished (e.g. e-mail not verified yet).

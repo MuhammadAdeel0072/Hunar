@@ -69,7 +69,6 @@ class _FakeGateway implements AdminAuthGateway {
     calls.add('signOut');
     claims = null;
   }
-
 }
 
 Widget _loginApp(_FakeGateway gateway) {
@@ -97,7 +96,9 @@ void main() {
   });
 
   group('build split (public has no admin)', () {
-    test('default flags include accessible admin login', () {
+    test('default flags include admin (owner decision)', () {
+      // Owner 2026-12-16: ADMIN_BUILD defaults true so Pages/APK
+      // show Admin login; claims still gate access.
       expect(kAdminBuild, isTrue);
       expect(kShowGallery, isFalse);
       expect(appLabel, 'Hunar');
@@ -374,13 +375,19 @@ void main() {
               currentPassword: 'oldpass123',
               newPassword: 'short1',
               confirmPassword: 'short1'),
-          contains('10'));
+          contains('8'));
       expect(
           validateAdminPasswordChange(
               currentPassword: 'oldpass123',
               newPassword: 'onlyletters',
               confirmPassword: 'onlyletters'),
-          contains('letters and numbers'));
+          isNull);
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'abcdefghijklmnop',
+              confirmPassword: 'abcdefghijklmnop'),
+          contains('15'));
       expect(
           validateAdminPasswordChange(
               currentPassword: 'oldpass123',
@@ -496,15 +503,20 @@ void main() {
       expect(adminAccessAllowed(claims, 'approvals', false), isTrue);
       expect(adminAccessAllowed(claims, 'bookings', false), isTrue);
       expect(adminAccessAllowed(claims, 'payments', false), isFalse);
-      expect(adminAccessAllowed({'adminModules': ['users']}, 'users', false),
+      expect(
+          adminAccessAllowed({
+            'adminModules': ['users']
+          }, 'users', false),
           isFalse);
     });
 
-    testWidgets('Welcome has accessible Admin entry', (tester) async {
+    testWidgets('Welcome admin entry renders by default', (tester) async {
+      // Owner 2026-12-16: default build includes Admin login.
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: WelcomeScreen())));
       await tester.pumpAndSettle();
+      expect(kAdminBuild, isTrue);
       expect(find.text('Admin login'), findsOneWidget);
     });
   });
