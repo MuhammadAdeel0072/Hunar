@@ -26,7 +26,6 @@ abstract class AdminAuthGateway {
   /// Signs in and returns the fresh ID-token claims.
   Future<Map<String, dynamic>?> signIn(String email, String password);
 
-
   Future<Map<String, dynamic>?> refreshClaims();
 
   /// Reauthenticates with [currentPassword], then updates the
@@ -69,7 +68,6 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
 
   @override
   Future<void> signOut() => FirebaseAuth.instance.signOut();
-
 }
 
 String plainAdminAuthError(Object e) {
@@ -400,7 +398,7 @@ class _AdminChangePasswordState
               _fieldLabel('New password'),
               AppField(
                   controller: _new,
-                  hint: 'At least 10 characters, letters and numbers',
+                  hint: '8 to 15 characters, letters, numbers, or both',
                   icon: Icons.lock_outline,
                   password: true),
               const SizedBox(height: 14),

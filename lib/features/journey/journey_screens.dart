@@ -19,6 +19,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat, openChatWithWorker;
+import '../chat/chat_models.dart' show chatClosedForBookingStatus;
 import '../profile/profile_extras.dart' show FavouriteButton;
 import '../../core/widgets/pull_to_refresh.dart';
 
@@ -1548,11 +1549,13 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                         }
                       }
                     },
-                    onChat: otherUid == null
-                        ? null
-                        : () => openChat(context, otherUid,
-                            otherName: m['workerName'] as String? ?? '',
-                            bookingId: widget.bookingId),
+                    // Chat ends when the service completes.
+                    onChat:
+                        otherUid == null || chatClosedForBookingStatus(status)
+                            ? null
+                            : () => openChat(context, otherUid,
+                                otherName: m['workerName'] as String? ?? '',
+                                bookingId: widget.bookingId),
                   );
                 },
               ),
