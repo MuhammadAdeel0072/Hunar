@@ -29,13 +29,12 @@ void main() {
     });
   });
 
-  test('welcome page has no Install Hunar button or dialog', () {
+  test('welcome page has web-only Install Hunar button', () {
     final source =
         File('lib/features/auth/auth_screens.dart').readAsStringSync();
-    expect(source, isNot(contains('Install Hunar')));
-    expect(source, isNot(contains('showInstallHunarDialog')));
-    expect(source, isNot(contains('Download APK')));
-    expect(source, isNot(contains('apk_download')));
+    expect(source, contains('Install Hunar'));
+    expect(source, contains('kIsWeb'));
+    expect(source, contains('ApkDownload.url'));
     // Previous first page options remain.
     expect(source, contains("'Register as Customer'"));
     expect(source, contains("'Register as Worker'"));
