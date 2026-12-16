@@ -381,6 +381,8 @@ const notificationTypes = [
   'new_offer',
   'offer_countered',
   'offer_accepted',
+  'offer_declined',
+  'offer_withdrawn',
   'booking_update',
   'announcement',
   'chat_message',

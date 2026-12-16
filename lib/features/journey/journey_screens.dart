@@ -790,6 +790,14 @@ class _OffersState extends State<OffersScreen> {
                         : () async {
                             try {
                               await d.reference.update({'status': 'declined'});
+                              await sendNotification(
+                                userId: o['workerId'] as String? ?? '',
+                                type: 'offer_declined',
+                                title: 'Offer declined',
+                                body:
+                                    '${o['category'] ?? ''} • ${pkr(((o['price'] as num?) ?? 0).toInt())}',
+                                requestId: widget.requestId,
+                              );
                               if (context.mounted)
                                 _snack(context, 'Offer declined.');
                             } catch (e) {
@@ -1581,6 +1589,14 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                                 'createdAt': FieldValue.serverTimestamp(),
                               });
                           await batch.commit();
+                          await sendNotification(
+                            userId: '${m['workerId'] ?? ''}',
+                            type: 'booking_update',
+                            title: 'Dispute raised on your booking',
+                            body: _category,
+                            bookingId: widget.bookingId,
+                            dedupeEvent: 'disputed',
+                          );
                           if (mounted)
                             _snack(
                                 context, 'Dispute submitted for admin review.');
@@ -1636,6 +1652,7 @@ class _ReviewState extends State<ReviewScreen> {
       // can never be counted twice for one booking. Rules bind the
       // worker aggregate delta to this exact review document
       // (lastReviewId + getAfter), so no client can inflate ratings.
+      String? reviewedWorkerId;
       await _db.runTransaction((tx) async {
         final bookingRef = _db.collection('bookings').doc(widget.bookingId);
         final reviewRef =
@@ -1644,6 +1661,7 @@ class _ReviewState extends State<ReviewScreen> {
         if (!booking.exists) throw StateError('booking not found');
         final b = booking.data() ?? {};
         final existing = await tx.get(reviewRef);
+        reviewedWorkerId = '${b['workerId'] ?? ''}';
         if (existing.exists) return; // already counted exactly once
         if (!reviewEligible(
             status: '${b['status']}',
@@ -1679,6 +1697,14 @@ class _ReviewState extends State<ReviewScreen> {
           'lastReviewBookingId': widget.bookingId,
         });
       });
+      await sendNotification(
+        userId: reviewedWorkerId ?? '',
+        type: 'booking_update',
+        title: 'You received a $_rating-star review',
+        body: _text.text.trim(),
+        bookingId: widget.bookingId,
+        dedupeEvent: 'review',
+      );
       if (mounted) {
         _snack(context, 'Thank you for your review.');
         context.go('/requests');

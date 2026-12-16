@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/data/providers.dart' show adminClaimsProvider;
 
 import '../../core/data/journey_logic.dart' show statusLabel;
+import '../../core/data/notifications.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/ui_kit.dart';
@@ -1164,6 +1165,16 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
     });
     try {
       await batch.commit();
+      for (final uid in [d.data()['customerId'], d.data()['workerId']]) {
+        await sendNotification(
+          userId: '${uid ?? ''}',
+          type: 'dispute_update',
+          title: 'Dispute decision recorded',
+          body: reason.text.trim(),
+          bookingId: '${d.data()['bookingId'] ?? ''}',
+          dedupeEvent: 'decision',
+        );
+      }
       await auditAdmin('dispute_decision');
       if (mounted) adminSnack(context, 'Dispute decision recorded.');
     } catch (e) {

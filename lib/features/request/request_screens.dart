@@ -916,7 +916,29 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                                             {'status': 'cancelled'});
                                       }
                                     }
+                                    final activeWorkers = offers.docs
+                                        .where((o) => bidActive(o.data()))
+                                        .map((o) =>
+                                            '${o.data()['workerId'] ?? ''}')
+                                        .where((id) => id.isNotEmpty)
+                                        .toList();
                                     await batch.commit();
+                                    for (final wid in activeWorkers) {
+                                      await sendNotification(
+                                        userId: wid,
+                                        type: 'offer_declined',
+                                        title: 'Request cancelled by customer',
+                                        body: 'The customer cancelled this request.',
+                                        requestId: widget.requestId,
+                                        dedupeEvent: 'request_cancelled',
+                                      );
+                                    }
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(const SnackBar(
+                                              content:
+                                                  Text('Request cancelled.')));
+                                    }
                                     // Cancelled: clear any draft
                                     // target so it cannot leak into
                                     // the next generic request.
