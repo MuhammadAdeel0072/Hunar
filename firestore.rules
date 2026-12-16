@@ -498,11 +498,32 @@ service cloud.firestore {
       allow delete: if false; // soft-disable via active=false (FR-SENS-03)
     }
     match /content/{id} { allow read: if true; allow write: if false; }
+    // Help & support number (settings/support): public contact shown
+    // on Help screen, so reads are open; only settings-module admins
+    // may write, shape/format validated (client derives all forms
+    // from one number). Generic settings rule below excludes this
+    // doc so its looser shape cannot bypass this validation.
+    match /settings/support {
+      allow read: if true;
+      allow create, update: if hasModule('settings')
+        && request.resource.data.keys()
+             .hasOnly(['phoneDisplay', 'phoneIntl', 'whatsappUrl',
+                       'updatedAt', 'updatedBy'])
+        && request.resource.data.get('phoneDisplay', '')
+             .matches('^03[0-9]{2} [0-9]{7}$')
+        && request.resource.data.get('phoneIntl', '')
+             .matches('^[+]923[0-9]{9}$')
+        && request.resource.data.get('whatsappUrl', '')
+             .matches('^https://wa.me/923[0-9]{9}$')
+        && request.resource.data.get('updatedBy', '') == request.auth.uid;
+      allow delete: if false;
+    }
     match /settings/{id} {
       allow read: if signedIn(); // fee + merchant account shown to workers
       // Phase 11: commission rate bounded 0..50% (5000 bps, matches
       // client clamp); document size capped.
-      allow create, update: if (isSuper() || hasModule('settings'))
+      allow create, update: if id != 'support'
+        && (isSuper() || hasModule('settings'))
         && request.resource.data.keys().size() <= 30
         && (!('commissionBps' in request.resource.data)
             || (request.resource.data.commissionBps is int
