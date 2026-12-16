@@ -4,8 +4,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:go_router/go_router.dart';
 import 'package:pinput/pinput.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/apk_download.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/category_icons.dart';
 import '../../core/data/journey_logic.dart' show profileNeedsRepair;
@@ -119,6 +122,14 @@ class WelcomeScreen extends StatelessWidget {
                             size: 18),
                         label: const Text('Admin login')),
                   ],
+                  // Web only: on Android the app is already installed.
+                  if (kIsWeb) ...[
+                    const SizedBox(height: 14),
+                    OutlineButtonX(
+                        label: 'Install Hunar',
+                        icon: Icons.download_outlined,
+                        onPressed: () => showInstallHunarDialog(context)),
+                  ],
                   if (!AppConfig.firebaseReady) ...[
                     const SizedBox(height: 12),
                     Container(
@@ -138,6 +149,42 @@ class WelcomeScreen extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// "Install Hunar" dialog: tapping Download APK hands the APK URL to
+/// the browser, which starts the download immediately.
+Future<void> showInstallHunarDialog(BuildContext context) async {
+  final download = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      icon: const Icon(Icons.android, color: AppColors.primary, size: 36),
+      title: const Text('Install Hunar'),
+      content: const Text(
+          'Download the Hunar Android app (APK) and install it on your '
+          'phone for the best experience.'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel')),
+        FilledButton.icon(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            icon: const Icon(Icons.download_outlined),
+            label: const Text('Download APK')),
+      ],
+    ),
+  );
+  if (download != true || !context.mounted) return;
+  final uri = Uri.parse(ApkDownload.url);
+  var ok = false;
+  try {
+    ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    ok = false;
+  }
+  if (!ok && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Download could not start. Please try again.')));
+  }
 }
 
 /// SCR-002 Choose Service Type (loaded from the admin category list in production)
