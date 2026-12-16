@@ -494,6 +494,9 @@ service cloud.firestore {
         && request.resource.data.get('sortOrder', 999) is number
         && request.resource.data.get('sortOrder', 999) >= 0
         && request.resource.data.get('sortOrder', 999) <= 100000
+        && (!('subOptions' in request.resource.data)
+            || (request.resource.data.subOptions is list
+                && request.resource.data.subOptions.size() <= 20))
         && request.resource.data.keys().size() <= 12;
       allow delete: if false; // soft-disable via active=false (FR-SENS-03)
     }

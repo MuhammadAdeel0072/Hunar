@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/data/request_options.dart';
 import '../../core/data/support_logic.dart';
 import '../../core/data/journey_logic.dart'
     show approvalNeedsFeeOverride, feeStatusInfo, paymentStatusInfo;
@@ -1216,38 +1217,138 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
     final name = TextEditingController(text: adminStr(existing, 'name'));
     var pricing = adminStr(existing, 'pricingMode', 'negotiable');
     if (pricing != 'fixed' && pricing != 'negotiable') pricing = 'negotiable';
+    // "What do you need?" sub-options: stored list wins; a seeded
+    // category without the field starts from its hardcoded defaults
+    // so Admin edits the real list; a new category starts empty
+    // (customers then see generic "Other" until options are added).
+    final initialOptions = existing == null
+        ? const <String>[]
+        : existing.containsKey('subOptions')
+            ? sanitizeSubOptions(existing['subOptions'])
+            : requestOptionsForCategory(adminStr(existing, 'name'));
+    final optionCtrls = [
+      for (final o in initialOptions) TextEditingController(text: o)
+    ];
+    String? optionsError;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setLocal) => AlertDialog(
           title: Text(existing == null ? 'New category' : 'Edit category'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Category name')),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: pricing,
-              decoration: const InputDecoration(labelText: 'Pricing mode'),
-              items: const [
-                DropdownMenuItem(
-                    value: 'negotiable', child: Text('Negotiable price')),
-                DropdownMenuItem(value: 'fixed', child: Text('Fixed price')),
-              ],
-              onChanged: (v) => setLocal(() => pricing = v ?? pricing),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(
+                    controller: name,
+                    decoration:
+                        const InputDecoration(labelText: 'Category name')),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: pricing,
+                  decoration: const InputDecoration(labelText: 'Pricing mode'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'negotiable', child: Text('Negotiable price')),
+                    DropdownMenuItem(
+                        value: 'fixed', child: Text('Fixed price')),
+                  ],
+                  onChanged: (v) => setLocal(() => pricing = v ?? pricing),
+                ),
+                const SizedBox(height: 16),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('What do you need? options',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                      'Customers pick one of these in the New Request dropdown. Leave empty to show only "Other".',
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.textSecondary)),
+                ),
+                const SizedBox(height: 8),
+                for (var i = 0; i < optionCtrls.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: optionCtrls[i],
+                          maxLength: 60,
+                          decoration: InputDecoration(
+                              labelText: 'Option ${i + 1}',
+                              counterText: ''),
+                        ),
+                      ),
+                      IconButton(
+                          icon: const Icon(Icons.arrow_upward, size: 18),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: i == 0
+                              ? null
+                              : () => setLocal(() {
+                                    final c = optionCtrls.removeAt(i);
+                                    optionCtrls.insert(i - 1, c);
+                                  })),
+                      IconButton(
+                          icon: const Icon(Icons.arrow_downward, size: 18),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: i == optionCtrls.length - 1
+                              ? null
+                              : () => setLocal(() {
+                                    final c = optionCtrls.removeAt(i);
+                                    optionCtrls.insert(i + 1, c);
+                                  })),
+                      IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              setLocal(() => optionCtrls.removeAt(i))),
+                    ]),
+                  ),
+                if (optionsError != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(optionsError!,
+                        style: const TextStyle(color: Colors.red)),
+                  ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add option'),
+                    onPressed: optionCtrls.length >= 20
+                        ? null
+                        : () => setLocal(
+                            () => optionCtrls.add(TextEditingController())),
+                  ),
+                ),
+              ]),
             ),
-          ]),
+          ),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(dialogContext, false),
                 child: const Text('Cancel')),
             FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
+                onPressed: () {
+                  final raw =
+                      optionCtrls.map((c) => c.text.trim()).toList();
+                  if (raw.any((v) => v.isNotEmpty && v.length < 2)) {
+                    setLocal(() => optionsError =
+                        'Each option must be at least 2 characters.');
+                    return;
+                  }
+                  Navigator.pop(dialogContext, true);
+                },
                 child: const Text('Save')),
           ],
         ),
       ),
     );
+    final subOptions =
+        sanitizeSubOptions(optionCtrls.map((c) => c.text).toList());
     if (ok != true || name.text.trim().isEmpty || !mounted) return;
     if (!adminBackendReady) {
       adminSnack(context,
@@ -1262,6 +1363,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
           'name': name.text.trim(),
           'active': true,
           'pricingMode': pricing,
+          'subOptions': subOptions,
           'sortOrder': 999,
           'createdAt': FieldValue.serverTimestamp(),
         });
@@ -1269,6 +1371,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
         await col.doc('${existing['id']}').update({
           'name': name.text.trim(),
           'pricingMode': pricing,
+          'subOptions': subOptions,
         });
       }
       await auditAdmin('category_change');
@@ -1375,7 +1478,8 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
                                 const TextStyle(fontWeight: FontWeight.w700)),
                         Text(
                             '${visible[i]['active'] != false ? 'Visible to customers' : 'Disabled'}'
-                            ' • ${adminStr(visible[i], 'pricingMode', 'negotiable')} price',
+                            ' • ${adminStr(visible[i], 'pricingMode', 'negotiable')} price'
+                            ' • ${sanitizeSubOptions(visible[i]['subOptions']).length} options',
                             style: const TextStyle(
                                 fontSize: 12, color: AppColors.textSecondary)),
                       ]),
