@@ -87,23 +87,26 @@ Future<AdminDashboardData> _loadDashboard() async {
   // unreachable for every count does the screen show its error
   // state.
   var failures = 0;
-  Future<int> count(Query<Map<String, dynamic>> q) async {
+  final failedLabels = <String>[];
+  Future<int> count(String label, Query<Map<String, dynamic>> q) async {
     try {
       return (await q.count().get()).count ?? 0;
     } catch (e) {
       failures++;
-      logLoadError('admin dashboard count', e);
+      failedLabels.add(label);
+      logLoadError('admin dashboard count: $label', e);
       return 0;
     }
   }
 
   Future<QuerySnapshot<Map<String, dynamic>>?> docs(
-      Query<Map<String, dynamic>> q) async {
+      String label, Query<Map<String, dynamic>> q) async {
     try {
       return await q.get();
     } catch (e) {
       failures++;
-      logLoadError('admin dashboard docs', e);
+      failedLabels.add(label);
+      logLoadError('admin dashboard docs: $label', e);
       return null;
     }
   }
@@ -111,23 +114,38 @@ Future<AdminDashboardData> _loadDashboard() async {
   final since = DateTime.now().subtract(const Duration(days: 6));
   final sinceDay = DateTime(since.year, since.month, since.day);
   final results = await Future.wait<dynamic>([
-    count(db.collection('users')),
-    count(db.collection('users').where('roles', arrayContains: 'customer')),
-    count(db.collection('workers').where('status', isEqualTo: 'approved')),
-    count(db.collection('workers').where('status', isEqualTo: 'under_review')),
-    count(db.collection('feePayments').where('status', isEqualTo: 'pending')),
-    count(db.collection('requests').where('status', isEqualTo: 'open')),
-    count(db
-        .collection('bookings')
-        .where('status', whereIn: ['booked', 'on_the_way', 'in_progress'])),
-    count(db.collection('bookings').where('status', isEqualTo: 'completed')),
-    count(db.collection('disputes').where('status', isEqualTo: 'open')),
-    count(db
-        .collection('supportTickets')
-        .where('status', whereIn: ['open', 'pending', 'in_progress'])),
+    count('total users', db.collection('users')),
+    count('customers',
+        db.collection('users').where('roles', arrayContains: 'customer')),
+    count('approved workers',
+        db.collection('workers').where('status', isEqualTo: 'approved')),
+    count('pending approvals',
+        db.collection('workers').where('status', isEqualTo: 'under_review')),
+    count('pending fee payments',
+        db.collection('feePayments').where('status', isEqualTo: 'pending')),
+    count('open requests',
+        db.collection('requests').where('status', isEqualTo: 'open')),
+    count(
+        'active bookings',
+        db
+            .collection('bookings')
+            .where('status', whereIn: ['booked', 'on_the_way', 'in_progress'])),
+    count('completed jobs',
+        db.collection('bookings').where('status', isEqualTo: 'completed')),
+    count('open disputes',
+        db.collection('disputes').where('status', isEqualTo: 'open')),
+    count(
+        'open tickets',
+        db
+            .collection('supportTickets')
+            .where('status', whereIn: ['open', 'pending', 'in_progress'])),
     // Exact total via server aggregate (Stage 4): the old
     // limit(500) document fold silently under-reported fees once
-    // more than 500 payments were verified.
+    // more than 500 payments were verified. The sum aggregate
+    // needs a composite index (status + amount) that is not
+    // deployed in every project, so on failure fall back to an
+    // exact paginated document sum (status uses the automatic
+    // single-field index) instead of showing fees as 0.
     (() async {
       try {
         final snap = await db
@@ -137,35 +155,69 @@ Future<AdminDashboardData> _loadDashboard() async {
             .get();
         return snap.getSum('amount') ?? 0;
       } catch (e) {
-        failures++;
-        logLoadError('admin dashboard fees sum', e);
-        return 0;
+        logLoadError('admin dashboard fees sum aggregate', e);
+        try {
+          num total = 0;
+          Query<Map<String, dynamic>> page = db
+              .collection('feePayments')
+              .where('status', whereIn: ['verified', 'approved'])
+              .orderBy(FieldPath.documentId)
+              .limit(500);
+          while (true) {
+            final snap = await page.get();
+            for (final d in snap.docs) {
+              final amount = d.data()['amount'];
+              if (amount is num) total += amount;
+            }
+            if (snap.docs.length < 500) break;
+            page = db
+                .collection('feePayments')
+                .where('status', whereIn: ['verified', 'approved'])
+                .orderBy(FieldPath.documentId)
+                .startAfterDocument(snap.docs.last)
+                .limit(500);
+          }
+          return total;
+        } catch (e2) {
+          failures++;
+          failedLabels.add('fees collected');
+          logLoadError('admin dashboard fees sum fallback', e2);
+          return 0;
+        }
       }
     })(),
-    docs(db
-        .collection('requests')
-        .where('createdAt',
-            isGreaterThanOrEqualTo: Timestamp.fromDate(sinceDay))
-        .orderBy('createdAt', descending: true)
-        .limit(500)),
-    docs(db
-        .collection('auditLog')
-        .orderBy('createdAt', descending: true)
-        .limit(5)),
-    count(db
-        .collection('walletFundingRequests')
-        .where('status', isEqualTo: 'pending')),
+    docs(
+        'recent requests',
+        db
+            .collection('requests')
+            .where('createdAt',
+                isGreaterThanOrEqualTo: Timestamp.fromDate(sinceDay))
+            .orderBy('createdAt', descending: true)
+            .limit(500)),
+    docs(
+        'recent activity',
+        db
+            .collection('auditLog')
+            .orderBy('createdAt', descending: true)
+            .limit(5)),
+    count(
+        'pending wallet top-ups',
+        db
+            .collection('walletFundingRequests')
+            .where('status', isEqualTo: 'pending')),
     // Exact per-day request counts (Stage 4): the 7-day chart no
     // longer depends on the 500-document sample below.
     for (var i = 0; i < 7; i++)
-      count(db
-          .collection('requests')
-          .where('createdAt',
-              isGreaterThanOrEqualTo:
-                  Timestamp.fromDate(sinceDay.add(Duration(days: i))))
-          .where('createdAt',
-              isLessThan:
-                  Timestamp.fromDate(sinceDay.add(Duration(days: i + 1))))),
+      count(
+          'requests per day',
+          db
+              .collection('requests')
+              .where('createdAt',
+                  isGreaterThanOrEqualTo:
+                      Timestamp.fromDate(sinceDay.add(Duration(days: i))))
+              .where('createdAt',
+                  isLessThan:
+                      Timestamp.fromDate(sinceDay.add(Duration(days: i + 1))))),
   ]);
   const totalQueries = 21;
   if (failures >= totalQueries) {
@@ -233,9 +285,10 @@ Future<AdminDashboardData> _loadDashboard() async {
     activity: activity,
     partialNote: [
       if (failures > 0)
-        'Some counts could not be read ($failures of $totalQueries) '
-            'and show as 0. Check the admin modules on this account '
-            'and that the latest Firestore rules are deployed.',
+        'Some counts could not be read ($failures of $totalQueries: '
+            '${failedLabels.join(', ')}) and show as 0. Check the '
+            'admin modules on this account and that the latest '
+            'Firestore rules are deployed.',
       if (recentRequests.length >= 500)
         'Category breakdown is based on the newest 500 requests '
             'from the last 7 days; totals and the daily chart are exact.',
