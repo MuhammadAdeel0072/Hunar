@@ -93,14 +93,22 @@ String? appRedirect({
   final isProtected =
       _protectedPrefixes.any((p) => path == p || path.startsWith(p));
   if (!signedIn && isProtected) return '/login';
-  // Phase 2: e-mail verification is the only verification channel.
-  // Signed-in but unverified users may only reach verification and
-  // profile completion; every other protected route waits.
+  // E-mail verification is mandatory (owner decision 2026-12-16):
+  // a signed-in but unverified customer/worker cannot enter the
+  // system at all. Only the verification screen and the public
+  // auth screens are reachable; browsing, location, profile
+  // completion and every protected route wait until verified.
+  const unverifiedAllowed = [
+    '/verify-email',
+    '/login',
+    '/signup',
+    '/forgot-password',
+    '/choose-service',
+  ];
   if (signedIn &&
       !emailVerified &&
-      isProtected &&
-      path != '/verify-email' &&
-      path != '/complete-profile') {
+      path != '/' &&
+      !unverifiedAllowed.any((a) => path == a || path.startsWith('$a/'))) {
     return '/verify-email';
   }
   return null;
@@ -215,13 +223,10 @@ List<RouteBase> _baseRoutes() => [
           builder: (_, s) => SignupScreen(role: s.pathParameters['role']!)),
       GoRoute(
           path: '/login',
-          builder: (_, state) =>
-              LoginScreen(
-                  initialPhone:
-                      state.extra is String ? state.extra as String : '',
-                  args: state.extra is LoginArgs
-                      ? state.extra as LoginArgs
-                      : null)),
+          builder: (_, state) => LoginScreen(
+              initialPhone: state.extra is String ? state.extra as String : '',
+              args:
+                  state.extra is LoginArgs ? state.extra as LoginArgs : null)),
       GoRoute(
           path: '/forgot-password',
           builder: (_, __) => const ForgotPasswordScreen()),

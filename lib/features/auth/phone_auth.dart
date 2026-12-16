@@ -92,8 +92,7 @@ String mapAuthError(String? code, [String? message]) {
     case 'user-not-found':
       return 'Wrong mobile number / e-mail or password.';
     case 'weak-password':
-      return 'Password is too weak. Use at least 8 characters with a letter '
-          'and a number.';
+      return 'Password is too weak. Use 8 to 15 characters, letters or numbers.';
     case 'email-already-in-use':
     case 'credential-already-in-use':
       return 'This number already has an account. Please log in.';

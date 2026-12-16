@@ -99,8 +99,7 @@ String mapEmailError(String? code, [String? message]) {
     case 'network-request-failed':
       return 'No internet connection. Check your connection and try again.';
     case 'weak-password':
-      return 'Password is too weak. Use at least 8 characters with a letter '
-          'and a number.';
+      return 'Password is too weak. Use 8 to 15 characters, letters or numbers.';
     case 'wrong-password':
     case 'invalid-credential':
     case 'user-not-found':

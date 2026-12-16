@@ -58,11 +58,15 @@ void main() {
     test('validates password strength and confirmation', () {
       expect(AuthValidators.newPassword(''), contains('required'));
       expect(AuthValidators.newPassword('abc123'), contains('at least 8'));
-      expect(AuthValidators.newPassword('abcdefgh'), contains('one number'));
-      expect(AuthValidators.newPassword('12345678'), contains('one letter'));
+      // Owner policy 2026-12-16: 8-15 chars, letters and/or numbers.
+      expect(AuthValidators.newPassword('abcdefgh'), isNull);
+      expect(AuthValidators.newPassword('12345678'), isNull);
+      expect(AuthValidators.newPassword('abc12345'), isNull);
+      expect(AuthValidators.newPassword('abcdefghijklmnop'),
+          contains('15 characters or less'));
       expect(AuthValidators.newPassword('abcd 1234'), contains('spaces'));
       expect(AuthValidators.newPassword('ali12345', email: 'ali@example.com'),
-          contains('email name'));
+          isNull);
       expect(AuthValidators.newPassword('secret123'), isNull);
       expect(
           AuthValidators.confirmPassword('', 'secret123'), contains('Confirm'));

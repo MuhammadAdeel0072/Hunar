@@ -375,13 +375,19 @@ void main() {
               currentPassword: 'oldpass123',
               newPassword: 'short1',
               confirmPassword: 'short1'),
-          contains('10'));
+          contains('8'));
       expect(
           validateAdminPasswordChange(
               currentPassword: 'oldpass123',
               newPassword: 'onlyletters',
               confirmPassword: 'onlyletters'),
-          contains('letters and numbers'));
+          isNull);
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'abcdefghijklmnop',
+              confirmPassword: 'abcdefghijklmnop'),
+          contains('15'));
       expect(
           validateAdminPasswordChange(
               currentPassword: 'oldpass123',

@@ -85,7 +85,7 @@ String plainAdminAuthError(Object e) {
       case 'user-disabled':
         return 'This account has been disabled.';
       case 'weak-password':
-        return 'Password is too weak. Use at least 10 characters with letters and numbers.';
+        return 'Password is too weak. Use 8 to 15 characters with letters or numbers.';
       case 'email-already-in-use':
         return 'An account already exists for this email. Enter its password, '
             'or sign in from Admin login.';
@@ -104,12 +104,19 @@ String plainAdminAuthError(Object e) {
 /// Passwords are only passed to Firebase Auth; they are never
 /// stored in Firestore or logged.
 String? validateAdminPassword(String password) {
-  if (password.length < 10) {
-    return 'Use at least 10 characters.';
+  // Same owner password policy as sign-up: 8-15 characters,
+  // letters and/or numbers.
+  if (password.length < 8) {
+    return 'Use at least 8 characters.';
   }
-  if (!RegExp(r'[A-Za-z]').hasMatch(password) ||
-      !RegExp(r'[0-9]').hasMatch(password)) {
-    return 'Use both letters and numbers.';
+  if (password.length > 15) {
+    return 'Use 15 characters or less.';
+  }
+  if (password.contains(RegExp(r'\s'))) {
+    return 'Password cannot contain spaces.';
+  }
+  if (!RegExp(r'[A-Za-z0-9]').hasMatch(password)) {
+    return 'Use letters or numbers.';
   }
   return null;
 }
@@ -382,7 +389,7 @@ class _AdminChangePasswordState
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _adminAuthHeader('Change password',
-                  'Enter your current password, then choose a new password with at least 10 characters, including letters and numbers.'),
+                  'Enter your current password, then choose a new password of 8 to 15 characters, letters, numbers, or both.'),
               _fieldLabel('Current password'),
               AppField(
                   controller: _current,
