@@ -10,6 +10,7 @@ import '../../features/admin/admin_people.dart';
 import '../../features/admin/admin_screens.dart';
 import '../../features/auth/auth_screens.dart';
 import '../../features/auth/complete_profile_screen.dart';
+import '../../features/auth/session_restore.dart';
 import '../../features/auth/verify_email_screen.dart';
 import '../../features/home/home_screens.dart';
 import '../../features/journey/journey_screens.dart';
@@ -202,7 +203,10 @@ List<RouteBase> publicAppRoutes() => _baseRoutes();
 List<RouteBase> adminAppRoutes() => [..._baseRoutes(), ...adminRoutes()];
 
 List<RouteBase> _baseRoutes() => [
-      GoRoute(path: '/', builder: (_, __) => const WelcomeScreen()),
+      // Cold start: signed-in accounts restore straight to their
+      // role home (or verify/complete-profile/Admin login);
+      // Welcome is only for signed-out users.
+      GoRoute(path: '/', builder: (_, __) => const SessionRestoreScreen()),
       GoRoute(
           path: '/choose-service',
           builder: (_, __) => const ChooseServiceScreen()),
@@ -267,7 +271,8 @@ List<RouteBase> _baseRoutes() => [
               purpose: s.uri.queryParameters['purpose'])),
       GoRoute(
           path: '/request/new',
-          builder: (_, __) => const CreateRequestScreen()),
+          builder: (_, s) => CreateRequestScreen(
+              targeted: s.uri.queryParameters['targeted'] == '1')),
       GoRoute(path: '/request/price', builder: (_, __) => const PriceScreen()),
       GoRoute(
           path: '/request/waiting/:id',

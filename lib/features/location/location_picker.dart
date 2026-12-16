@@ -209,6 +209,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
               'available': false,
               'ratingAvg': 0,
               'reviewCount': 0,
+              'ratingSum': 0,
               'baseFee': 0,
               'radiusKm': 10,
               'areaLabel': point.areaLabel,

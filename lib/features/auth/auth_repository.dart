@@ -310,7 +310,15 @@ class AuthRepository {
     }
   }
 
-  Future<PendingProfile?> pendingProfile() => _pending.load();
+  /// Queued profile for the CURRENT account only. A pending
+  /// profile left by a different account on this device must
+  /// never prefill (name/phone/role) into this account's
+  /// Complete Profile screen.
+  Future<PendingProfile?> pendingProfile() async {
+    final pending = await _pending.load();
+    if (pending == null || pending.uid != _emailService.uid) return null;
+    return pending;
+  }
 
   /// Retries a queued profile for the signed-in user. Returns true
   /// when nothing is pending anymore (synced or already existed).
@@ -439,6 +447,7 @@ class AuthRepository {
         'available': false,
         'ratingAvg': 0,
         'reviewCount': 0,
+        'ratingSum': 0,
         'baseFee': 0,
         'radiusKm': 10,
         'areaLabel': '',

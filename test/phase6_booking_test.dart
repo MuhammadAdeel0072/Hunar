@@ -129,7 +129,7 @@ void main() {
     test('rules mirror lifecycle, chat context, immutable price', () {
       final rules = File('firestore.rules').readAsStringSync();
       expect(rules, contains("status == 'awaiting_acceptance'"));
-      expect(rules, contains("'agreedPrice', 'createdAt', 'scheduledAt'"));
+      expect(rules, contains("'agreedPrice', 'createdAt', 'status', 'scheduledAt'"));
       expect(rules, contains("duration.value(12, 'h')"));
       expect(rules, contains('Losing/closed bids reject new messages'));
       expect(rules, contains('FR-CHAT-001: a chat exists only for a bid'));

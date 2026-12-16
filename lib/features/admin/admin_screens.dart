@@ -122,14 +122,28 @@ Future<AdminDashboardData> _loadDashboard() async {
     count(db
         .collection('supportTickets')
         .where('status', whereIn: ['open', 'pending', 'in_progress'])),
-    docs(db
-        .collection('feePayments')
-        .where('status', whereIn: ['verified', 'approved']).limit(500)),
+    // Exact total via server aggregate (Stage 4): the old
+    // limit(500) document fold silently under-reported fees once
+    // more than 500 payments were verified.
+    (() async {
+      try {
+        final snap = await db
+            .collection('feePayments')
+            .where('status', whereIn: ['verified', 'approved'])
+            .aggregate(sum('amount'))
+            .get();
+        return snap.getSum('amount') ?? 0;
+      } catch (e) {
+        failures++;
+        logLoadError('admin dashboard fees sum', e);
+        return 0;
+      }
+    })(),
     docs(db
         .collection('requests')
         .where('createdAt',
             isGreaterThanOrEqualTo: Timestamp.fromDate(sinceDay))
-        .orderBy('createdAt')
+        .orderBy('createdAt', descending: true)
         .limit(500)),
     docs(db
         .collection('auditLog')
@@ -138,17 +152,26 @@ Future<AdminDashboardData> _loadDashboard() async {
     count(db
         .collection('walletFundingRequests')
         .where('status', isEqualTo: 'pending')),
+    // Exact per-day request counts (Stage 4): the 7-day chart no
+    // longer depends on the 500-document sample below.
+    for (var i = 0; i < 7; i++)
+      count(db
+          .collection('requests')
+          .where('createdAt',
+              isGreaterThanOrEqualTo:
+                  Timestamp.fromDate(sinceDay.add(Duration(days: i))))
+          .where('createdAt',
+              isLessThan:
+                  Timestamp.fromDate(sinceDay.add(Duration(days: i + 1))))),
   ]);
-  const totalQueries = 14;
+  const totalQueries = 21;
   if (failures >= totalQueries) {
     // Firestore unreachable / rules refusing everything: surface a
     // real error with retry, never silent zeros.
     throw StateError('dashboard unreachable');
   }
 
-  final fees =
-      ((results[10] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [])
-          .fold<num>(0, (total, d) => total + adminNum(d.data(), 'amount'));
+  final fees = results[10] as num;
   final recentRequests =
       (results[11] as QuerySnapshot<Map<String, dynamic>>?)?.docs ?? const [];
 
@@ -156,14 +179,7 @@ Future<AdminDashboardData> _loadDashboard() async {
   final perDay = <(String, num)>[];
   for (var i = 0; i < 7; i++) {
     final day = sinceDay.add(Duration(days: i));
-    final n = recentRequests.where((d) {
-      final created = parseAdminDate(d.data()['createdAt']);
-      return created != null &&
-          created.year == day.year &&
-          created.month == day.month &&
-          created.day == day.day;
-    }).length;
-    perDay.add((dayNames[day.weekday - 1], n));
+    perDay.add((dayNames[day.weekday - 1], results[14 + i] as int));
   }
   final catCounts = <String, int>{};
   for (final d in recentRequests) {
@@ -188,7 +204,7 @@ Future<AdminDashboardData> _loadDashboard() async {
                 ].where((s) => s.isNotEmpty).join(' \u2022 ')
               ))
           .toList()
-      : recentRequests.reversed
+      : recentRequests
           .take(5)
           .map((d) => (
                 'New request \u2014 ${adminStr(d.data(), 'category')}',
@@ -212,11 +228,15 @@ Future<AdminDashboardData> _loadDashboard() async {
     requestsLast7Days: perDay,
     requestsByCategory: byCategory,
     activity: activity,
-    partialNote: failures == 0
-        ? ''
-        : 'Some counts could not be read ($failures of $totalQueries). '
-            'Check the admin modules on this account and that the latest '
-            'Firestore rules are deployed.',
+    partialNote: [
+      if (failures > 0)
+        'Some counts could not be read ($failures of $totalQueries) '
+            'and show as 0. Check the admin modules on this account '
+            'and that the latest Firestore rules are deployed.',
+      if (recentRequests.length >= 500)
+        'Category breakdown is based on the newest 500 requests '
+            'from the last 7 days; totals and the daily chart are exact.',
+    ].join(' '),
   );
 }
 
@@ -315,7 +335,8 @@ class AdminDashboardBody extends StatelessWidget {
                                       color: AppColors.primary),
                                   onPressed: onRetry,
                                 )),
-                      const Text('Live platform figures',
+                      const Text(
+                          'Platform figures — pull to refresh; auto-refreshes every 2 minutes',
                           style: TextStyle(
                               color: AppColors.textSecondary, fontSize: 12.5)),
                       const SizedBox(height: 12),
@@ -520,41 +541,26 @@ class AdminDashboardScreen extends StatefulWidget {
 
 class _AdminDashboardState extends State<AdminDashboardScreen> {
   int _retry = 0;
-  final _subs = <StreamSubscription<dynamic>>[];
-  Timer? _debounce;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
-    // Realtime: any change in these collections reloads the
-    // dashboard figures without a manual refresh, on any device.
+    // Stage 4: the dashboard used to hold SEVEN whole-collection
+    // snapshots() listeners (every fee/worker/request/booking/...
+    // document) just to trigger a reload — unbounded reads on
+    // Spark. Figures now refresh on pull-to-refresh, the refresh
+    // button, and every 2 minutes while the dashboard is open.
     if (adminBackendReady) {
-      final db = FirebaseFirestore.instance;
-      for (final c in [
-        'feePayments',
-        'walletFundingRequests',
-        'workers',
-        'requests',
-        'bookings',
-        'disputes',
-        'supportTickets',
-      ]) {
-        _subs.add(db.collection(c).snapshots().listen((_) {
-          _debounce?.cancel();
-          _debounce = Timer(const Duration(milliseconds: 600), () {
-            if (mounted) setState(() => _retry++);
-          });
-        }, onError: (_) {}));
-      }
+      _refreshTimer = Timer.periodic(const Duration(minutes: 2), (_) {
+        if (mounted) setState(() => _retry++);
+      });
     }
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
-    for (final sub in _subs) {
-      sub.cancel();
-    }
+    _refreshTimer?.cancel();
     super.dispose();
   }
 
@@ -896,6 +902,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                   stream: FirebaseFirestore.instance
                       .collection('workers')
                       .where('status', isEqualTo: 'under_review')
+                      .limit(100) // bounded (Stage 4) queue page
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
@@ -1115,6 +1122,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                   stream: FirebaseFirestore.instance
                       .collection('feePayments')
                       .where('status', isEqualTo: 'pending')
+                      .limit(100) // bounded (Stage 4) queue page
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
@@ -1380,6 +1388,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
                   key: ValueKey(_retry),
                   stream: FirebaseFirestore.instance
                       .collection('categories')
+                      .limit(200) // bounded (Stage 4)
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
@@ -1478,7 +1487,8 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
     if (!await ensureStepUp(context) || !mounted) return;
     try {
       await FirebaseFirestore.instance.collection('settings').doc('fees').set({
-        'registrationFee': int.tryParse(_fee.text.trim()) ?? 500,
+        'registrationFee':
+            (int.tryParse(_fee.text.trim()) ?? 500).clamp(0, 100000),
         'easypaisaNumber': _easypaisa.text.trim(),
         'jazzcashNumber': _jazzcash.text.trim(),
         'merchantAccount': _merchant.text.trim(),

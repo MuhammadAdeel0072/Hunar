@@ -834,6 +834,7 @@ class _AdminAnalyticsState extends State<AdminAnalyticsScreen> {
   List<(String, num)> _byArea = const [];
   List<(String, num)> _noResult = const [];
   int _totalRequests = 0;
+  bool _sampleCapped = false;
   int _completed = 0;
 
   @override
@@ -873,6 +874,9 @@ class _AdminAnalyticsState extends State<AdminAnalyticsScreen> {
           .where('status', isEqualTo: 'completed')
           .count()
           .get();
+      // Exact total (Stage 4): docs.length was capped at 500 and
+      // silently presented as the total.
+      final total = await db.collection('requests').count().get();
       List<(String, num)> sorted(Map<String, int> m) =>
           (m.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
               .take(6)
@@ -884,7 +888,8 @@ class _AdminAnalyticsState extends State<AdminAnalyticsScreen> {
         _byCategory = sorted(cat);
         _byArea = sorted(area);
         _noResult = sorted(expired);
-        _totalRequests = requests.docs.length;
+        _totalRequests = total.count ?? requests.docs.length;
+        _sampleCapped = requests.docs.length >= 500;
         _completed = bookings.count ?? 0;
       });
     } catch (e) {
@@ -950,6 +955,16 @@ class _AdminAnalyticsState extends State<AdminAnalyticsScreen> {
                                     label: 'Completed jobs',
                                     value: '$_completed')),
                           ]),
+                          if (_sampleCapped)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 12),
+                              child: Text(
+                                  'Breakdowns below are based on a '
+                                  '500-request sample; the totals above '
+                                  'are exact.',
+                                  style: TextStyle(
+                                      color: AppColors.textSecondary)),
+                            ),
                           const AdminSectionTitle('Top categories'),
                           _barsCard('Requests by category', _byCategory),
                           const AdminSectionTitle('Top areas / cities'),
@@ -988,6 +1003,7 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                   stream: FirebaseFirestore.instance
                       .collection('disputes')
                       .orderBy('createdAt', descending: true)
+                      .limit(100) // bounded (Stage 4): newest 100
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
@@ -1079,6 +1095,11 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                   ],
                 )));
     if (ok != true || reason.text.trim().isEmpty) return;
+    final me = FirebaseAuth.instance.currentUser?.uid ?? '';
+    if (me == d.data()['workerId'] || me == d.data()['customerId']) {
+      adminSnack(context, 'You cannot decide a dispute on your own booking.');
+      return;
+    }
     final db = FirebaseFirestore.instance;
     final batch = db.batch();
     batch.update(d.reference, {
@@ -1087,6 +1108,14 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
       'decisionReason': reason.text.trim(),
       'decidedBy': FirebaseAuth.instance.currentUser?.uid ?? '',
       'decidedAt': FieldValue.serverTimestamp(),
+    });
+    batch.set(db.collection('auditLog').doc('dispute_decision_${d.id}'), {
+      'action': 'dispute_decision',
+      'actorId': FirebaseAuth.instance.currentUser?.uid ?? '',
+      'workerId': '${d.data()['workerId'] ?? ''}',
+      'amountPaisa': 0,
+      'reference': d.id,
+      'createdAt': FieldValue.serverTimestamp(),
     });
     batch.set(d.reference.collection('history').doc('decision'), {
       'action': 'decision',

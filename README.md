@@ -1,122 +1,134 @@
-# Hunar Near Me
+# Hunar
 
-**Version 5.1.11** · Local Skill & Talent
+Local skilled-worker marketplace for Pakistan (Islamabad/Rawalpindi
+pilot area): customers post a job, approved professionals bid,
+one winner is booked, they chat, track, complete, pay the
+professional directly, and review. Hunar records payments; it
+never holds service money. Commission is a global
+admin-configurable rate (initially 5%), reserved from the
+professional's wallet on booking acceptance and deducted on
+completion.
 
-Hunar Near Me is a mobile marketplace for Pakistan that helps customers find,
-compare, negotiate with, book and chat with local skilled workers —
-electricians, plumbers, carpenters, AC technicians and other trades —
-anywhere in the country. One Flutter app carries three experiences:
-**Customer**, **Worker**, and a role-gated **Admin mode** (SRS v5.1, CR-02;
-there is no separate web admin panel).
+**Status: Firebase Spark pilot, not production-ready.** See
+`docs/KNOWN_LIMITATIONS.md` and `docs/PILOT_LAUNCH_CHECKLIST.md`
+before any launch claim.
 
-## Highlights
+## Stack and hard constraints
 
-- **Dual verification** — register and sign in with email (one-time code
-  or verification link) or mobile number (SMS one-time code sent to
-  whatever number the user enters, via Firebase Phone Auth). Both methods
-  can be linked on one account.
-- **Map-first discovery** — Google-Maps-style full-screen map with place
-  suggestions while typing, category chips, worker pins and a nearby list.
-  No Google API key required (CARTO/OpenStreetMap tiles, Nominatim search).
-- **Requests, offers and bookings** — post a job, receive offers, negotiate,
-  accept, track and review. Approved/accepted items leave the pending queues
-  immediately.
-- **Customer–worker chat** — realtime text, photos, video, documents, voice
-  notes, location sharing, replies, reactions, typing and read ticks.
-- **Worker profiles** — photo, services and base fees, portfolio, ratings,
-  availability and service radius, editable in the app.
-- **Synced profile photo** — set once in Edit profile and it follows the
-  account to any device (customer, worker and Admin), showing on the home
-  header, profile, worker cards/profiles and chat. The photo is compressed
-  on the phone and stored in Firestore, so no paid storage plan is needed.
-- **Admin dashboard** — KPIs, worker approvals, registration-fee review,
-  users, requests/bookings, categories, areas, support and moderation,
-  announcements, admin accounts and roles, audit log, analytics, settings,
-  and a Branding module to change the in-app logo and app name. The admin
-  always sees each worker's fee status (Paid, Pending or Unpaid, with
-  amount, method and date), and payment never blocks approval: approving
-  before fee verification is an explicit, audit-logged "Approve anyway".
-- **Profile roles** — every profile shows its own role (Customer, Worker
-  or Admin).
-- **Support** — call or WhatsApp **0326 2630381** from Help and support.
-- English-only interface with a consistent design system.
+- Flutter app at the repo root (Riverpod, go_router).
+  Pinned SDK: **Flutter 3.50.1 / Dart 3.14** (CI enforces this).
+- Firebase project **`hunar-near-me-2026`**, **free Spark plan
+  only**: no Blaze, no billing, no Cloud Functions deployment,
+  no paid services. Anything that needs a trusted server
+  (Safepay crediting automation, FCM push sending, scheduled
+  jobs, payouts) is deferred or done as a clearly-labelled local
+  demo (`backend-demo/`, Safepay Sandbox + tunnel, $0/month).
+- Auth is **email/password with email verification only**.
+  There is no phone/SMS verification.
+- Firestore is the database; `firestore.rules` is the security
+  boundary. **The owner publishes rules manually** in the
+  Firebase Console; nothing in this repo auto-deploys rules.
+- Chat media, profile photos and portfolio images travel as
+  capped base64 inside Firestore documents (650 KB raw cap),
+  because Storage buckets require Blaze. `storage.rules` is
+  kept closed-by-default for a future bucket.
+- Maps are free OpenStreetMap/CARTO tiles; no Google Maps key.
 
 ## Two builds from one codebase
 
-| Build | Flavor | Who it is for |
+| Build | Command | Who |
 |---|---|---|
-| Public | `public` | Everyone — customer + worker only, no admin code in the binary |
-| Admin | `admin` (`--dart-define=ADMIN_BUILD=true`) | Project owner only — full admin dashboard, separate admin password + TOTP |
+| Public (default) | `flutter build apk --release --flavor public --dart-define=ADMIN_BUILD=false` | Everyone: customer + worker, **no admin code** |
+| Private Admin | `flutter build apk --release --flavor admin --dart-define=ADMIN_BUILD=true` | Owner only |
 
-Never share the Admin APK. Real protection is Firebase custom claims plus the
-separate admin password and server-verified TOTP, not hiding the file.
+`ADMIN_BUILD` defaults to **false** (fail-closed): forgetting
+the define produces a public build, never an admin build.
+Admin access itself is email/password plus Firebase custom
+claims (`adminRole`/`adminModules`); there is no TOTP and no
+admin self-registration. Never share the Admin APK.
 
-## Architecture
+Web (public only): `flutter build web --release
+--dart-define=ADMIN_BUILD=false --base-href /Hunar/`
+deployed to GitHub Pages by `.github/workflows/pages.yml`.
 
-| Part | Technology |
-|---|---|
-| Mobile app (repo root) | Flutter + Dart, Riverpod, go_router |
-| Authentication | Firebase Authentication (Email/Password + Phone Auth) |
-| Database | Cloud Firestore, secured by `firestore.rules` |
-| File storage | Firebase Storage, secured by `storage.rules` |
-| Server logic | Cloud Functions for Firebase (`functions/`, TypeScript) |
-| Push notifications | Firebase Cloud Messaging |
-| Maps | flutter_map + CARTO Voyager / Esri satellite, Nominatim suggestions |
+## Run locally
 
-Admin power lives in Firebase custom claims (`adminRole`, `adminModules`).
-The SuperAdmin holds full control; other admin roles see only granted modules.
-
-## Getting started
-
-### Prerequisites
-
-- Flutter SDK (stable) and Android Studio / Android SDK
-- A Firebase project with Authentication (Email/Password and Phone providers
-  enabled), Cloud Firestore, Storage and Cloud Functions
-- Phone Auth SMS requires the Blaze (pay-as-you-go) plan
-
-### Run the app
-
-```bash
-git clone https://github.com/maharyasirsumra1/Hunar-Near-Me.git
-cd Hunar-Near-Me
+```powershell
 flutter pub get
-flutter run --flavor public
+flutter run --flavor public --dart-define=ADMIN_BUILD=false
+# owner admin build:
+flutter run --flavor admin --dart-define=ADMIN_BUILD=true
 ```
 
-Place your own `google-services.json` in `android/app/` and register your
-signing certificate SHA-1/SHA-256 fingerprints in the Firebase console.
+Reference data seed (categories/settings, create-if-missing,
+safe to re-run; needs `firebase login` first):
 
-### Deploy the backend
-
-```bash
-firebase deploy --only firestore:rules,storage,functions
+```powershell
+node scripts/seed_firestore.mjs --dry-run
+node scripts/seed_firestore.mjs
 ```
 
-Until the backend is deployed the app shows clearly labelled Demo content so
-every screen can be explored; real data replaces it automatically and the two
-are never mixed.
+## CI and release
 
-### Build release APKs
+GitHub Actions (`.github/workflows/`), all pinned to Flutter
+3.50.1, all gated on `flutter analyze` (errors fatal;
+infos/warnings reported) **and** `flutter test` before any
+deploy/build job runs:
 
-```bash
-flutter build apk --release --flavor public
-flutter build apk --release --flavor admin --dart-define=ADMIN_BUILD=true
-```
+- `ci.yml` — analyze + test on push/PR.
+- `pages.yml` — gate, then build web with `ADMIN_BUILD=false`
+  and deploy GitHub Pages.
+- `build-apk.yml` — gate, then build the public APK and publish
+  `hunar.apk` to the GitHub Release tagged `latest`.
 
-## Repository layout
+Known gate blockers today: golden-test drift. Goldens must be
+regenerated on the pinned SDK and visually reviewed; do not
+blindly `--update-goldens`.
 
-- `lib/` — Flutter app (features: auth, home/map, request, journey, chat,
-  worker, profile, admin)
-- `functions/` — Cloud Functions (TypeScript)
-- `firestore.rules`, `storage.rules`, `firebase.json` — backend configuration
-- `assets/` — app logo, category and hero artwork
-- `test/` — widget and unit tests (`flutter test`)
-- `docs/` — setup, security and testing notes
-- `backend/`, `admin/`, `flutter_app/` — earlier prototypes, kept for
-  reference (legacy; not part of the current app)
+`pubspec.lock` note: the lockfile may drift from `pubspec.yaml`
+(it was generated on a newer SDK than some checkouts). CI runs
+plain `flutter pub get`, not `--enforce-lockfile`, until the
+lockfile is regenerated and committed with Flutter 3.50.1;
+then switch CI to `--enforce-lockfile`.
 
-## Project
+## Android signing
 
-Built by Muhammad Yasir and Shoaib Pervaiz, BS Software Engineering,
-Riphah International University, Islamabad, from SRS v5.1 (Final, CR-02).
+Release signing needs the owner's upload keystore — none is
+committed and none must be invented.
+
+- Local: create `android/key.properties` (gitignored) with
+  `storeFile`, `storePassword`, `keyAlias`, `keyPassword`
+  (`storeFile` is relative to `android/app/`).
+- CI: set secrets `ANDROID_KEYSTORE_BASE64`,
+  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+  `ANDROID_KEY_PASSWORD`.
+- Fail-closed: with `HUNAR_REQUIRE_RELEASE_SIGNING=true` (CI
+  sets it when secrets exist) a missing/incomplete keystore
+  **fails the build**. Without it, builds fall back to debug
+  signing with a loud warning, as the current pilot APK does.
+  Debug-signed APKs are pilot-only, not Play Store ready.
+
+## Rules tests
+
+Firestore rules have an emulator test scaffold in
+`rules-tests/` (see its README). It needs Java + firebase-tools;
+it is **not** run in CI yet and must not be claimed as passing
+until actually run.
+
+## Legacy directories (report-only)
+
+`admin/`, `backend/`, `flutter_app/`, `otp-backend/`,
+`android_snippets/`, `web-app/` are legacy/orphaned code kept
+for reference. They are not built, deployed, or depended on by
+the Flutter app, and are not deleted without owner approval.
+The legacy NestJS dev database password that was hardcoded in
+`docker-compose.yml`/`scripts/setup-env.ps1` has been replaced
+with a generated/env value; the old value remains in git
+history, so treat it as compromised and rotate any local
+Postgres volume that still uses it.
+
+## Docs
+
+SRS/SDA and phase docs live in `docs/` (`SRS_HUNAR_CURRENT.md`,
+`SDA_HUNAR.md`, `PHASE_*.md`). The visible app name is only
+"Hunar" everywhere.

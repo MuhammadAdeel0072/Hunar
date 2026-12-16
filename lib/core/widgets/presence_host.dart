@@ -11,7 +11,8 @@ import '../data/providers.dart' show firebaseReady;
 ///
 /// While signed in and the app is in the foreground this host:
 ///  * heartbeats `presence/{uid}` ({online, lastSeen, updatedAt})
-///    every 30s, and writes online:false on background/sign-out.
+///    every 3 minutes (Stage 4 quota cut; stale after 7), and
+///    writes online:false on background/sign-out.
 ///    Presence writes fail silently until the presence rules are
 ///    published; nothing else depends on them.
 ///  * marks incoming chat messages delivered (`deliveredTo` union)
@@ -95,6 +96,12 @@ class _PresenceHostState extends State<PresenceHost>
     _chatsSub = FirebaseFirestore.instance
         .collection('chats')
         .where('participants', arrayContains: uid)
+        // Bounded (Stage 4): delivered receipts are marked for the
+        // first 200 chats; beyond that a chat still gets receipts
+        // when opened. Unordered on purpose: ordering by
+        // lastMessageAt would hide brand-new chats that have no
+        // lastMessageAt yet.
+        .limit(200)
         .snapshots()
         .listen(_onChats, onError: (_) {
       // A terminated stream never recovers alone; without this a

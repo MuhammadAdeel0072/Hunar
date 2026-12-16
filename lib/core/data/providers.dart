@@ -303,6 +303,7 @@ final categoriesProvider = StreamProvider<List<String>>((ref) {
   return FirebaseFirestore.instance
       .collection('categories')
       .where('active', isEqualTo: true)
+      .limit(200) // bounded (Stage 4); catalogue is admin-curated
       .snapshots()
       .map((s) {
     final rows = s.docs
@@ -343,8 +344,8 @@ final popularAreasProvider = StreamProvider<Map<String, LatLng>>((ref) {
         if ((r['name'] as String?)?.trim().isNotEmpty == true &&
             r['lat'] is num &&
             r['lng'] is num)
-          (r['name'] as String).trim():
-              LatLng((r['lat'] as num).toDouble(), (r['lng'] as num).toDouble()),
+          (r['name'] as String).trim(): LatLng(
+              (r['lat'] as num).toDouble(), (r['lng'] as num).toDouble()),
     };
   });
 });

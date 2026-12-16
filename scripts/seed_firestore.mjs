@@ -35,7 +35,7 @@
 //   node scripts/seed_firestore.mjs --dry-run   # print payloads only
 //   node scripts/seed_firestore.mjs             # seed missing docs
 //   node scripts/seed_firestore.mjs --force     # refresh reference docs
-//   node scripts/seed_firestore.mjs --project hunar-near-me
+//   node scripts/seed_firestore.mjs --project hunar-near-me-2026
 
 import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -48,7 +48,8 @@ const projectArg = args.indexOf('--project');
 const project =
   (projectArg >= 0 && args[projectArg + 1]) ||
   process.env.FIREBASE_PROJECT ||
-  'hunar-near-me';
+  'hunar-near-me-2026'; // the real Spark project; the old
+  // 'hunar-near-me' default seeded the wrong project
 
 if (args.includes('--help') || args.includes('-h')) {
   console.log(

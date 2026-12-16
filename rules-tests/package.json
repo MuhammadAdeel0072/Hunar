@@ -1,0 +1,14 @@
+{
+  "name": "hunar-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Firestore rules emulator tests (Stage 6 scaffold). Requires Java + firebase-tools; NOT run in CI yet.",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project hunar-near-me-2026 \"node --test rules.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.0",
+    "firebase": "^11.0.0",
+    "firebase-tools": "^13.0.0"
+  }
+}

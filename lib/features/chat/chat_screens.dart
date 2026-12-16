@@ -81,6 +81,7 @@ Future<void> openChat(BuildContext context, String otherUid,
     final existing = await _db
         .collection('chats')
         .where('participants', arrayContains: me)
+        .limit(200)
         .get();
     final snap = existing.docs.where((d) => d.id == chatId).firstOrNull;
     if (snap == null) {
@@ -134,10 +135,9 @@ Future<void> openChat(BuildContext context, String otherUid,
       // Repair missing/generic names so inbox search by the person's
       // real name works (older chats could store '' or 'Customer').
       final storedNames = (snap.data()['participantNames'] as Map?) ?? const {};
+      // Own entry only: rules reject writing the other side's
+      // name (they maintain their own entry).
       final repairs = <String, dynamic>{
-        if (otherName.trim().isNotEmpty &&
-            ((storedNames[otherUid] as String?)?.trim().isEmpty ?? true))
-          'participantNames.$otherUid': otherName.trim(),
         if (LocalProfile.instance.name.trim().isNotEmpty &&
             ((storedNames[me] as String?)?.trim().isEmpty ?? true))
           'participantNames.$me': LocalProfile.instance.name.trim(),
@@ -474,6 +474,11 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                       stream: _db
                           .collection('chats')
                           .where('participants', arrayContains: me)
+                          // Bounded (Stage 4). Unordered: ordering
+                          // by lastMessageAt would hide new chats
+                          // with no message yet. Footer note below
+                          // when the cap is hit.
+                          .limit(200)
                           .snapshots(),
                       builder: (context, snap) {
                         if (snap.hasError) {
@@ -542,7 +547,20 @@ class _ChatInboxState extends State<ChatInboxScreen> {
                             ],
                           );
                         }).toList();
-                        return _list(_sorted(rows));
+                        final capped = snap.data!.docs.length >= 200;
+                        return Column(children: [
+                          Expanded(child: _list(_sorted(rows))),
+                          if (capped)
+                            const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Text(
+                                  'Showing 200 chats. Older chats are '
+                                  'not listed here.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      color: AppColors.textSecondary)),
+                            ),
+                        ]);
                       },
                     ),
         ),
@@ -590,7 +608,11 @@ class _Msg {
 }
 
 class _QueuedMedia {
-  _QueuedMedia(this.bytes, this.type, this.name, this.mime, {this.durationMs});
+  _QueuedMedia(this.bytes, this.type, this.name, this.mime, {this.durationMs})
+      // Stable per queued item (Stage 4): retries reuse it, so the
+      // deterministic message id dedupes an ambiguous first send.
+      : clientId = '${DateTime.now().microsecondsSinceEpoch}';
+  final String clientId;
   final Uint8List bytes;
   final String type, name, mime;
   int get size => bytes.length;
@@ -620,7 +642,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   String _otherUid = '';
   String? _otherPhoto;
   bool _otherPhotoTried = false;
-  bool _blocked = false;
+  bool _blocked = false; // I blocked them
+  bool _blockedByOther = false; // they blocked me
+  bool get _sendBlocked => _blocked || _blockedByOther;
+  String get _blockedMessage => _blocked
+      ? 'You have blocked this user. Unblock them to send a message.'
+      : 'You cannot send messages in this chat.';
   bool _recording = false;
   DateTime? _recordStart;
   Timer? _recordTimer;
@@ -630,6 +657,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   String? _playingId;
   final List<_QueuedMedia> _uploads = [];
   Timer? _typingTimer;
+  // Stable id for the current text draft (Stage 4): generated on
+  // first send attempt, kept across a failed retry of the same
+  // draft, cleared on success or when the draft text changes.
+  String? _pendingTextClientId;
+  String? _pendingTextDraft;
   bool _typingSent = false;
 
   @override
@@ -710,40 +742,54 @@ class _ChatRoomState extends State<ChatRoomScreen> {
 
   Future<void> _sendReal(Map<String, dynamic> shape, String preview) async {
     final me = _uid!;
-    // _otherUid is filled from the chat stream in build(); if a send
-    // races it, resolve from the chat document instead of silently
-    // skipping the recipient's unread increment (badge stayed 0).
+    final clientId = '${shape['clientId'] ?? ''}';
+    final msgRef =
+        _chatRef.collection('messages').doc(messageDocId(me, clientId));
+    // Stage 4 duplicate prevention: message + unread increment in
+    // one transaction keyed by the deterministic message id. If a
+    // previous attempt actually committed but its response was
+    // lost, the retry sees the existing document and does nothing
+    // — no duplicate message, unread bump or notification.
+    var alreadySent = false;
     var other = _otherUid;
-    if (other.isEmpty) {
-      final doc = await _chatRef.get();
-      other = ((doc.data()?['participants'] as List?) ?? const [])
-          .whereType<String>()
-          .firstWhere((p) => p != me, orElse: () => '');
-      if (other.isNotEmpty) _otherUid = other;
-    }
-    // Message + unread increment atomically: a partial send must not
-    // deliver a message the recipient's badge never counts.
-    final batch = _db.batch();
-    batch.set(_chatRef.collection('messages').doc(), {
-      ...shape,
-      'createdAt': FieldValue.serverTimestamp(),
+    await _db.runTransaction((tx) async {
+      final existing = await tx.get(msgRef);
+      if (existing.exists) {
+        alreadySent = true;
+        return;
+      }
+      // Resolve the recipient inside the transaction when the chat
+      // stream has not filled _otherUid yet, instead of silently
+      // skipping the unread increment (badge stayed 0).
+      if (other.isEmpty) {
+        final doc = await tx.get(_chatRef);
+        other = ((doc.data()?['participants'] as List?) ?? const [])
+            .whereType<String>()
+            .firstWhere((p) => p != me, orElse: () => '');
+        if (other.isNotEmpty) _otherUid = other;
+      }
+      tx.set(msgRef, {
+        ...shape,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      tx.update(_chatRef, {
+        'lastMessage': preview,
+        'lastSenderId': me,
+        'lastMessageAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
+      });
     });
-    batch.update(_chatRef, {
-      'lastMessage': preview,
-      'lastSenderId': me,
-      'lastMessageAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-      if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
-    });
-    await batch.commit();
-    if (other.isNotEmpty) {
+    if (!alreadySent && other.isNotEmpty) {
       await sendNotification(
         userId: other,
         type: 'chat_message',
         title: 'New message',
         body: 'You have a new chat message.',
         chatId: _chatRef.id,
-        dedupeEvent: DateTime.now().millisecondsSinceEpoch.toString(),
+        // Deterministic per message: a retry overwrites the same
+        // notification document instead of duplicating it.
+        dedupeEvent: clientId,
       );
     }
   }
@@ -751,9 +797,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
   Future<void> _sendText() async {
     final text = _ctrl.text.trim();
     if (text.isEmpty) return;
-    if (_blocked) {
-      _snack(context,
-          'You have blocked this user. Unblock them to send a message.');
+    if (_sendBlocked) {
+      _snack(context, _blockedMessage);
       return;
     }
     if (_uid == null) {
@@ -763,6 +808,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
     _ctrl.clear();
     final reply = _replyTo;
     setState(() => _replyTo = null);
+    // Same draft retried after a failure reuses its clientId.
+    if (_pendingTextDraft != text) {
+      _pendingTextDraft = text;
+      _pendingTextClientId = '${DateTime.now().microsecondsSinceEpoch}';
+    }
     try {
       await _sendReal(
         messageDocShape(
@@ -771,10 +821,12 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           text: text,
           replyToId: reply?.id,
           replyToText: reply?.text,
-          clientId: '${DateTime.now().microsecondsSinceEpoch}',
+          clientId: _pendingTextClientId!,
         ),
         text,
       );
+      _pendingTextDraft = null;
+      _pendingTextClientId = null;
       _scrollDown();
     } catch (e) {
       logLoadError('send message', e);
@@ -862,11 +914,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       if (mounted) _snack(context, 'Sign in to send media.');
       return;
     }
-    if (_blocked) {
-      if (mounted) {
-        _snack(context,
-            'You have blocked this user. Unblock them to send a message.');
-      }
+    if (_sendBlocked) {
+      if (mounted) _snack(context, _blockedMessage);
       return;
     }
     final q = _QueuedMedia(bytes, type, name, mime, durationMs: durationMs);
@@ -888,7 +937,7 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         mediaSize: q.size,
         mediaMime: q.mime,
         durationMs: q.durationMs,
-        clientId: '${DateTime.now().microsecondsSinceEpoch}',
+        clientId: q.clientId,
       );
       await _sendReal(shape, messagePreview(shape));
       if (mounted) setState(() => _uploads.remove(q));
@@ -959,9 +1008,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       }
       return;
     }
-    if (_blocked) {
-      _snack(context,
-          'You have blocked this user. Unblock them to send a message.');
+    if (_sendBlocked) {
+      _snack(context, _blockedMessage);
       return;
     }
     // Some browsers throw on the permissions query itself; that must
@@ -1103,9 +1151,8 @@ class _ChatRoomState extends State<ChatRoomScreen> {
       _snack(context, 'Sign in to share your location.');
       return;
     }
-    if (_blocked) {
-      _snack(context,
-          'You have blocked this user. Unblock them to send a message.');
+    if (_sendBlocked) {
+      _snack(context, _blockedMessage);
       return;
     }
     // Real pin only: the user's actual GPS position, never a canned point.
@@ -1474,7 +1521,11 @@ class _ChatRoomState extends State<ChatRoomScreen> {
           .where('participants', arrayContains: me)
           .limit(50)
           .get();
-      targets = snap.docs.where((d) => d.id != widget.chatId).toList();
+      targets = snap.docs
+          .where((d) =>
+              d.id != widget.chatId &&
+              ((d.data()['blockedBy'] as List?) ?? const []).isEmpty)
+          .toList();
     } catch (e) {
       logLoadError('forward targets', e);
       if (mounted) _snack(context, chatErrorMessage(e));
@@ -1531,26 +1582,37 @@ class _ChatRoomState extends State<ChatRoomScreen> {
         forwarded: true,
         clientId: '${DateTime.now().microsecondsSinceEpoch}',
       );
-      await picked.reference.collection('messages').add({
-        ...shape,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      // Atomic + deterministic id (Stage 4), same as _sendReal.
       final other = otherOf(picked);
-      await picked.reference.update({
-        'lastMessage': messagePreview(shape),
-        'lastSenderId': me,
-        'lastMessageAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-        if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
+      final fwdRef = picked.reference
+          .collection('messages')
+          .doc(messageDocId(me, '${shape['clientId']}'));
+      var alreadySent = false;
+      await _db.runTransaction((tx) async {
+        if ((await tx.get(fwdRef)).exists) {
+          alreadySent = true;
+          return;
+        }
+        tx.set(fwdRef, {
+          ...shape,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        tx.update(picked.reference, {
+          'lastMessage': messagePreview(shape),
+          'lastSenderId': me,
+          'lastMessageAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          if (other.isNotEmpty) 'unreadCounts.$other': FieldValue.increment(1),
+        });
       });
-      if (other.isNotEmpty) {
+      if (!alreadySent && other.isNotEmpty) {
         await sendNotification(
           userId: other,
           type: 'chat_message',
           title: 'New message',
           body: 'You have a new chat message.',
           chatId: picked.id,
-          dedupeEvent: DateTime.now().millisecondsSinceEpoch.toString(),
+          dedupeEvent: '${shape['clientId']}',
         );
       }
       if (mounted) _snack(context, 'Message forwarded.');
@@ -1913,7 +1975,10 @@ class _ChatRoomState extends State<ChatRoomScreen> {
               }
             }).catchError((_) {});
           }
-          _blocked = ((cm['blockedBy'] as List?) ?? const []).contains(me);
+          final blockedBy = (cm['blockedBy'] as List?) ?? const [];
+          _blocked = blockedBy.contains(me);
+          _blockedByOther =
+              _otherUid.isNotEmpty && blockedBy.contains(_otherUid);
           final typing = (cm['typing'] as Map?) ?? const {};
           final otherTyping = typing[_otherUid] is Timestamp &&
               DateTime.now()
@@ -2228,6 +2293,17 @@ class _ChatRoomState extends State<ChatRoomScreen> {
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close, size: 17),
                   onPressed: () => setState(() => _replyTo = null)),
+            ]),
+          ),
+        if (_blockedByOther && !_blocked)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+                color: const Color(0xFFFDECEA),
+                borderRadius: BorderRadius.circular(10)),
+            child: const Row(children: [
+              Expanded(child: Text('You cannot send messages in this chat.')),
             ]),
           ),
         if (_blocked)

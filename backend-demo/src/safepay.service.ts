@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 @Injectable() export class SafepayService{
-  private base=process.env.SAFEPAY_ENV==='production'?'https://api.getsafepay.com':'https://sandbox.api.getsafepay.com';
+  private base='https://sandbox.api.getsafepay.com'; // sandbox only, always
   async createSession(orderId:string,amountPaisa:number){
     const key=process.env.SAFEPAY_API_KEY, secret=process.env.SAFEPAY_SECRET_KEY;
     if(!key||!secret) throw new BadRequestException('safepay-not-configured');

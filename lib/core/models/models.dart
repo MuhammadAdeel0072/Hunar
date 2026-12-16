@@ -137,7 +137,8 @@ class RequestDraft {
           LocationPoint? location,
           int? price,
           DateTime? scheduledAt,
-          String? targetWorkerId}) =>
+          String? targetWorkerId,
+          bool clearTargetWorker = false}) =>
       RequestDraft(
           category: category ?? this.category,
           subService: subService ?? this.subService,
@@ -145,7 +146,17 @@ class RequestDraft {
           location: location ?? this.location,
           price: price ?? this.price,
           scheduledAt: scheduledAt ?? this.scheduledAt,
-          targetWorkerId: targetWorkerId ?? this.targetWorkerId);
+          // Explicit clear: copyWith(targetWorkerId: null) alone
+          // cannot distinguish "keep" from "clear", which is how a
+          // targeted worker leaked into the next generic request.
+          targetWorkerId:
+              clearTargetWorker ? null : (targetWorkerId ?? this.targetWorkerId));
+
+  /// Same draft with no targeted worker (generic request).
+  RequestDraft clearedTarget() => copyWith(clearTargetWorker: true);
+
+  bool get isTargeted =>
+      targetWorkerId != null && targetWorkerId!.isNotEmpty;
 }
 
 class SignupData {

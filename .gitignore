@@ -47,3 +47,28 @@ local.properties
 *.keystore
 *.jks
 key.properties
+
+# Stage 5 gaps: credentials, build artifacts, test output, firebase
+# Service-account / admin SDK keys (never commit)
+*service-account*.json
+*serviceAccount*.json
+firebase-adminsdk*.json
+*-firebase-adminsdk-*.json
+google-credentials*.json
+# Android signing + artifacts
+*.aab
+*.apk
+upload-keystore.jks
+android/key.properties
+# Golden-test failure output
+test/failures/
+# Firebase CLI local state
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+# Local env variants not covered above
+.env.local
+.env.*.local
+admin/.env.local
+backend/.env

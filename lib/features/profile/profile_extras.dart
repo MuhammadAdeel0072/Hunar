@@ -15,6 +15,7 @@ import '../../core/widgets/connection_status.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show WorkerCard;
+import 'account_deletion.dart';
 import 'local_profile.dart';
 
 export 'local_profile.dart';
@@ -71,9 +72,10 @@ class _EditProfileState extends ConsumerState<EditProfileScreen> {
   void initState() {
     super.initState();
     final lp = LocalProfile.instance;
-    // Pull the account photo/profile from the server (other device).
-    lp.syncWithFirestore();
-    lp.ensureLoaded().then((_) async {
+    // Pull the account photo/profile from the server (other device)
+    // BEFORE pre-filling, so a previous account's cached name/bio/
+    // city/photo can never appear in this account's form.
+    lp.syncWithFirestore().then((_) => lp.ensureLoaded()).then((_) async {
       if (!mounted) return;
       final profile = ref.read(myProfileProvider).valueOrNull;
       _name.text =
@@ -628,13 +630,28 @@ class SettingsScreen extends ConsumerWidget {
               subtitle: const Text(
                   'Permanently delete your account and profile data'),
               onTap: () async {
+                final passwordCtrl = TextEditingController();
                 final ok = await showDialog<bool>(
                   context: context,
                   builder: (dialog) => AlertDialog(
                     title: const Text('Delete your account?'),
-                    content:
-                        const Text('This cannot be undone. Your profile, saved '
-                            'addresses and favourites will be deleted.'),
+                    content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('This cannot be undone. Your profile, '
+                              'worker listing, saved addresses and '
+                              'favourites will be deleted. Chat, booking '
+                              'and payment history is kept for the other '
+                              'party and for audit records.'),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: passwordCtrl,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                                labelText: 'Enter your password to confirm'),
+                          ),
+                        ]),
                     actions: [
                       TextButton(
                           onPressed: () => Navigator.pop(dialog, false),
@@ -649,23 +666,18 @@ class SettingsScreen extends ConsumerWidget {
                 );
                 if (ok != true || !context.mounted) return;
                 try {
-                  final user = FirebaseAuth.instance.currentUser;
-                  if (user != null) {
-                    await FirebaseFirestore.instance
-                        .collection('users')
-                        .doc(user.uid)
-                        .delete()
-                        .catchError((_) {});
-                    await user.delete();
-                  }
-                  await lp.resetForTest();
+                  await deleteMyAccount(password: passwordCtrl.text);
                   if (context.mounted) context.go('/');
+                } on AccountDeletionException catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(SnackBar(content: Text(e.message)));
+                  }
                 } catch (e) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content:
-                            Text('Could not delete your account. Please log in '
-                                'again and try once more.')));
+                        content: Text('Could not delete your account. '
+                            'Please check your connection and try again.')));
                   }
                 }
               },

@@ -169,6 +169,24 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     }
   }
 
+  /// "Later / Skip" while still unverified must not loop: every
+  /// protected route (and '/' session restore) redirects straight
+  /// back here for an unverified account — the legacy-account
+  /// verify loop. Exit to public browsing instead; signing in
+  /// again returns here until the e-mail is verified.
+  /// /complete-profile is the one protected route the router
+  /// allows unverified, so that next-step is kept.
+  void _leaveLater() {
+    final verified = _phase == _Phase.verified ||
+        (_service.realAccountEmail != null &&
+            _service.accountEmailVerified);
+    if (verified || widget.args.next == '/complete-profile') {
+      _leave();
+      return;
+    }
+    context.go('/categories');
+  }
+
   void _showAddForm() => setState(() {
         _phaseBeforeAddForm = _phase;
         _phase = _Phase.addForm;
@@ -197,7 +215,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
       await _verifyLater();
       return;
     }
-    _leave();
+    _leaveLater();
   }
 
   Future<String?> _askPassword(String code) => showDialog<String>(
@@ -528,7 +546,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
                 child: const Text('Verify later — go to login'))
           else
             TextButton(
-                onPressed: _busy ? null : _leave,
+                onPressed: _busy ? null : _leaveLater,
                 child: const Text('Skip for now')),
         ]),
       );
@@ -588,7 +606,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
             child: const Text('Verify later — go to login')),
       if (!_registration)
         TextButton(
-            onPressed: _busy ? null : _leave, child: const Text('Later')),
+            onPressed: _busy ? null : _leaveLater, child: const Text('Later')),
     ]);
   }
 
@@ -631,7 +649,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
             child: const Text('Verify later — go to login')),
       if (!_registration)
         TextButton(
-            onPressed: _busy ? null : _leave, child: const Text('Later')),
+            onPressed: _busy ? null : _leaveLater, child: const Text('Later')),
     ]);
   }
 

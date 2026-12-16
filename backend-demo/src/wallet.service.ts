@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { FirebaseService } from './firebase.service';
-import { creditOnce, ledgerId, reserve, deduct, commissionPaisa } from './logic';
+import { creditOnce, ledgerId, reserve, deduct, commissionPaisa, webhookBindingOk } from './logic';
 import * as admin from 'firebase-admin';
 @Injectable() export class WalletService{
   constructor(private fb:FirebaseService){}
@@ -9,12 +9,16 @@ import * as admin from 'firebase-admin';
     return db.runTransaction(async tx=>{
       const snap=await tx.get(funding); if(!snap.exists) throw new NotFoundException('funding-not-found');
       const f=snap.data()!;
-      if(f.amountPaisa!==amountPaisa||f.currency!=='PKR') throw new BadRequestException('amount-mismatch');
       if(!creditOnce(f.status)) return {credited:false,duplicate:true};
+      // Tracker binding: webhook tracker must equal the tracker
+      // stored when this funding session was created.
+      if(!webhookBindingOk(f,tracker,amountPaisa)) throw new BadRequestException('webhook-binding-mismatch');
+      const ledgerRef=db.collection('walletTransactions').doc(ledgerId(orderId));
+      if((await tx.get(ledgerRef)).exists) return {credited:false,duplicate:true};
       const wallet=db.collection('wallets').doc(f.workerId);
       const w=await tx.get(wallet); const avail=w.data()?.availablePaisa||0; const res=w.data()?.reservedPaisa||0;
       tx.set(wallet,{workerId:f.workerId,availablePaisa:avail+amountPaisa,reservedPaisa:res,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
-      tx.set(db.collection('walletTransactions').doc(ledgerId(tracker)),{workerId:f.workerId,type:'safepay_topup',amountPaisa,currency:'PKR',status:'completed',reference:tracker,actorId:'backend',createdAt:admin.firestore.FieldValue.serverTimestamp()});
+      tx.set(ledgerRef,{workerId:f.workerId,type:'safepay_topup',amountPaisa,currency:'PKR',status:'completed',reference:tracker,fundingRequestId:orderId,actorId:'backend',createdAt:admin.firestore.FieldValue.serverTimestamp()});
       tx.update(funding,{status:'approved',providerReference:tracker,reviewedAt:admin.firestore.FieldValue.serverTimestamp()});
       return {credited:true,duplicate:false};
     });

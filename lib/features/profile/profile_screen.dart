@@ -242,7 +242,19 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                           'roles': FieldValue.arrayUnion(['worker'])
                         }, SetOptions(merge: true));
                       } catch (e) {
+                        // Surface the failure and stay put: pushing
+                        // into Worker Profile without the role
+                        // saved looked like success, then every
+                        // worker write failed downstream.
                         logLoadError('become worker', e);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'Could not add the worker role. '
+                                      'Check your connection and try again.')));
+                        }
+                        return;
                       }
                       router.push('/worker/profile');
                     } else {
