@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import 'admin_core.dart';
 import '../../core/widgets/pull_to_refresh.dart';
@@ -109,11 +110,11 @@ class _AdminUsersState extends State<AdminUsersScreen> {
                         setState(() => _statusOverride.remove('${m['id']}'));
                       }
                     })
-                : OutlinedButton.icon(
+                : TextButton.icon(
                     icon: const Icon(Icons.block_outlined, size: 18),
                     label: const Text('Suspend'),
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.danger),
+                    style: TextButton.styleFrom(
+                        foregroundColor: AppColors.dangerText),
                     onPressed: () async {
                       setState(
                           () => _statusOverride['${m['id']}'] = 'suspended');
@@ -150,9 +151,7 @@ class _AdminUsersState extends State<AdminUsersScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     final rows = snap.data!.docs
                         .map((d) => {...d.data(), 'id': d.id})
                         .where(_matches)
@@ -356,9 +355,7 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.engineering_outlined,

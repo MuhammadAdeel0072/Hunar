@@ -4,10 +4,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/data/journey_logic.dart' show statusLabel;
 import '../../core/data/wallet_logic.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/worker_section_badge.dart';
 import '../../core/widgets/pull_to_refresh.dart';
 
@@ -133,12 +136,45 @@ class _WalletState extends State<WalletScreen> {
                         final b = WalletBalances.from(snap.data!.data());
                         String rs(int p) =>
                             'Rs. ${(p / 100).toStringAsFixed(2)}';
+                        final due = b.availablePaisa < 0;
                         return Card(
-                            child: ListTile(
-                          title: Text('Available: ${rs(b.availablePaisa)}'),
-                          subtitle: Text(
-                              '${b.availablePaisa < 0 ? 'Due: ${rs(-b.availablePaisa)} — top-up covers this first.\n' : ''}Reserved: ${rs(b.reservedPaisa)} • Total: ${rs(b.totalPaisa)}'),
-                        ));
+                          color: AppColors.primary,
+                          child: Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Text('Available balance',
+                                      style: TextStyle(
+                                          color: Colors.white, fontSize: 13)),
+                                  const SizedBox(height: AppSpace.xs),
+                                  FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(rs(b.availablePaisa),
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 30,
+                                              fontWeight: FontWeight.w800))),
+                                  if (due) ...[
+                                    const SizedBox(height: AppSpace.sm),
+                                    Text(
+                                        'Due: ${rs(-b.availablePaisa)} — top-up covers this first.',
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w700)),
+                                  ],
+                                  const SizedBox(height: AppSpace.md),
+                                  Text(
+                                      'Reserved for jobs: ${rs(b.reservedPaisa)}\n'
+                                      'Total: ${rs(b.totalPaisa)}',
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13,
+                                          height: 1.5)),
+                                ]),
+                          ),
+                        );
                       },
                     ),
                     const SizedBox(height: 20),
@@ -155,23 +191,26 @@ class _WalletState extends State<WalletScreen> {
                     AppField(
                         controller: _amount,
                         hint: 'Amount (PKR)',
+                        label: 'Amount (PKR)',
                         icon: Icons.payments_outlined,
                         keyboard: TextInputType.number),
                     const SizedBox(height: 12),
                     AppField(
                         controller: _reference,
                         hint: 'Bank transfer reference',
+                        label: 'Bank transfer reference',
                         icon: Icons.receipt_long_outlined),
                     const SizedBox(height: 12),
                     AppField(
                         controller: _sender,
                         hint: 'Sender name',
+                        label: 'Sender name',
                         icon: Icons.person_outline),
                     const SizedBox(height: 16),
                     PrimaryButton(
                         label: 'Submit bank-transfer request',
-                        onPressed:
-                            _busy ? () {} : () => _submit('bank_transfer')),
+                        loading: _busy,
+                        onPressed: () => _submit('bank_transfer')),
                     const SizedBox(height: 8),
                     OutlinedButton(
                         onPressed: _busy ? null : () => _submit('safepay'),
@@ -181,8 +220,7 @@ class _WalletState extends State<WalletScreen> {
                         style: TextStyle(
                             color: AppColors.textSecondary, height: 1.35)),
                     const SizedBox(height: 20),
-                    const Text('Transactions',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SectionHeader(title: 'Transactions'),
                     StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                       stream: _db
                           .collection('walletTransactions')
@@ -203,10 +241,39 @@ class _WalletState extends State<WalletScreen> {
                         return Column(
                             children: snap.data!.docs.map((d) {
                           final m = d.data();
-                          return ListTile(
-                            title: Text('${m['type']} • ${m['status']}'),
-                            subtitle: Text(
-                                'Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(2)} • ${m['reference'] ?? ''}'),
+                          final status = '${m['status'] ?? ''}';
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: AppSpace.sm),
+                            child: Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(AppSpace.lg),
+                                child: Row(children: [
+                                  Expanded(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(statusLabel(m['type']),
+                                              style: AppType.bodyStrong),
+                                          if ('${m['reference'] ?? ''}'
+                                              .isNotEmpty)
+                                            Text('Ref: ${m['reference']}',
+                                                style: AppType.caption),
+                                          if (status.isNotEmpty) ...[
+                                            const SizedBox(height: AppSpace.xs),
+                                            StatusBadge(
+                                                label: statusLabel(status),
+                                                tone: statusTone(status)),
+                                          ],
+                                        ]),
+                                  ),
+                                  const SizedBox(width: AppSpace.sm),
+                                  Text(
+                                      'Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(2)}',
+                                      style: AppType.bodyStrong),
+                                ]),
+                              ),
+                            ),
                           );
                         }).toList());
                       },

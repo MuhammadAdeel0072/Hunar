@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/data/journey_logic.dart' show statusLabel;
+import '../../core/widgets/ui_kit.dart';
 import '../../core/data/worker_report.dart';
 import '../../core/download/download.dart';
 import '../../core/theme/app_colors.dart';
@@ -155,32 +157,29 @@ class _AdminWorkerReportsState extends State<AdminWorkerReportsScreen> {
                                     const SizedBox(height: 6),
                                     Text('Total: ${summary.total}'),
                                     Text(
-                                        'By status: ${summary.byStatus.entries.map((e) => '${e.key} ${e.value}').join(', ')}'),
+                                        'By status: ${summary.byStatus.entries.map((e) => '${statusLabel(e.key)} ${e.value}').join(', ')}'),
                                     Text(
-                                        'By fee: ${summary.byFeeStatus.entries.map((e) => '${e.key} ${e.value}').join(', ')}'),
+                                        'By fee: ${summary.byFeeStatus.entries.map((e) => '${statusLabel(e.key)} ${e.value}').join(', ')}'),
                                   ]),
                             )),
                             const SizedBox(height: 12),
-                            Row(children: [
-                              Expanded(
-                                  child: FilledButton.icon(
+                            ActionRow(children: [
+                                  FilledButton.icon(
                                       icon: const Icon(
                                           Icons.picture_as_pdf_outlined),
                                       label: const Text('Export PDF'),
                                       onPressed: _exporting
                                           ? null
                                           : () =>
-                                              _export(rows, label, pdf: true))),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                  child: OutlinedButton.icon(
+                                              _export(rows, label, pdf: true)),
+                                  OutlinedButton.icon(
                                       icon: const Icon(
                                           Icons.description_outlined),
                                       label: const Text('Export CSV'),
                                       onPressed: _exporting
                                           ? null
                                           : () => _export(rows, label,
-                                              pdf: false))),
+                                              pdf: false)),
                             ]),
                             const SizedBox(height: 14),
                             if (rows.isEmpty)

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
@@ -112,7 +113,7 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
         subtitle: Text([
           adminStr(m, 'description'),
           if (_area(m).isNotEmpty) _area(m),
-          '${adminNum(m, 'offerCount').toInt()} offers',
+          '${adminNum(m, 'offerCount').toInt()} ${adminNum(m, 'offerCount').toInt() == 1 ? 'offer' : 'offers'}',
           if (fmtAdminDate(m['createdAt']).isNotEmpty)
             fmtAdminDate(m['createdAt']),
         ].join('\n')),
@@ -184,9 +185,7 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.assignment_outlined,
@@ -268,7 +267,8 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
             Expanded(
                 child: Text('$category • ${pkr(adminNum(m, 'agreedPrice'))}',
                     style: const TextStyle(fontWeight: FontWeight.w700))),
-            AdminStatusChip(status),
+            const SizedBox(width: 8),
+            Flexible(child: AdminStatusChip(status)),
           ]),
           const SizedBox(height: 4),
           Text(
@@ -358,9 +358,7 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.event_available_outlined,
@@ -741,16 +739,19 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
                     ('workers', 'Workers'),
                   ], _segment, (v) => setState(() => _segment = v)),
                   const SizedBox(height: 16),
-                  AppField(
-                      controller: _title,
-                      hint: 'Announcement title',
-                      icon: Icons.campaign_outlined),
+                  LabeledField(
+                      label: 'Title',
+                      child: AppField(
+                          controller: _title,
+                          hint: 'Announcement title',
+                          icon: Icons.campaign_outlined)),
                   const SizedBox(height: 12),
-                  AppField(
-                      controller: _body,
-                      hint: 'Enter a message',
-                      icon: Icons.message_outlined,
-                      maxLines: 4),
+                  LabeledField(
+                      label: 'Message',
+                      child: AppField(
+                          controller: _body,
+                          hint: 'Enter a message',
+                          maxLines: 4)),
                   const SizedBox(height: 16),
                   PrimaryButton(
                       label: 'Send announcement',

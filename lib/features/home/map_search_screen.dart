@@ -364,8 +364,8 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                   if (w.lat != 0 || w.lng != 0)
                     Marker(
                         point: LatLng(w.lat, w.lng),
-                        width: 118,
-                        height: 58,
+                        width: MediaQuery.textScalerOf(context).scale(118),
+                        height: 24 + MediaQuery.textScalerOf(context).scale(36),
                         alignment: Alignment.topCenter,
                         child: _marker(w)),
               ]),
@@ -531,7 +531,7 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                     selected: _availableOnly,
                     onSelected: (v) => setState(() => _availableOnly = v)),
                 FilterChip(
-                    label: const Text('4★ & above'),
+                    label: const Text('4 stars & above'),
                     selected: _topRated,
                     onSelected: (v) => setState(() => _topRated = v)),
                 FilterChip(
