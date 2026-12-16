@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/data/providers.dart' show adminClaimsProvider;
+import '../../core/data/support_contact.dart';
 
 import '../../core/data/journey_logic.dart' show statusLabel;
 import '../../core/data/notifications.dart';
@@ -646,6 +647,8 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
   final _otpAttempts = TextEditingController(text: '5');
   final _otpCooldown = TextEditingController(text: '60');
   final _minVersion = TextEditingController(text: '5.1.2');
+  final _supportPhone =
+      TextEditingController(text: SupportContact.fallback.phoneDisplay);
   bool _maintenance = false;
   bool _loaded = false;
   Object? _loadError;
@@ -670,6 +673,10 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
           .collection('settings')
           .doc('system')
           .get();
+      final supportDoc = await FirebaseFirestore.instance
+          .collection('settings')
+          .doc('support')
+          .get();
       final m = doc.data() ?? const <String, dynamic>{};
       if (!mounted) return;
       setState(() {
@@ -684,6 +691,8 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
         _otpCooldown.text = '${adminNum(m, 'otpCooldownSeconds', 60).toInt()}';
         _minVersion.text = adminStr(m, 'minAppVersion', '5.1.2');
         _maintenance = m['maintenanceMode'] == true;
+        _supportPhone.text =
+            SupportContact.fromMap(supportDoc.data()).phoneDisplay;
         _loaded = true;
       });
     } catch (e) {
@@ -703,31 +712,52 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
           'Admin backend is not configured, so settings cannot be saved.');
       return;
     }
+    final support = SupportContact.tryParse(_supportPhone.text);
+    if (support == null) {
+      adminSnack(context,
+          'Enter a valid Pakistani mobile number, for example 0326 2630381.');
+      return;
+    }
     if (!await ensureStepUp(context) || !mounted) return;
     try {
-      await FirebaseFirestore.instance
-          .collection('settings')
-          .doc('system')
-          .set({
-        'defaultRadiusKm': double.tryParse(_radius.text.trim()) ?? 10,
-        'requestExpiryMinutes': int.tryParse(_expiry.text.trim()) ?? 15,
-        'bidDurationPresetsHours': _bidPresets.text
-            .split(',')
-            .map((e) => int.tryParse(e.trim()))
-            .whereType<int>()
-            .where((v) => v >= 1 && v <= 168)
-            .toList(),
-        'defaultBidDurationHours': int.tryParse(_bidDefault.text.trim()) ?? 24,
-        'commissionBps': ((double.tryParse(_commission.text.trim()) ?? 5) * 100)
-            .round()
-            .clamp(0, 5000),
-        'otpMaxAttempts': int.tryParse(_otpAttempts.text.trim()) ?? 5,
-        'otpCooldownSeconds': int.tryParse(_otpCooldown.text.trim()) ?? 60,
-        'maintenanceMode': _maintenance,
-        'minAppVersion': _minVersion.text.trim(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      final db = FirebaseFirestore.instance;
+      final batch = db.batch();
+      batch.set(
+          db.collection('settings').doc('support'),
+          {
+            ...support.toMap(
+                updatedBy: FirebaseAuth.instance.currentUser?.uid ?? ''),
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true));
+      batch.set(
+          db.collection('settings').doc('system'),
+          {
+            'defaultRadiusKm': double.tryParse(_radius.text.trim()) ?? 10,
+            'requestExpiryMinutes': int.tryParse(_expiry.text.trim()) ?? 15,
+            'bidDurationPresetsHours': _bidPresets.text
+                .split(',')
+                .map((e) => int.tryParse(e.trim()))
+                .whereType<int>()
+                .where((v) => v >= 1 && v <= 168)
+                .toList(),
+            'defaultBidDurationHours':
+                int.tryParse(_bidDefault.text.trim()) ?? 24,
+            'commissionBps':
+                ((double.tryParse(_commission.text.trim()) ?? 5) * 100)
+                    .round()
+                    .clamp(0, 5000),
+            'otpMaxAttempts': int.tryParse(_otpAttempts.text.trim()) ?? 5,
+            'otpCooldownSeconds': int.tryParse(_otpCooldown.text.trim()) ?? 60,
+            'maintenanceMode': _maintenance,
+            'minAppVersion': _minVersion.text.trim(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true));
+      await batch.commit();
       await auditAdmin('system_settings_change');
+      await auditAdmin(
+          'support_number_change', {'phoneDisplay': support.phoneDisplay});
       if (mounted) {
         adminSnack(context, 'System settings saved.');
       }
@@ -801,6 +831,15 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
                                 controller: _minVersion,
                                 hint: 'For example: 5.1.2',
                                 icon: Icons.system_update_outlined),
+                          ),
+                          const SizedBox(height: 12),
+                          LabeledField(
+                            label: 'Help & support number (Call / WhatsApp)',
+                            child: AppField(
+                                controller: _supportPhone,
+                                hint: '03XX XXXXXXX',
+                                icon: Icons.support_agent,
+                                keyboard: TextInputType.phone),
                           ),
                           const SizedBox(height: 8),
                           Card(

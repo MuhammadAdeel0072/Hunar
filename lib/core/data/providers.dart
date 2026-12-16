@@ -8,6 +8,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import '../location/free_map.dart';
 import '../models/models.dart';
+import 'support_contact.dart';
+
+export 'support_contact.dart';
 
 bool get firebaseReady => Firebase.apps.isNotEmpty;
 
@@ -348,6 +351,19 @@ final popularAreasProvider = StreamProvider<Map<String, LatLng>>((ref) {
               (r['lat'] as num).toDouble(), (r['lng'] as num).toDouble()),
     };
   });
+});
+
+/// Admin-editable Help & support number (`settings/support`), live.
+/// Missing doc / invalid data / Firebase not started -> built-in
+/// fallback number, so Help never shows a blank contact.
+final supportContactProvider = StreamProvider<SupportContact>((ref) {
+  if (!firebaseReady) return Stream.value(SupportContact.fallback);
+  return FirebaseFirestore.instance
+      .collection('settings')
+      .doc('support')
+      .snapshots()
+      .map((doc) => SupportContact.fromMap(doc.data()))
+      .handleError((_) => SupportContact.fallback);
 });
 
 /// Signed-in user's profile document (`users/{uid}`), live.

@@ -689,8 +689,8 @@ class SettingsScreen extends ConsumerWidget {
               leading:
                   const Icon(Icons.support_agent, color: AppColors.primary),
               title: const Text('Help and support'),
-              subtitle: const Text(
-                  'Call or WhatsApp ${AppConfig.supportPhoneDisplay}'),
+              subtitle: Text(
+                  'Call or WhatsApp ${ref.watch(supportContactProvider).valueOrNull?.phoneDisplay ?? AppConfig.supportPhoneDisplay}'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => context.push('/help'),
             ),

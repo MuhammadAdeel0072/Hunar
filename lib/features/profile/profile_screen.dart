@@ -344,8 +344,8 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                   leading:
                       const Icon(Icons.help_outline, color: AppColors.primary),
                   title: const Text('Help and support'),
-                  subtitle: const Text(
-                      'Call or WhatsApp ${AppConfig.supportPhoneDisplay}'),
+                  subtitle: Text(
+                      'Call or WhatsApp ${ref.watch(supportContactProvider).valueOrNull?.phoneDisplay ?? AppConfig.supportPhoneDisplay}'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push('/help'),
                 )),
@@ -401,118 +401,123 @@ class ProfileRoleChip extends StatelessWidget {
 
 /// Help & support (replaces the old generated-screen link; the
 /// gallery is not part of either release build, v5.1.2).
-class HelpScreen extends StatelessWidget {
+class HelpScreen extends ConsumerWidget {
   const HelpScreen({super.key});
 
-  Future<void> _open(BuildContext context, Uri uri) async {
+  Future<void> _open(BuildContext context, Uri uri, String display) async {
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication)
         .catchError((_) => false);
     if (!ok && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text(
-              'Could not open it. Please dial ${AppConfig.supportPhoneDisplay} manually.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Could not open it. Please dial $display manually.')));
     }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-            leading: const AppBackButton(fallback: '/profile'),
-            title: const Text('Help and support')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          Card(
-            color: AppColors.tint,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(children: [
-                const BrandingLogo(size: 64),
-                const SizedBox(height: 10),
-                const BrandingAppName(
-                    suffix: ' support',
-                    textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                const Text(AppConfig.supportPhoneDisplay,
-                    style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.primaryPressed)),
-                const SizedBox(height: 4),
-                const Text('Call or message us on WhatsApp for help.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textSecondary)),
-                const SizedBox(height: 14),
-                ActionRow(children: [
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(50),
-                        backgroundColor: AppColors.primary,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14))),
-                    onPressed: () => _open(context,
-                        Uri.parse('tel:${AppConfig.supportPhoneIntl}')),
-                    icon: const Icon(Icons.call),
-                    label: const Text('Call'),
-                  ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(50),
-                        backgroundColor: const Color(0xFF128C4B),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14))),
-                    onPressed: () =>
-                        _open(context, Uri.parse(AppConfig.supportWhatsAppUrl)),
-                    icon: const Icon(Icons.chat),
-                    label: const Text('WhatsApp'),
-                  ),
-                ]),
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Live Admin-set number (settings/support); fallback built-in.
+    final support = ref.watch(supportContactProvider).valueOrNull ??
+        SupportContact.fallback;
+    return Scaffold(
+      appBar: AppBar(
+          leading: const AppBackButton(fallback: '/profile'),
+          title: const Text('Help and support')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Card(
+          color: AppColors.tint,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(children: [
+              const BrandingLogo(size: 64),
+              const SizedBox(height: 10),
+              const BrandingAppName(
+                  suffix: ' support',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(support.phoneDisplay,
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primaryPressed)),
+              const SizedBox(height: 4),
+              const Text('Call or message us on WhatsApp for help.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textSecondary)),
+              const SizedBox(height: 14),
+              ActionRow(children: [
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50),
+                      backgroundColor: AppColors.primary,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
+                  onPressed: () => _open(
+                      context,
+                      Uri.parse('tel:${support.phoneIntl}'),
+                      support.phoneDisplay),
+                  icon: const Icon(Icons.call),
+                  label: const Text('Call'),
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50),
+                      backgroundColor: const Color(0xFF128C4B),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
+                  onPressed: () => _open(context,
+                      Uri.parse(support.whatsappUrl), support.phoneDisplay),
+                  icon: const Icon(Icons.chat),
+                  label: const Text('WhatsApp'),
+                ),
               ]),
-            ),
+            ]),
           ),
-          const SizedBox(height: 10),
-          const Card(
-              child: ListTile(
-            leading: Icon(Icons.assignment_outlined, color: AppColors.primary),
-            title: Text('How do I send a request?'),
-            subtitle:
-                Text('Choose a service on Home, set your location and price, '
-                    'then compare worker offers and accept one.'),
-          )),
-          const Card(
-              child: ListTile(
-            leading: Icon(Icons.payments_outlined, color: AppColors.primary),
-            title: Text('How do I pay the worker fee?'),
-            subtitle: Text(
-                'Send the registration fee by EasyPaisa/JazzCash from your '
-                'worker profile and enter the reference number. An admin will verify it.'),
-          )),
-          const Card(
-              child: ListTile(
-            leading: Icon(Icons.verified_outlined, color: AppColors.primary),
-            title: Text('How do I verify my account?'),
-            subtitle: Text(
-                'Use an e-mail verification link or a mobile OTP — whichever '
-                'you prefer. You can link the other method later from Profile.'),
-          )),
-          Card(
-              child: ListTile(
-            leading: const Icon(Icons.confirmation_number_outlined,
-                color: AppColors.primary),
-            title: const Text('Support tickets'),
-            subtitle: const Text('Submit and track a support ticket'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/support'),
-          )),
-          const Card(
-              child: ListTile(
-            leading: Icon(Icons.support_agent, color: AppColors.primary),
-            title: Text('Still need help?'),
-            subtitle: Text(
-                'Call or WhatsApp ${AppConfig.supportPhoneDisplay}, or report it from your booking or chat and our support team will review it.'),
-          )),
-        ]),
-      );
+        ),
+        const SizedBox(height: 10),
+        const Card(
+            child: ListTile(
+          leading: Icon(Icons.assignment_outlined, color: AppColors.primary),
+          title: Text('How do I send a request?'),
+          subtitle:
+              Text('Choose a service on Home, set your location and price, '
+                  'then compare worker offers and accept one.'),
+        )),
+        const Card(
+            child: ListTile(
+          leading: Icon(Icons.payments_outlined, color: AppColors.primary),
+          title: Text('How do I pay the worker fee?'),
+          subtitle: Text(
+              'Send the registration fee by EasyPaisa/JazzCash from your '
+              'worker profile and enter the reference number. An admin will verify it.'),
+        )),
+        const Card(
+            child: ListTile(
+          leading: Icon(Icons.verified_outlined, color: AppColors.primary),
+          title: Text('How do I verify my account?'),
+          subtitle: Text(
+              'Use an e-mail verification link or a mobile OTP — whichever '
+              'you prefer. You can link the other method later from Profile.'),
+        )),
+        Card(
+            child: ListTile(
+          leading: const Icon(Icons.confirmation_number_outlined,
+              color: AppColors.primary),
+          title: const Text('Support tickets'),
+          subtitle: const Text('Submit and track a support ticket'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => context.push('/support'),
+        )),
+        Card(
+            child: ListTile(
+          leading: const Icon(Icons.support_agent, color: AppColors.primary),
+          title: const Text('Still need help?'),
+          subtitle: Text(
+              'Call or WhatsApp ${support.phoneDisplay}, or report it from your booking or chat and our support team will review it.'),
+        )),
+      ]),
+    );
+  }
 }
 
 /// Terms & privacy summary.
