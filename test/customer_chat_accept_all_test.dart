@@ -172,7 +172,7 @@ void main() {
               isInitialSnapshot: false,
               alreadySeen: false,
               notification: {...n, 'type': 'announcement'}),
-          isFalse);
+          isTrue); // owner rule: every event banners
     });
 
     test('one tap deep-links straight to that request offers page', () {

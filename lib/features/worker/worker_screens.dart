@@ -2194,6 +2194,23 @@ class _MyBidsState extends State<MyBidsScreen> {
                                                 destructive: true)) {
                                               await d.reference.update(
                                                   {'status': 'withdrawn'});
+                                              final req = await FirebaseFirestore
+                                                  .instance
+                                                  .collection('requests')
+                                                  .doc('${o['requestId']}')
+                                                  .get();
+                                              await sendNotification(
+                                                userId: req.data()?['customerId']
+                                                        as String? ??
+                                                    '',
+                                                type: 'offer_withdrawn',
+                                                title: 'Worker withdrew their offer',
+                                                body: '${o['category'] ?? ''}',
+                                                requestId: '${o['requestId']}',
+                                              );
+                                              if (context.mounted) {
+                                                _snack(context, 'Bid withdrawn.');
+                                              }
                                             }
                                           },
                                           child: const Text('Withdraw')),

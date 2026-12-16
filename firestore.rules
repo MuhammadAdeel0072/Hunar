@@ -1707,6 +1707,19 @@ service cloud.firestore {
             && nOffer(request.resource.data.userId).workerId
                  == request.resource.data.userId
             && nOffer(request.resource.data.userId).status == 'countered')
+          // Customer -> the worker whose offer they declined.
+          || (request.resource.data.type == 'offer_declined'
+            && request.resource.data.get('requestId', '') is string
+            && nReq().customerId == request.auth.uid
+            && nOffer(request.resource.data.userId).workerId
+                 == request.resource.data.userId
+            && nOffer(request.resource.data.userId).status in ['declined', 'cancelled'])
+          // Worker -> the customer of a request they withdrew from.
+          || (request.resource.data.type == 'offer_withdrawn'
+            && request.resource.data.get('requestId', '') is string
+            && nReq().customerId == request.resource.data.userId
+            && nOffer(request.auth.uid).workerId == request.auth.uid
+            && nOffer(request.auth.uid).status == 'withdrawn')
           // Customer -> the winning worker of their booking.
           || (request.resource.data.type == 'offer_accepted'
             && request.resource.data.get('bookingId', '') is string

@@ -19,6 +19,7 @@ import '../../core/data/journey_logic.dart'
         statusLabel,
         workerApprovable;
 import '../../core/data/notification_logic.dart' show notificationBadgeLabel;
+import '../../core/data/notifications.dart' show sendNotification;
 import '../../core/data/providers.dart';
 import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart' show WalletBalances, ledgerDocId;
@@ -433,6 +434,14 @@ Future<Map<String, dynamic>> adminDirectAction(
                 'updated Firestore rules, then the fee can be charged.',
           };
         }
+        await sendNotification(
+          userId: workerId,
+          type: 'verification_update',
+          title: 'Worker application approved',
+          body: feeCharged
+              ? 'You can now receive requests. Registration fee charged to your wallet.'
+              : 'You can now receive requests.',
+        );
         return {
           'ok': true,
           'feeOverride': fields['feeOverride'],
@@ -501,6 +510,12 @@ Future<Map<String, dynamic>> adminDirectAction(
           'rejectReason': need('reason'),
           'updatedAt': FieldValue.serverTimestamp(),
         });
+        await sendNotification(
+          userId: need('workerId'),
+          type: 'verification_update',
+          title: 'Worker application not approved',
+          body: need('reason'),
+        );
         return {'ok': true};
       case 'verifyPayment':
       case 'rejectPayment':
@@ -556,6 +571,21 @@ Future<Map<String, dynamic>> adminDirectAction(
             });
           }
         }
+        batch.set(
+            db.collection('notifications').doc(),
+            notificationDocShape(
+              userId: '${p['workerId']}',
+              senderId: me,
+              type: 'wallet_update',
+              title: fn == 'verifyPayment'
+                  ? 'Registration fee payment verified'
+                  : 'Registration fee payment rejected',
+              body: fn == 'verifyPayment'
+                  ? 'Your fee payment has been verified.'
+                  : (data['reason'] as String? ??
+                      'Your fee payment was rejected.'),
+              createdAt: FieldValue.serverTimestamp(),
+            ));
         batch.set(
             db.collection('auditLog').doc(
                 '${fn == 'verifyPayment' ? 'fee_verify' : 'fee_reject'}_${need('paymentId')}'),

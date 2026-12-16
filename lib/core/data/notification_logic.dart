@@ -9,7 +9,9 @@ const notificationCategories = ['offers', 'chat', 'bookings'];
 /// (mandatory-category policy OD-NOTIF-02 still pending, so only
 /// the three existing user toggles are enforced).
 String? notificationCategory(String type) => switch (type) {
-      'new_offer' || 'offer_countered' || 'offer_accepted' => 'offers',
+      'new_offer' || 'offer_countered' || 'offer_accepted' ||
+      'offer_declined' || 'offer_withdrawn' =>
+        'offers',
       'chat_message' => 'chat',
       'booking_update' || 'new_request' => 'bookings',
       _ => null,
@@ -94,10 +96,22 @@ bool shouldShowNotificationBanner({
 }) {
   if (isInitialSnapshot || alreadySeen) return false;
   if (notification['read'] == true) return false;
+  // Every meaningful event banners while the app is open: offers,
+  // bookings, chat, new requests, wallet/dispute/support/
+  // verification decisions and announcements.
   return const {
     'new_offer',
     'offer_countered',
     'offer_accepted',
-    'booking_update'
+    'offer_declined',
+    'offer_withdrawn',
+    'booking_update',
+    'chat_message',
+    'new_request',
+    'wallet_update',
+    'dispute_update',
+    'support_update',
+    'verification_update',
+    'announcement',
   }.contains(notification['type']);
 }

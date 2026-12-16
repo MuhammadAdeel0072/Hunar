@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/data/notifications.dart';
 import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/data/journey_logic.dart' show statusLabel;
@@ -68,6 +69,8 @@ class _WalletFundingListState extends State<WalletFundingList> {
       }
       TopUpResult? topUp;
       String? toppedWorker;
+      String? decidedWorker;
+      var decidedAmount = 0;
       try {
         await db.runTransaction((tx) async {
           // Firestore transactions: ALL reads before ANY write.
@@ -85,6 +88,8 @@ class _WalletFundingListState extends State<WalletFundingList> {
             throw StateError('self-decide');
           }
           final amount = ((m['amountPaisa'] as num?) ?? 0).toInt();
+          decidedWorker = workerId;
+          decidedAmount = amount;
           if (approve && (workerId.isEmpty || amount <= 0)) {
             throw StateError('invalid-funding-request');
           }
@@ -159,6 +164,15 @@ class _WalletFundingListState extends State<WalletFundingList> {
             });
           } catch (_) {}
         }
+        await sendNotification(
+          userId: decidedWorker ?? '',
+          type: 'wallet_update',
+          title: approve ? 'Wallet top-up approved' : 'Wallet top-up rejected',
+          body: approve
+              ? 'Rs. ${decidedAmount ~/ 100} credited to your wallet.'
+              : (reason ?? 'Your top-up request was rejected.'),
+          dedupeEvent: 'topup_$id',
+        );
         if (c.mounted) {
           final t = topUp;
           final msg = !approve
