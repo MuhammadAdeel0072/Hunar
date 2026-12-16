@@ -65,11 +65,61 @@ android {
         }
     }
 
+    // Release signing (Stage 5). Real signing comes from
+    // android/key.properties (gitignored) pointing at the owner's
+    // upload keystore:
+    //   storeFile=upload-keystore.jks
+    //   storePassword=...  keyAlias=...  keyPassword=...
+    // CI writes that file from ANDROID_KEYSTORE_* secrets.
+    // Fail-closed: when HUNAR_REQUIRE_RELEASE_SIGNING=true (CI with
+    // secrets, or a Play Store build) a missing/incomplete
+    // key.properties FAILS the build instead of silently shipping
+    // a debug-signed APK. Without that flag (local dev, current
+    // pilot APK workflow) it falls back to debug signing with a
+    // loud warning, exactly as before. No credentials are invented
+    // or committed; Anti must provide the keystore.
+    val keyPropertiesFile = rootProject.file("key.properties")
+    val requireReleaseSigning =
+        System.getenv("HUNAR_REQUIRE_RELEASE_SIGNING") == "true"
+    val keyProperties = Properties()
+    if (keyPropertiesFile.exists()) {
+        keyPropertiesFile.inputStream().use { keyProperties.load(it) }
+    }
+    val hasReleaseSigning = listOf(
+        "storeFile", "storePassword", "keyAlias", "keyPassword"
+    ).all { !keyProperties.getProperty(it).isNullOrBlank() } &&
+        file(keyProperties.getProperty("storeFile") ?: "").exists()
+    if (requireReleaseSigning && !hasReleaseSigning) {
+        throw GradleException(
+            "HUNAR_REQUIRE_RELEASE_SIGNING=true but android/key.properties " +
+                "or the keystore file is missing/incomplete. Refusing to " +
+                "build a debug-signed release. See README Android signing."
+        )
+    }
+    if (!hasReleaseSigning) {
+        logger.warn(
+            "WARNING: no release keystore configured - release build " +
+                "will be DEBUG-SIGNED (pilot only, not Play Store)."
+        )
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keyProperties.getProperty("storeFile"))
+                storePassword = keyProperties.getProperty("storePassword")
+                keyAlias = keyProperties.getProperty("keyAlias")
+                keyPassword = keyProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

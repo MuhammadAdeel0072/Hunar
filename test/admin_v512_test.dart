@@ -69,7 +69,6 @@ class _FakeGateway implements AdminAuthGateway {
     calls.add('signOut');
     claims = null;
   }
-
 }
 
 Widget _loginApp(_FakeGateway gateway) {
@@ -97,8 +96,10 @@ void main() {
   });
 
   group('build split (public has no admin)', () {
-    test('default flags include accessible admin login', () {
-      expect(kAdminBuild, isTrue);
+    test('default flags are fail-closed public (no admin)', () {
+      // Stage 5: ADMIN_BUILD defaults false; the private Admin
+      // build must pass --dart-define=ADMIN_BUILD=true explicitly.
+      expect(kAdminBuild, isFalse);
       expect(kShowGallery, isFalse);
       expect(appLabel, 'Hunar');
     });
@@ -374,13 +375,19 @@ void main() {
               currentPassword: 'oldpass123',
               newPassword: 'short1',
               confirmPassword: 'short1'),
-          contains('10'));
+          contains('8'));
       expect(
           validateAdminPasswordChange(
               currentPassword: 'oldpass123',
               newPassword: 'onlyletters',
               confirmPassword: 'onlyletters'),
-          contains('letters and numbers'));
+          isNull);
+      expect(
+          validateAdminPasswordChange(
+              currentPassword: 'oldpass123',
+              newPassword: 'abcdefghijklmnop',
+              confirmPassword: 'abcdefghijklmnop'),
+          contains('15'));
       expect(
           validateAdminPasswordChange(
               currentPassword: 'oldpass123',
@@ -496,16 +503,24 @@ void main() {
       expect(adminAccessAllowed(claims, 'approvals', false), isTrue);
       expect(adminAccessAllowed(claims, 'bookings', false), isTrue);
       expect(adminAccessAllowed(claims, 'payments', false), isFalse);
-      expect(adminAccessAllowed({'adminModules': ['users']}, 'users', false),
+      expect(
+          adminAccessAllowed({
+            'adminModules': ['users']
+          }, 'users', false),
           isFalse);
     });
 
-    testWidgets('Welcome has accessible Admin entry', (tester) async {
+    testWidgets('Welcome admin entry is admin-build only', (tester) async {
+      // Stage 5 fail-closed default: this test build has no
+      // ADMIN_BUILD define, so it is a public build and the Admin
+      // entry must NOT render. The entry exists behind kAdminBuild
+      // for the private Admin build (source-checked in stage4).
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: WelcomeScreen())));
       await tester.pumpAndSettle();
-      expect(find.text('Admin login'), findsOneWidget);
+      expect(kAdminBuild, isFalse);
+      expect(find.text('Admin login'), findsNothing);
     });
   });
 

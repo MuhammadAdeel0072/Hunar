@@ -15,6 +15,15 @@ String chatIdForPair(String a, String b) {
 
 List<String> sortedPair(String a, String b) => [a, b]..sort();
 
+/// Deterministic message document id from the sender's stable
+/// clientId (Stage 4): a retry after an ambiguous failure (commit
+/// landed, response lost) targets the SAME document, so the send
+/// transaction can see it already exists and skip the duplicate
+/// message, unread increment and notification. clientId must be
+/// generated once per composed message and reused on every retry.
+String messageDocId(String senderId, String clientId) =>
+    'msg_${senderId}_$clientId';
+
 /// Chat document shape written by openChat. Must stay in lock-step with
 /// the chats/{id} block in firestore.rules.
 Map<String, dynamic> chatDocShape({
@@ -361,11 +370,14 @@ int chatUnreadTotal(Iterable<Map<String, dynamic>> chats, String me) =>
 /// Chat badge text: 1..9 as-is, above 9 shows 9+.
 String chatBadgeLabel(int count) => count > 9 ? '9+' : '$count';
 
-/// Presence heartbeat cadence / staleness. The app writes
-/// presence/{uid} every 30s while open; older than 90s (or an
-/// explicit offline flag on background/sign-out) means offline.
-const presenceHeartbeat = Duration(seconds: 30);
-const presenceStaleAfter = Duration(seconds: 90);
+/// Presence heartbeat cadence / staleness (Stage 4 quota cut).
+/// The app writes presence/{uid} every 3 minutes while open
+/// (was 30s: ~2,880 writes/day/user on Spark); a lastSeen older
+/// than 7 minutes — more than two missed beats — or an explicit
+/// offline flag on background/sign-out means offline. Trade-off:
+/// a crashed/killed app can look online for up to ~7 minutes.
+const presenceHeartbeat = Duration(minutes: 3);
+const presenceStaleAfter = Duration(minutes: 7);
 
 bool isPresenceOnline({
   required bool? online,

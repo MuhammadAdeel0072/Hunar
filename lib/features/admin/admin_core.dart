@@ -3,6 +3,8 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,8 +18,10 @@ import '../../core/data/journey_logic.dart'
         notificationDocShape,
         statusLabel,
         workerApprovable;
+import '../../core/data/notification_logic.dart' show notificationBadgeLabel;
 import '../../core/data/providers.dart';
 import '../../core/data/registration_fee.dart';
+import '../../core/data/wallet_logic.dart' show WalletBalances, ledgerDocId;
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -40,7 +44,30 @@ bool get adminBackendReady => Firebase.apps.isNotEmpty;
 /// (`adminRole`/`adminModules`), enforced again by Firestore rules.
 class AdminSession {
   static DateTime? _lastActivity;
+  static DateTime? _stepUpAt;
   static bool locked = true;
+
+  /// Inactivity limit; only genuine user activity (pointer input
+  /// on an Admin screen, Admin login, a successful step-up)
+  /// resets it — widget rebuilds never do.
+  static const inactivityLimit = Duration(minutes: 30);
+
+  /// A password reauthentication stays fresh this long for
+  /// sensitive actions; after that ensureStepUp asks again.
+  static const stepUpFreshness = Duration(minutes: 5);
+
+  static bool expiredAt(DateTime now, DateTime? lastActivity) =>
+      lastActivity == null || now.difference(lastActivity) > inactivityLimit;
+
+  static bool stepUpFreshAt(DateTime now, DateTime? stepUpAt) =>
+      stepUpAt != null && now.difference(stepUpAt) <= stepUpFreshness;
+
+  static bool get stepUpFresh => stepUpFreshAt(DateTime.now(), _stepUpAt);
+
+  static void markStepUp() {
+    _stepUpAt = DateTime.now();
+    touch();
+  }
 
   /// Cached from the ID-token claims by AdminGate / admin login.
   static String? role;
@@ -50,18 +77,19 @@ class AdminSession {
 
   static void touch() => _lastActivity = DateTime.now();
 
-  static bool get expired =>
-      _lastActivity == null ||
-      DateTime.now().difference(_lastActivity!) > const Duration(minutes: 30);
+  static bool get expired => expiredAt(DateTime.now(), _lastActivity);
 
+  /// Admin login just proved the password against Firebase Auth,
+  /// so it also counts as a fresh step-up.
   static void markUnlocked() {
     locked = false;
-    touch();
+    markStepUp();
   }
 
   static void lock() {
     locked = true;
     _lastActivity = null;
+    _stepUpAt = null;
   }
 
   /// Leaving Admin for the customer view ends the Admin session:
@@ -287,6 +315,10 @@ Future<Map<String, dynamic>> adminDirectAction(
   try {
     switch (fn) {
       case 'approveWorker':
+        if (need('workerId') == me) {
+          throw AdminCallException('failed-precondition',
+              'You cannot approve your own worker profile.');
+        }
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
         if (w == null) {
@@ -342,6 +374,16 @@ Future<Map<String, dynamic>> adminDirectAction(
                   ((wallet.data()?['reservedPaisa'] as num?) ?? 0).toInt();
             }
             tx.update(ref, fields);
+            // Approval audit in the same transaction (rules require
+            // it via getAfter); amount is the fee charged, or 0.
+            tx.set(db.collection('auditLog').doc('approveWorker_$workerId'), {
+              'action': 'approveWorker',
+              'actorId': me,
+              'workerId': workerId,
+              'amountPaisa': (charge && !alreadyCharged) ? feePaisa : 0,
+              'reference': workerId,
+              'createdAt': FieldValue.serverTimestamp(),
+            });
             if (charge && !alreadyCharged) {
               tx.set(walletRef, {
                 'workerId': workerId,
@@ -349,6 +391,8 @@ Future<Map<String, dynamic>> adminDirectAction(
                     availablePaisa: available, feePaisa: feePaisa),
                 'reservedPaisa': reserved,
                 'currency': 'PKR',
+                'lastOp': 'registration_fee',
+                'lastOpRef': 'registration_fee',
                 'updatedAt': FieldValue.serverTimestamp(),
               });
               tx.set(ledgerRef, {
@@ -359,6 +403,15 @@ Future<Map<String, dynamic>> adminDirectAction(
                 'status': 'completed',
                 'reference': 'registration_fee',
                 'actorId': me,
+                'createdAt': FieldValue.serverTimestamp(),
+              });
+              // In-transaction audit (rules require it via getAfter).
+              tx.set(db.collection('auditLog').doc('regfee_$workerId'), {
+                'action': 'registration_fee_charge',
+                'actorId': me,
+                'workerId': workerId,
+                'amountPaisa': feePaisa,
+                'reference': 'registration_fee',
                 'createdAt': FieldValue.serverTimestamp(),
               });
               feeCharged = true;
@@ -428,6 +481,10 @@ Future<Map<String, dynamic>> adminDirectAction(
         await batch.commit();
         return {'ok': true, 'missing': missing};
       case 'rejectWorker':
+        if (need('workerId') == me) {
+          throw AdminCallException('failed-precondition',
+              'You cannot reject your own worker profile.');
+        }
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
         if (w == null) {
@@ -453,6 +510,10 @@ Future<Map<String, dynamic>> adminDirectAction(
         if (p['status'] != 'pending') {
           throw AdminCallException('failed-precondition',
               'Payment already ${p['status'] ?? 'processed'}.');
+        }
+        if ('${p['workerId']}' == me) {
+          throw AdminCallException('failed-precondition',
+              'You cannot verify or reject your own fee payment.');
         }
         final workerRef = db.collection('workers').doc('${p['workerId']}');
         final w = (await workerRef.get()).data();
@@ -493,6 +554,17 @@ Future<Map<String, dynamic>> adminDirectAction(
             });
           }
         }
+        batch.set(
+            db.collection('auditLog').doc(
+                '${fn == 'verifyPayment' ? 'fee_verify' : 'fee_reject'}_${need('paymentId')}'),
+            {
+              'action': fn,
+              'actorId': me,
+              'workerId': '${p['workerId']}',
+              'amountPaisa': (((p['amount'] as num?) ?? 0) * 100).toInt(),
+              'reference': need('paymentId'),
+              'createdAt': FieldValue.serverTimestamp(),
+            });
         await batch.commit();
         return {'ok': true};
       case 'adminSetUserStatus':
@@ -544,47 +616,147 @@ Future<Map<String, dynamic>> adminDirectAction(
               'invalid-argument', 'Action must be cancel or forceComplete.');
         }
         final ref = db.collection('bookings').doc(bookingId);
-        final b = (await ref.get()).data();
-        if (b == null) {
+        final b0 = (await ref.get()).data();
+        if (b0 == null) {
           throw AdminCallException('not-found', 'Booking not found.');
         }
-        if (!['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress']
-            .contains(b['status'])) {
+        if (b0['workerId'] == me || b0['customerId'] == me) {
           throw AdminCallException('failed-precondition',
-              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.');
+              'You cannot admin-cancel or force-complete your own booking.');
+        }
+        if (!['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress']
+            .contains(b0['status'])) {
+          throw AdminCallException('failed-precondition',
+              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b0['status'] ?? 'unknown'}.');
+        }
+        if (action == 'forceComplete' && b0['commissionState'] != 'reserved') {
+          // Commission was never reserved, so there is nothing to
+          // deduct against. Fail closed: the worker must accept
+          // first (reserve), or admin cancels the booking.
+          throw AdminCallException('failed-precondition',
+              'Worker has not accepted this booking yet, so no commission is reserved. Ask the worker to accept first, or cancel the booking.');
         }
         final newStatus = action == 'cancel' ? 'cancelled' : 'completed';
-        final batch = db.batch();
-        batch.update(ref, {
-          'status': newStatus,
-          'adminAction': action,
-          'adminReason': reason,
-          'adminActorId': me,
-          if (action == 'cancel')
-            'cancelledAt': FieldValue.serverTimestamp()
-          else ...{
-            'completedAt': FieldValue.serverTimestamp(),
-            'forcedComplete': true,
-          },
-        });
-        for (final userId in [b['customerId'], b['workerId']]) {
-          if (userId is String && userId.isNotEmpty && userId != me) {
-            batch.set(
-                db.collection('notifications').doc(),
-                notificationDocShape(
-                  userId: userId,
-                  senderId: me,
-                  type: 'booking_update',
-                  title: action == 'cancel'
-                      ? 'Booking cancelled by admin'
-                      : 'Booking completed by admin',
-                  body: reason,
-                  bookingId: bookingId,
-                  createdAt: FieldValue.serverTimestamp(),
-                ));
+        // Settlement in the SAME transaction (rules bind booking +
+        // wallet + deterministic ledger + audit via getAfter):
+        // cancel after reserve releases, force-complete deducts.
+        await db.runTransaction((tx) async {
+          final snap = await tx.get(ref);
+          final b = snap.data() ?? {};
+          if (b['status'] != b0['status']) {
+            throw AdminCallException(
+                'failed-precondition', 'Booking changed. Refresh.');
           }
-        }
-        await batch.commit();
+          final workerId = '${b['workerId'] ?? ''}';
+          final price = ((b['agreedPrice'] as num?) ?? 0).toInt();
+          final commission = ((b['commissionPaisa'] as num?) ?? 0).toInt();
+          final bps = ((b['commissionBps'] as num?) ?? 0).toInt();
+          final reserved = b['commissionState'] == 'reserved';
+          String? ledgerType;
+          WalletBalances? balances;
+          if (reserved) {
+            final walletRef = db.collection('wallets').doc(workerId);
+            final w = await tx.get(walletRef);
+            final before = WalletBalances.from(w.data());
+            if (action == 'cancel') {
+              ledgerType = 'commission_release';
+              balances = before.release(commission);
+            } else {
+              ledgerType = 'commission_deduction';
+              balances = before.deduct(commission);
+            }
+            tx.set(
+                walletRef,
+                {
+                  'workerId': workerId,
+                  'availablePaisa': balances.availablePaisa,
+                  'reservedPaisa': balances.reservedPaisa,
+                  'currency': 'PKR',
+                  'lastOp': ledgerType,
+                  'lastOpRef': bookingId,
+                  'updatedAt': FieldValue.serverTimestamp(),
+                },
+                SetOptions(merge: true));
+            tx.set(
+                db
+                    .collection('walletTransactions')
+                    .doc(ledgerDocId(bookingId, ledgerType)),
+                {
+                  'workerId': workerId,
+                  'type': ledgerType,
+                  'amountPaisa': commission,
+                  'currency': 'PKR',
+                  'status': 'completed',
+                  'reference': bookingId,
+                  'bookingId': bookingId,
+                  'commissionBps': bps,
+                  'agreedPricePkr': price,
+                  'actorId': me,
+                  'createdAt': FieldValue.serverTimestamp(),
+                });
+            if (ledgerType == 'commission_deduction') {
+              tx.set(
+                  db
+                      .collection('walletTransactions')
+                      .doc(ledgerDocId(bookingId, 'earnings_record')),
+                  {
+                    'workerId': workerId,
+                    'type': 'earnings_record',
+                    'amountPaisa': price * 100,
+                    'currency': 'PKR',
+                    'status': 'completed',
+                    'reference': bookingId,
+                    'bookingId': bookingId,
+                    'actorId': me,
+                    'createdAt': FieldValue.serverTimestamp(),
+                  });
+            }
+          }
+          tx.update(ref, {
+            'status': newStatus,
+            'adminAction': action,
+            'adminReason': reason,
+            'adminActorId': me,
+            if (ledgerType == 'commission_release')
+              'commissionState': 'released',
+            if (ledgerType == 'commission_deduction')
+              'commissionState': 'deducted',
+            if (action == 'cancel')
+              'cancelledAt': FieldValue.serverTimestamp()
+            else ...{
+              'completedAt': FieldValue.serverTimestamp(),
+              'forcedComplete': true,
+            },
+          });
+          tx.set(
+              db.collection('auditLog').doc(
+                  '${action == 'cancel' ? 'booking_admin_cancel' : 'booking_admin_complete'}_$bookingId'),
+              {
+                'action': 'adminBookingAction_$action',
+                'actorId': me,
+                'workerId': workerId,
+                'amountPaisa': reserved ? commission : 0,
+                'reference': bookingId,
+                'createdAt': FieldValue.serverTimestamp(),
+              });
+          for (final userId in [b['customerId'], b['workerId']]) {
+            if (userId is String && userId.isNotEmpty && userId != me) {
+              tx.set(
+                  db.collection('notifications').doc(),
+                  notificationDocShape(
+                    userId: userId,
+                    senderId: me,
+                    type: 'booking_update',
+                    title: action == 'cancel'
+                        ? 'Booking cancelled by admin'
+                        : 'Booking completed by admin',
+                    body: reason,
+                    bookingId: bookingId,
+                    createdAt: FieldValue.serverTimestamp(),
+                  ));
+            }
+          }
+        });
         return {'ok': true, 'bookingId': bookingId, 'status': newStatus};
       case 'adminModerateReview':
         final hidden = data['hidden'];
@@ -750,13 +922,92 @@ Future<bool> stepUp(BuildContext context) async {
     }
     return false;
   }
-  AdminSession.touch();
-  return true;
+  // Fresh password proof (Admin login or a step-up within the
+  // freshness window) needs no new prompt.
+  if (AdminSession.stepUpFresh) return true;
+  final email = user?.email;
+  if (user == null || email == null || email.isEmpty) {
+    if (context.mounted) {
+      adminSnack(context,
+          'This Admin account has no e-mail password to confirm. Please sign in again.');
+    }
+    return false;
+  }
+  // Genuine reauthentication against Firebase Auth (works on
+  // Spark; no Cloud Function involved). The password goes only
+  // to Firebase Auth — never stored, logged or sent to Firestore.
+  final password = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) {
+      final ctrl = TextEditingController();
+      return AlertDialog(
+        title: const Text('Confirm your Admin password'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text(
+              'This is a sensitive action. Re-enter your Admin password to continue.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctrl,
+            obscureText: true,
+            autofocus: true,
+            decoration: const InputDecoration(labelText: 'Admin password'),
+            onSubmitted: (v) => Navigator.pop(dialogContext, v),
+          ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, ctrl.text),
+              child: const Text('Confirm')),
+        ],
+      );
+    },
+  );
+  if (password == null || password.isEmpty) return false;
+  try {
+    await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: password));
+    // Re-check claims on the fresh token: a revoked Admin must not
+    // ride a stale cached role into a sensitive action.
+    final claims = (await user.getIdTokenResult(true)).claims;
+    if (claims?['adminRole'] == null) {
+      AdminSession.lock();
+      if (context.mounted) {
+        adminSnack(context, 'This account no longer has Admin access.');
+      }
+      return false;
+    }
+    AdminSession.role = claims?['adminRole'] as String?;
+    final mods = claims?['adminModules'];
+    AdminSession.modules =
+        mods is List ? mods.map((e) => '$e').toList() : const [];
+    AdminSession.markStepUp();
+    return true;
+  } on FirebaseAuthException catch (e) {
+    if (context.mounted) {
+      adminSnack(
+          context,
+          e.code == 'too-many-requests'
+              ? 'Too many attempts. Please wait a while and try again.'
+              : e.code == 'network-request-failed'
+                  ? 'No internet connection. Check your connection and try again.'
+                  : 'Wrong Admin password. The action was not done.');
+    }
+    return false;
+  } catch (_) {
+    if (context.mounted) {
+      adminSnack(context, 'Could not confirm your password. Try again.');
+    }
+    return false;
+  }
 }
 
-/// Sensitive actions use the existing authenticated session and
-/// verified custom claims; no repeated password prompt. Firestore
-/// rules/custom claims remain the authority on every write.
+/// Sensitive actions require a fresh password proof (see [stepUp]).
+/// Honest limit: this is a client-side gate — Firestore rules and
+/// custom claims remain the authority on every write, and rules
+/// cannot verify reauthentication freshness on Spark.
 Future<bool> ensureStepUp(BuildContext context) => stepUp(context);
 
 Future<String?> promptReason(BuildContext context,
@@ -939,6 +1190,7 @@ class SecureScreen extends StatefulWidget {
 
 class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
   static const _ch = MethodChannel('hunar/secure');
+  Timer? _expiryTimer;
 
   @override
   void initState() {
@@ -948,6 +1200,14 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
     if (AdminSession.expired) {
       AdminSession.lock();
     }
+    // Idle expiry must bite even while the screen sits untouched:
+    // rebuilds do not count as activity, so poll the clock.
+    _expiryTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!AdminSession.locked && AdminSession.expired) {
+        AdminSession.lock();
+        if (mounted) setState(() {});
+      }
+    });
   }
 
   @override
@@ -962,6 +1222,7 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _expiryTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _ch.invokeMethod('disable').catchError((_) {});
     super.dispose();
@@ -1008,15 +1269,23 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
         ),
       );
     }
-    AdminSession.touch();
-    return widget.child;
+    // Only real pointer activity counts toward the inactivity
+    // limit — never this build (streams/rebuilds used to reset
+    // the 30-minute timeout forever).
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => AdminSession.touch(),
+      child: widget.child,
+    );
   }
 }
 
 // ------------------------------------------------------------ shared UI
 
 PreferredSizeWidget adminBar(BuildContext context, String title,
-        {String? subtitle, bool showBack = false}) =>
+        {String? subtitle,
+        bool showBack = false,
+        List<Widget> actions = const []}) =>
     PreferredSize(
       preferredSize: const Size.fromHeight(92),
       child: Container(
@@ -1073,6 +1342,7 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
                       ]),
                     ]),
               ),
+              ...actions,
               IconButton(
                 tooltip: 'Lock Admin',
                 icon: const Icon(Icons.lock_outline, color: Colors.white),
@@ -1705,6 +1975,248 @@ class AdminBackendUnavailable extends StatelessWidget {
             'admin data cannot be loaded. Complete server setup and '
             'sign in with an admin account.',
         onRetry: onRetry,
+      );
+}
+
+/// Live "Needs attention" counts for the Admin bell (dashboard
+/// top bar) and the Needs attention section in Admin More:
+/// worker approvals waiting, payments to review (fee payments +
+/// wallet top-ups), open disputes and open support tickets.
+class AdminNeedsAttention {
+  const AdminNeedsAttention({
+    this.approvals = 0,
+    this.payments = 0,
+    this.disputes = 0,
+    this.tickets = 0,
+  });
+  final int approvals;
+  final int payments;
+  final int disputes;
+  final int tickets;
+
+  int get total => approvals + payments + disputes + tickets;
+
+  /// Where tapping the bell goes: straight to the one queue that
+  /// needs attention, otherwise the More section listing them all.
+  String get tapRoute {
+    final open = <String>[
+      if (approvals > 0) '/admin/approvals',
+      if (payments > 0) '/admin/payments',
+      if (disputes > 0) '/admin/disputes',
+      if (tickets > 0) '/admin/support',
+    ];
+    return open.length == 1 ? open.single : '/admin/more';
+  }
+}
+
+/// Realtime needs-attention counts. Each queue is a bounded
+/// (limit 99) snapshots listener, only for modules this admin may
+/// open; a refused query counts as 0 instead of breaking the bell.
+/// No backend (tests / unconfigured build) yields all zeros.
+Stream<AdminNeedsAttention> adminNeedsAttentionCounts() {
+  if (!adminBackendReady) {
+    return Stream.value(const AdminNeedsAttention());
+  }
+  final db = FirebaseFirestore.instance;
+  Stream<int> count(bool allowed, Query<Map<String, dynamic>> q) async* {
+    if (!allowed) {
+      yield 0;
+      return;
+    }
+    try {
+      await for (final snap in q.limit(99).snapshots()) {
+        yield snap.docs.length;
+      }
+    } catch (e) {
+      logLoadError('admin needs attention count', e);
+      yield 0;
+    }
+  }
+
+  final sources = <Stream<int>>[
+    count(adminCan('approvals'),
+        db.collection('workers').where('status', isEqualTo: 'under_review')),
+    count(adminCan('payments'),
+        db.collection('feePayments').where('status', isEqualTo: 'pending')),
+    count(
+        adminCan('payments'),
+        db
+            .collection('walletFundingRequests')
+            .where('status', isEqualTo: 'pending')),
+    count(adminCan('bookings'),
+        db.collection('disputes').where('status', isEqualTo: 'open')),
+    count(
+        adminCan('support'),
+        db
+            .collection('supportTickets')
+            .where('status', whereIn: ['open', 'pending', 'in_progress'])),
+  ];
+  final values = List<int>.filled(sources.length, 0);
+  late StreamController<AdminNeedsAttention> controller;
+  final subs = <StreamSubscription<int>>[];
+  void emit() {
+    if (!controller.isClosed) {
+      controller.add(AdminNeedsAttention(
+        approvals: values[0],
+        payments: values[1] + values[2],
+        disputes: values[3],
+        tickets: values[4],
+      ));
+    }
+  }
+
+  controller = StreamController<AdminNeedsAttention>(
+    onListen: () {
+      emit();
+      for (var i = 0; i < sources.length; i++) {
+        subs.add(sources[i].listen((v) {
+          values[i] = v;
+          emit();
+        }, onError: (_) {
+          values[i] = 0;
+          emit();
+        }));
+      }
+    },
+    onCancel: () async {
+      for (final sub in subs) {
+        await sub.cancel();
+      }
+      subs.clear();
+    },
+  );
+  return controller.stream;
+}
+
+/// Notification bell for the Admin dashboard top bar: realtime
+/// needs-attention total as a 1..9 / 9+ badge. Tap opens the one
+/// open queue, or Admin More (Needs attention section) when
+/// several queues — or none — need attention.
+class AdminNeedsAttentionBell extends StatefulWidget {
+  const AdminNeedsAttentionBell({super.key, this.counts, this.onTap});
+
+  /// Injectable for tests; defaults to the live Firestore counts.
+  final Stream<AdminNeedsAttention>? counts;
+
+  /// Injectable for tests; defaults to routing by [tapRoute].
+  final void Function(AdminNeedsAttention counts)? onTap;
+
+  @override
+  State<AdminNeedsAttentionBell> createState() =>
+      _AdminNeedsAttentionBellState();
+}
+
+class _AdminNeedsAttentionBellState extends State<AdminNeedsAttentionBell> {
+  late Stream<AdminNeedsAttention> _counts =
+      widget.counts ?? adminNeedsAttentionCounts();
+
+  @override
+  void didUpdateWidget(AdminNeedsAttentionBell old) {
+    super.didUpdateWidget(old);
+    if (widget.counts != old.counts) {
+      _counts = widget.counts ?? adminNeedsAttentionCounts();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<AdminNeedsAttention>(
+        stream: _counts,
+        builder: (context, snap) {
+          final counts = snap.data ?? const AdminNeedsAttention();
+          return IconButton(
+            tooltip: counts.total > 0
+                ? 'Needs attention (${counts.total})'
+                : 'Needs attention',
+            icon: Badge(
+              isLabelVisible: counts.total > 0,
+              label: Text(notificationBadgeLabel(counts.total)),
+              child:
+                  const Icon(Icons.notifications_outlined, color: Colors.white),
+            ),
+            onPressed: () {
+              if (widget.onTap != null) {
+                widget.onTap!(counts);
+              } else if (counts.tapRoute == '/admin/disputes') {
+                context.push(counts.tapRoute);
+              } else {
+                context.go(counts.tapRoute);
+              }
+            },
+          );
+        },
+      );
+}
+
+/// "Needs attention" section shown in Admin More (moved off the
+/// dashboard): one chip per open queue, tapping through to that
+/// queue. Counts are the same realtime stream as the bell.
+class AdminNeedsAttentionSection extends StatefulWidget {
+  const AdminNeedsAttentionSection({super.key, this.counts});
+
+  /// Injectable for tests; defaults to the live Firestore counts.
+  final Stream<AdminNeedsAttention>? counts;
+
+  @override
+  State<AdminNeedsAttentionSection> createState() =>
+      _AdminNeedsAttentionSectionState();
+}
+
+class _AdminNeedsAttentionSectionState
+    extends State<AdminNeedsAttentionSection> {
+  late Stream<AdminNeedsAttention> _counts =
+      widget.counts ?? adminNeedsAttentionCounts();
+
+  @override
+  void didUpdateWidget(AdminNeedsAttentionSection old) {
+    super.didUpdateWidget(old);
+    if (widget.counts != old.counts) {
+      _counts = widget.counts ?? adminNeedsAttentionCounts();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<AdminNeedsAttention>(
+        stream: _counts,
+        builder: (context, snap) {
+          final counts = snap.data ?? const AdminNeedsAttention();
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const AdminSectionTitle('Needs attention',
+                    icon: Icons.priority_high_rounded),
+                if (counts.total == 0)
+                  const Text('Nothing needs attention right now.',
+                      style: TextStyle(color: AppColors.textSecondary))
+                else
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    if (counts.approvals > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.how_to_reg_outlined, size: 17),
+                        label: Text('${counts.approvals} approvals waiting'),
+                        onPressed: () => context.go('/admin/approvals'),
+                      ),
+                    if (counts.payments > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.payments_outlined, size: 17),
+                        label: Text('${counts.payments} payments to review'),
+                        onPressed: () => context.go('/admin/payments'),
+                      ),
+                    if (counts.disputes > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.gavel_outlined, size: 17),
+                        label: Text('${counts.disputes} open disputes'),
+                        onPressed: () => context.push('/admin/disputes'),
+                      ),
+                    if (counts.tickets > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.confirmation_number_outlined,
+                            size: 17),
+                        label: Text('${counts.tickets} open tickets'),
+                        onPressed: () => context.go('/admin/support'),
+                      ),
+                  ]),
+              ]);
+        },
       );
 }
 

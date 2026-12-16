@@ -63,35 +63,24 @@ abstract final class AuthValidators {
     return optionalPhone(phone);
   }
 
-  /// Sign-up password policy. The existing minimum (8+ characters with a
-  /// letter and number) is retained, with specific checks for each rule.
+  /// Password policy (owner decision 2026-12-16): 8-15 characters,
+  /// letters and/or numbers (e.g. a name-like word, digits, or a mix
+  /// like abc12345). Symbols are allowed but not required; spaces are
+  /// not. Applies to sign-up and every change/reset-password form.
   static String? newPassword(String? value, {String? email, String? name}) {
     final password = value ?? '';
     if (password.isEmpty) return 'Password is required.';
     if (password.length < 8) {
       return 'Password must be at least 8 characters.';
     }
-    if (password.length > 64) {
-      return 'Password must be 64 characters or less.';
+    if (password.length > 15) {
+      return 'Password must be 15 characters or less.';
     }
     if (password.contains(RegExp(r'\s'))) {
       return 'Password cannot contain spaces.';
     }
-    if (!password.contains(RegExp(r'[A-Za-z]'))) {
-      return 'Password must contain at least one letter.';
-    }
-    if (!password.contains(RegExp(r'\d'))) {
-      return 'Password must contain at least one number.';
-    }
-    final lower = password.toLowerCase();
-    final emailName = (email ?? '').trim().toLowerCase().split('@').first;
-    if (emailName.length >= 3 && lower.contains(emailName)) {
-      return 'Password must not contain your email name.';
-    }
-    final firstName =
-        (name ?? '').trim().toLowerCase().split(RegExp(r'\s+')).first;
-    if (firstName.length >= 3 && lower.contains(firstName)) {
-      return 'Password must not contain your name.';
+    if (!password.contains(RegExp(r'[A-Za-z0-9]'))) {
+      return 'Password must contain letters or numbers.';
     }
     return null;
   }

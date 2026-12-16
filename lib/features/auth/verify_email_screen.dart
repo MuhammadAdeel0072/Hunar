@@ -55,9 +55,9 @@ enum _Phase { addForm, otpEntry, pending, verified }
 
 /// E-mail verification via Firebase verification link only (Phase 2).
 /// Legacy e-mail OTP code paths below are unreachable from the UI and
-/// retained only as deprecated code pending removal. Previously:
-/// a clearly labelled fallback. Never blocks app use: Skip / Later is
-/// always available and the mobile number stays the main login.
+/// retained only as deprecated code pending removal. Verification is
+/// mandatory: unverified users cannot enter the app; leaving signs
+/// out to login and resend stays available here.
 class VerifyEmailScreen extends ConsumerStatefulWidget {
   const VerifyEmailScreen({super.key, this.args = const VerifyEmailArgs()});
   final VerifyEmailArgs args;
@@ -169,6 +169,21 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     }
   }
 
+  /// E-mail verification is mandatory: while unverified there is no
+  /// Skip/Later into the app (not even public browsing). Leaving
+  /// signs out to login; signing in again returns here with resend
+  /// available until the e-mail is verified.
+  void _leaveLater() {
+    final verified = _phase == _Phase.verified ||
+        (_service.realAccountEmail != null &&
+            _service.accountEmailVerified);
+    if (verified) {
+      _leave();
+      return;
+    }
+    _verifyLater();
+  }
+
   void _showAddForm() => setState(() {
         _phaseBeforeAddForm = _phase;
         _phase = _Phase.addForm;
@@ -197,7 +212,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
       await _verifyLater();
       return;
     }
-    _leave();
+    _leaveLater();
   }
 
   Future<String?> _askPassword(String code) => showDialog<String>(
@@ -474,13 +489,9 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
             },
             const SizedBox(height: 18),
             Text(
-                _registration
-                    ? 'Verify your e-mail to finish creating your '
-                        'account. You can also add your mobile number '
-                        'later from Profile.'
-                    : 'You can verify by e-mail or by mobile number — '
-                        'both can be linked to this account from '
-                        'Profile.',
+                'Email verification is required before you can use '
+                    'Hunar. Tap the link in the mail we sent, then '
+                    'tap "I have verified".',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                     fontSize: 12.5, color: AppColors.textSecondary)),
@@ -492,7 +503,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
         key: _emailForm,
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('Email (optional)',
+          const Text('Email',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
           const SizedBox(height: 6),
           AppField(
@@ -528,8 +539,8 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
                 child: const Text('Verify later — go to login'))
           else
             TextButton(
-                onPressed: _busy ? null : _leave,
-                child: const Text('Skip for now')),
+                onPressed: _busy ? null : _leaveLater,
+                child: const Text('Verify later — go to login')),
         ]),
       );
 
@@ -588,7 +599,8 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
             child: const Text('Verify later — go to login')),
       if (!_registration)
         TextButton(
-            onPressed: _busy ? null : _leave, child: const Text('Later')),
+            onPressed: _busy ? null : _leaveLater,
+            child: const Text('Verify later — go to login')),
     ]);
   }
 
@@ -631,7 +643,8 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
             child: const Text('Verify later — go to login')),
       if (!_registration)
         TextButton(
-            onPressed: _busy ? null : _leave, child: const Text('Later')),
+            onPressed: _busy ? null : _leaveLater,
+            child: const Text('Verify later — go to login')),
     ]);
   }
 
@@ -650,7 +663,7 @@ class _VerifyEmailState extends ConsumerState<VerifyEmailScreen>
     try {
       final repo = ref.read(authRepoProvider);
       final outcome = await repo.createOrQueueProfile(
-          name: data.name, role: data.role, trade: data.trade, phone: data.phone);
+          name: data.name, role: data.role, trade: data.trade, trades: data.allTrades, phone: data.phone);
       _profileCreated = true;
       if (!mounted) return;
       if (outcome == ProfileCreateOutcome.queued) {

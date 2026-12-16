@@ -168,7 +168,12 @@ Widget _top(BuildContext c, int step, String label) => Padding(
 
 /// SCR-042 Create request: category and details
 class CreateRequestScreen extends ConsumerStatefulWidget {
-  const CreateRequestScreen({super.key});
+  const CreateRequestScreen({super.key, this.targeted = false});
+
+  /// True only when entered from a specific worker's profile/map
+  /// card. A generic entry clears any stale targeted worker left
+  /// in the draft by an abandoned targeted flow.
+  final bool targeted;
   @override
   ConsumerState<CreateRequestScreen> createState() => _CreateState();
 }
@@ -177,6 +182,19 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
   final _desc = TextEditingController();
   String _sub = '';
   DateTime? _when;
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.targeted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final draft = ref.read(requestDraftProvider);
+        if (draft.isTargeted) {
+          ref.read(requestDraftProvider.notifier).state = draft.clearedTarget();
+        }
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final rawCat = ref.watch(selectedCategoryProvider);
@@ -245,7 +263,8 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
           trailing: const Text('Change',
               style: TextStyle(
                   color: AppColors.primary, fontWeight: FontWeight.w600)),
-          onTap: () => context.push('/location-picker?returnTo=/request/new'),
+          onTap: () => context.push(
+              '/location-picker?returnTo=${Uri.encodeComponent(widget.targeted ? '/request/new?targeted=1' : '/request/new')}'),
         ),
         ListTile(
           leading:
@@ -332,6 +351,9 @@ class _PriceState extends ConsumerState<PriceScreen> {
     try {
       final draft = ref.read(requestDraftProvider).copyWith(price: _price);
       final id = await RequestRepository().create(draft, min);
+      // Submitted: the draft (incl. any targeted worker) must not
+      // leak into the next request.
+      ref.read(requestDraftProvider.notifier).state = const RequestDraft();
       if (mounted) context.go('/request/waiting/$id');
     } catch (e) {
       logLoadError('create request', e);
@@ -430,17 +452,18 @@ class _PriceState extends ConsumerState<PriceScreen> {
 }
 
 /// SCR-049 Request sent: waiting for offers (live counter from Firestore)
-class WaitingScreen extends StatefulWidget {
+class WaitingScreen extends ConsumerStatefulWidget {
   const WaitingScreen({super.key, required this.requestId});
   final String requestId;
   @override
-  State<WaitingScreen> createState() => _WaitingState();
+  ConsumerState<WaitingScreen> createState() => _WaitingState();
 }
 
-class _WaitingState extends State<WaitingScreen> {
+class _WaitingState extends ConsumerState<WaitingScreen> {
   int _retry = 0;
   Timer? _ticker;
   bool _noOfferNotified = false;
+  bool _extending = false;
   @override
   void initState() {
     super.initState();
@@ -540,6 +563,56 @@ class _WaitingState extends State<WaitingScreen> {
             content: Text(
                 'Price could not be updated. Check your connection and try again.')));
       }
+    }
+  }
+
+  /// One +24h bidding extension (FR-BID-010/BR-009). Rules enforce
+  /// exactly expiresAt + 24h, once, owner only, while still open;
+  /// this UI only offers it when canExtendRequest says it applies.
+  Future<void> _extend(Map<String, dynamic> m) async {
+    final exp = m['expiresAt'];
+    final expires = exp is Timestamp ? exp.toDate() : null;
+    if (expires == null || _extending) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Extend bidding by 24 hours?'),
+        content:
+            const Text('Workers get one more day to send offers. This can be '
+                'used only once for this request.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Not now')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Extend 24 hours')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _extending = true);
+    try {
+      await FirebaseFirestore.instance
+          .collection('requests')
+          .doc(widget.requestId)
+          .update({
+        'expiresAt': Timestamp.fromDate(extendedDeadline(expires)),
+        'extensionUsed': true,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Bidding extended by 24 hours.')));
+      }
+    } catch (e) {
+      logLoadError('extend request', e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Extension could not be saved. It may already be used, or the request may have expired.')));
+      }
+    } finally {
+      if (mounted) setState(() => _extending = false);
     }
   }
 
@@ -776,6 +849,42 @@ class _WaitingState extends State<WaitingScreen> {
                                 }),
                             const SizedBox(height: 10),
                           ],
+                          // +24h extension (once) + deadline label.
+                          Builder(builder: (context) {
+                            final exp = m['expiresAt'];
+                            final normalized = {
+                              ...m,
+                              if (exp is Timestamp) 'expiresAt': exp.toDate(),
+                            };
+                            final me = FirebaseAuth.instance.currentUser?.uid;
+                            final mine = m['customerId'] == me;
+                            final remaining = bidTimeRemaining(
+                                normalized['expiresAt'] as DateTime?,
+                                DateTime.now());
+                            return Column(children: [
+                              if (remaining.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Text(
+                                      'Bidding: $remaining'
+                                      '${m['extensionUsed'] == true ? ' (extension used)' : ''}',
+                                      style: const TextStyle(
+                                          color: AppColors.textSecondary)),
+                                ),
+                              if (mine &&
+                                  canExtendRequest(
+                                      normalized, DateTime.now())) ...[
+                                OutlineButtonX(
+                                    label: _extending
+                                        ? 'Extending…'
+                                        : 'Extend bidding by 24 hours',
+                                    icon: Icons.schedule_outlined,
+                                    onPressed:
+                                        _extending ? null : () => _extend(m)),
+                                const SizedBox(height: 10),
+                              ],
+                            ]);
+                          }),
                           PrimaryButton(
                               label: 'View offers',
                               onPressed: () => context
@@ -791,6 +900,7 @@ class _WaitingState extends State<WaitingScreen> {
                                         .collection('offers')
                                         .where('requestId',
                                             isEqualTo: widget.requestId)
+                                        .limit(400)
                                         .get();
                                     final batch = db.batch();
                                     batch.update(
@@ -805,6 +915,12 @@ class _WaitingState extends State<WaitingScreen> {
                                       }
                                     }
                                     await batch.commit();
+                                    // Cancelled: clear any draft
+                                    // target so it cannot leak into
+                                    // the next generic request.
+                                    ref
+                                        .read(requestDraftProvider.notifier)
+                                        .state = const RequestDraft();
                                   } catch (e) {
                                     logLoadError('cancel request', e);
                                     if (context.mounted) {
@@ -898,6 +1014,10 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                     stream: FirebaseFirestore.instance
                         .collection('requests')
                         .where('customerId', isEqualTo: uid)
+                        .orderBy('createdAt', descending: true)
+                        // Bounded (Stage 4): newest 100; the list
+                        // footer says so when the cap is hit.
+                        .limit(100)
                         .snapshots(),
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
@@ -973,10 +1093,24 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                           child: ListView.separated(
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.all(16),
-                            itemCount: requests.length,
+                            // +1 footer row when the 100 cap is hit,
+                            // so truncation is never silent.
+                            itemCount: requests.length +
+                                (snapshot.data!.docs.length >= 100 ? 1 : 0),
                             separatorBuilder: (_, __) =>
                                 const SizedBox(height: 10),
                             itemBuilder: (context, index) {
+                              if (index >= requests.length) {
+                                return const Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: Text(
+                                      'Showing your newest 100 requests. '
+                                      'Older requests are not listed here.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          color: AppColors.textSecondary)),
+                                );
+                              }
                               final doc = requests[index];
                               final request = doc.data();
                               final category = request['category'] as String? ??

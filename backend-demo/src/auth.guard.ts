@@ -9,6 +9,7 @@ export const AdminOnly=()=>SetMetadata('adminOnly',true);
     const h=req.headers.authorization||'';
     if(!h.startsWith('Bearer ')) throw new UnauthorizedException('missing-token');
     try{ req.user=await this.fb.verify(h.slice(7)); }catch{ throw new UnauthorizedException('invalid-token'); }
+    if(req.user.email_verified!==true) throw new ForbiddenException('email-not-verified');
     const adminOnly=this.reflector.get<boolean>('adminOnly',ctx.getHandler());
     const mods=req.user.adminModules||[];
     if(adminOnly && !(req.user.adminRole==='superAdmin'||mods.includes('payments')))

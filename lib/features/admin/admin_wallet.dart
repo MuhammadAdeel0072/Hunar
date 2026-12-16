@@ -47,8 +47,8 @@ class _WalletFundingListState extends State<WalletFundingList> {
                   title: const Text('Reject funding request'),
                   content: TextField(
                       controller: ctrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Reason (required)')),
+                      decoration: const InputDecoration(
+                          labelText: 'Reason (required)')),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(dialogContext, false),
@@ -76,6 +76,9 @@ class _WalletFundingListState extends State<WalletFundingList> {
             throw StateError('already-decided');
           }
           final workerId = '${m['workerId'] ?? ''}';
+          if (workerId == adminUid) {
+            throw StateError('self-decide');
+          }
           final amount = ((m['amountPaisa'] as num?) ?? 0).toInt();
           if (approve && (workerId.isEmpty || amount <= 0)) {
             throw StateError('invalid-funding-request');
@@ -108,6 +111,8 @@ class _WalletFundingListState extends State<WalletFundingList> {
                   'availablePaisa': b.availablePaisa,
                   'reservedPaisa': b.reservedPaisa,
                   'currency': 'PKR',
+                  'lastOp': 'bank_topup',
+                  'lastOpRef': id,
                   'updatedAt': FieldValue.serverTimestamp(),
                 },
                 SetOptions(merge: true));
@@ -123,6 +128,21 @@ class _WalletFundingListState extends State<WalletFundingList> {
               'createdAt': FieldValue.serverTimestamp(),
             });
           }
+          // Audit record in the SAME transaction, deterministic id:
+          // rules require it (getAfter) for the funding decision and
+          // any wallet credit, so money cannot move unaudited.
+          tx.set(
+              db.collection('auditLog').doc(
+                  approve ? 'wallet_topup_$id' : 'wallet_topup_reject_$id'),
+              {
+                'action':
+                    approve ? 'wallet_topup_approve' : 'wallet_topup_reject',
+                'actorId': adminUid,
+                'workerId': workerId,
+                'amountPaisa': amount,
+                'reference': id,
+                'createdAt': FieldValue.serverTimestamp(),
+              });
         });
         if (approve &&
             (topUp?.feeFullyCovered ?? false) &&
@@ -149,16 +169,18 @@ class _WalletFundingListState extends State<WalletFundingList> {
         if (c.mounted) {
           ScaffoldMessenger.of(c).showSnackBar(SnackBar(
               content: Text(switch (e) {
-                StateError(message: 'already-decided') =>
-                  'This payment was already decided.',
-                StateError(message: 'invalid-funding-request') =>
-                  'This payment has no valid worker or amount, so it cannot be approved.',
-                FirebaseException(code: 'permission-denied') =>
-                  'Payment not ${approve ? 'approved' : 'rejected'}: your Admin account needs the payments module, or the published Firestore rules are older than the app. Publish the current firestore.rules and try again.',
-                FirebaseException(code: 'failed-precondition') =>
-                  'Payment could not be processed because its state changed. Refresh and try again.',
-                _ => friendlyAdminError(e),
-              })));
+            StateError(message: 'already-decided') =>
+              'This payment was already decided.',
+            StateError(message: 'self-decide') =>
+              'You cannot approve or reject your own wallet top-up. Another payments admin must decide it.',
+            StateError(message: 'invalid-funding-request') =>
+              'This payment has no valid worker or amount, so it cannot be approved.',
+            FirebaseException(code: 'permission-denied') =>
+              'Payment not ${approve ? 'approved' : 'rejected'}: your Admin account needs the payments module, or the published Firestore rules are older than the app. Publish the current firestore.rules and try again.',
+            FirebaseException(code: 'failed-precondition') =>
+              'Payment could not be processed because its state changed. Refresh and try again.',
+            _ => friendlyAdminError(e),
+          })));
         }
       }
     } finally {
@@ -177,6 +199,7 @@ class _WalletFundingListState extends State<WalletFundingList> {
       stream: db
           .collection('walletFundingRequests')
           .where('status', isEqualTo: 'pending')
+          .limit(100) // bounded (Stage 4) queue page
           .snapshots(),
       builder: (_, snap) {
         if (snap.hasError) {
@@ -210,9 +233,8 @@ class _WalletFundingListState extends State<WalletFundingList> {
           });
         return ListView(
             shrinkWrap: widget.shrinkWrap,
-            physics: widget.shrinkWrap
-                ? const NeverScrollableScrollPhysics()
-                : null,
+            physics:
+                widget.shrinkWrap ? const NeverScrollableScrollPhysics() : null,
             children: docs.map((d) {
               final m = d.data();
               return ListTile(

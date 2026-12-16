@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/widgets.dart';
 import 'auth_repository.dart';
 import 'auth_validators.dart';
+import 'profession_picker.dart';
 import 'profile_sync.dart';
 
 /// Finishes registration for a verified account that has no profile
@@ -22,7 +23,7 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
   int _role = 0; // 0 customer, 1 worker
-  String? _trade;
+  List<String> _trades = [];
   bool _busy = false;
   String? _error;
 
@@ -38,7 +39,7 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
       setState(() {
         _name.text = pending.name;
         _role = pending.role == 'worker' ? 1 : 0;
-        _trade = pending.trade;
+        _trades = pending.allTrades;
         _phone.text = pending.phone ?? '';
       });
     });
@@ -46,6 +47,10 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
 
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
+    if (_worker && _trades.isEmpty) {
+      setState(() => _error = 'Choose at least one profession.');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -55,7 +60,8 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
       final outcome = await repo.createOrQueueProfile(
           name: _name.text.trim(),
           role: _worker ? 'worker' : 'customer',
-          trade: _trade,
+          trade: _trades.isEmpty ? null : _trades.first,
+          trades: _trades,
           phone: _phone.text.trim());
       if (!mounted) return;
       if (outcome == ProfileCreateOutcome.queued) {
@@ -147,25 +153,15 @@ class _CompleteProfileState extends ConsumerState<CompleteProfileScreen> {
                         autofillHints: const [AutofillHints.telephoneNumber],
                         validator: AuthValidators.requiredPhone),
                     const SizedBox(height: 16),
-                    const Text('Select Your Main Profession',
+                    const Text('Select Your Professions',
                         style: TextStyle(
                             fontWeight: FontWeight.w600, fontSize: 13)),
                     const SizedBox(height: 6),
-                    DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue: _trade,
-                      decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.work_outline,
-                              color: AppColors.textSecondary),
-                          hintText: 'Choose your profession'),
-                      items: [
-                        for (final name
-                            in ref.watch(categoriesProvider).valueOrNull ??
-                                const <String>[])
-                          DropdownMenuItem(value: name, child: Text(name))
-                      ],
-                      onChanged: (v) => setState(() => _trade = v),
-                      validator: AuthValidators.profession,
+                    ProfessionPicker(
+                      options: ref.watch(categoriesProvider).valueOrNull ??
+                          const <String>[],
+                      selected: _trades,
+                      onChanged: (v) => setState(() => _trades = v),
                     ),
                   ],
                   const SizedBox(height: 20),

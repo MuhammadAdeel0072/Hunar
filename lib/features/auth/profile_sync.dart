@@ -81,6 +81,7 @@ class PendingProfile {
     required this.name,
     required this.role,
     this.trade,
+    this.trades = const [],
     this.phone,
     this.errorCode,
   });
@@ -89,6 +90,10 @@ class PendingProfile {
   final String name;
   final String role; // customer | worker
   final String? trade;
+  final List<String> trades;
+  List<String> get allTrades => trades.isNotEmpty
+      ? trades
+      : [if (trade != null && trade!.trim().isNotEmpty) trade!.trim()];
   final String? phone;
   final String? errorCode;
 
@@ -97,6 +102,7 @@ class PendingProfile {
         'name': name,
         'role': role,
         if (trade != null) 'trade': trade,
+        if (trades.isNotEmpty) 'trades': trades,
         if (phone != null) 'phone': phone,
         if (errorCode != null) 'errorCode': errorCode,
       };
@@ -111,6 +117,10 @@ class PendingProfile {
       name: name,
       role: role,
       trade: j['trade'] as String?,
+      trades: ((j['trades'] as List?) ?? const [])
+          .map((e) => '$e'.trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
       phone: j['phone'] as String?,
       errorCode: j['errorCode'] as String?,
     );

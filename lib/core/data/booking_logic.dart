@@ -99,8 +99,6 @@ String bookingHistoryGroup(String status) => switch (status) {
       _ => 'active',
     };
 
-bool bookingIsActive(String status) => bookingHistoryGroup(status) == 'active';
-
 /// Losing/closed bids close their chat to new messages (FR-CHAT-001);
 /// pending/countered/accepted bids keep it open.
 bool chatClosedForOfferStatus(String? status) => const {

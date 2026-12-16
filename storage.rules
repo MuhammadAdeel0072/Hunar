@@ -1,4 +1,14 @@
 rules_version = '2';
+// Stage 5 / Spark note: this project is on the free Spark plan.
+// Firebase Storage buckets now require the Blaze plan, so do NOT
+// expect `firebase deploy --only storage` or Storage uploads
+// (e.g. branding logo) to work on Spark, and do not enable Blaze
+// without the owner's explicit approval. The app's chat media,
+// profile photos and portfolio travel as capped base64 inside
+// Firestore documents instead. These rules are kept correct and
+// closed-by-default for if/when a bucket legitimately exists;
+// they are wired in firebase.json but deploying them is optional
+// on Spark and changes nothing the app depends on.
 // Hunar Near Me — Firebase Storage rules (v5.1.4 chat media).
 //
 // Path layout:
@@ -8,17 +18,14 @@ rules_version = '2';
 //   branding/{file}                 app logo set by the SuperAdmin
 //                                   (public read: shown signed-out)
 //
-// Honest limit: Storage rules cannot look up the Firestore chat document
-// to check that the reader is one of its two participants (that needs a
-// custom-claims or signed-URL/Cloud-Function setup, which this project
-// does not have). So chat media reads are "any signed-in user who knows
-// the exact path" — the path carries the chatId + sender uid + a
-// client-generated file name, and download URLs additionally carry an
-// unguessable token. Writes are much tighter: a user may only write
-// inside their own uid folder, with per-type size caps and a contentType
-// whitelist, and may only delete their own uploads. Do not put anything
-// in Storage that must be participant-only secret; keep such data in
-// Firestore, where participant rules do apply.
+// Stage 3: chat media does NOT live in Storage at all — the app
+// sends capped base64 data URIs inside Firestore message documents
+// (Spark), where participant rules apply. Storage rules cannot
+// look up the Firestore chat document to verify participation, so
+// the chats/ path is closed entirely (no read, no write) rather
+// than "any signed-in user who knows the path". If Storage chat
+// media is ever introduced it needs signed URLs / a trusted
+// server (Blaze) or participant custom claims first.
 //
 // Profile/portfolio: no code uploaded to Storage before v5.1.4 (grep:
 // firebase_storage was a dependency with zero call sites), so nothing
@@ -38,41 +45,15 @@ service firebase.storage {
         && request.auth.token.adminRole == 'superAdmin';
     }
 
-    // Per-contentType size caps: image 10 MB, video 50 MB, audio
-    // (voice notes) 16 MB, documents 25 MB. Anything whose contentType
-    // is outside the whitelist is rejected outright.
-    function chatUploadOk() {
-      return request.resource != null
-        && (
-          (request.resource.contentType.matches('image/.*')
-            && request.resource.size < 10 * 1024 * 1024)
-          || (request.resource.contentType.matches('video/.*')
-            && request.resource.size < 50 * 1024 * 1024)
-          || (request.resource.contentType.matches('audio/.*')
-            && request.resource.size < 16 * 1024 * 1024)
-          || ((request.resource.contentType == 'application/pdf'
-              || request.resource.contentType == 'application/msword'
-              || request.resource.contentType.matches(
-                   'application/vnd\\.openxmlformats-officedocument\\..*')
-              || request.resource.contentType.matches('text/plain.*')
-              || request.resource.contentType == 'application/zip')
-            && request.resource.size < 25 * 1024 * 1024)
-        );
-    }
-
-    // Chat media: read = signed-in (see limit note above); create/update
-    // and delete only inside the uploader's own uid folder.
+    // Chat media: closed (see header). Media travels inside
+    // Firestore messages under participant rules.
     match /chats/{chatId}/{uid}/{file=**} {
-      allow read: if signedIn();
-      allow create, update: if signedIn()
-        && request.auth.uid == uid
-        && chatUploadOk();
-      allow delete: if signedIn() && request.auth.uid == uid;
+      allow read, write: if false;
     }
 
     // Profile photo: own-uid writes, image only, 10 MB.
     match /profiles/{uid}/{file=**} {
-      allow read: if signedIn();
+      allow read: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn()
         && request.auth.uid == uid
         && request.resource.contentType.matches('image/.*')
@@ -82,7 +63,7 @@ service firebase.storage {
 
     // Worker portfolio: own-uid writes, image 10 MB / video 50 MB.
     match /portfolio/{uid}/{file=**} {
-      allow read: if signedIn();
+      allow read: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn()
         && request.auth.uid == uid
         && ((request.resource.contentType.matches('image/.*')

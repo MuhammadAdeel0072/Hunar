@@ -33,14 +33,13 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.onRequestCreated = exports.adminModerateReview = exports.adminSendAnnouncement = exports.adminBookingAction = exports.adminSetUserStatus = exports.adminListAccounts = exports.adminCreateAccount = exports.claimSuperAdmin = exports.setAdminRole = exports.rejectPayment = exports.verifyPayment = exports.rejectWorker = exports.approveWorker = void 0;
+exports.onRequestCreated = exports.adminModerateReview = exports.adminSendAnnouncement = exports.adminBookingAction = exports.adminSetUserStatus = exports.adminListAccounts = exports.adminCreateAccount = exports.setAdminRole = exports.rejectPayment = exports.verifyPayment = exports.rejectWorker = exports.approveWorker = void 0;
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const auth_1 = require("firebase-admin/auth");
 const messaging_1 = require("firebase-admin/messaging");
 const https_1 = require("firebase-functions/v2/https");
 const firestore_2 = require("firebase-functions/v2/firestore");
-const setupCode_1 = require("./setupCode");
 (0, app_1.initializeApp)();
 const db = (0, firestore_1.getFirestore)();
 /** Modules a non-SuperAdmin admin can be granted (SRS FR-ADM-M4). */
@@ -204,77 +203,10 @@ exports.setAdminRole = (0, https_1.onCall)(async (req) => {
     await audit(req, "admin.setRole", { uid, role, modules: role === "superAdmin" ? [] : modules });
     return { ok: true };
 });
-// ---------------------------------------------------------------------------
-// One-time owner claim. The first (and only) SuperAdmin is claimed with a
-// setup code whose SHA-256 hash is baked into setupCode.ts (env-overridable);
-// the plaintext code is nowhere in this repo. Once platform/owner exists or
-// any superAdmin claim exists, this path is sealed forever. Every attempt,
-// success or failure, is rate-limited (5/hour/account) and audited.
-// ---------------------------------------------------------------------------
-exports.claimSuperAdmin = (0, https_1.onCall)(async (req) => {
-    if (!req.auth)
-        throw new https_1.HttpsError("unauthenticated", "Sign in first, then claim owner setup");
-    const uid = req.auth.uid;
-    const setupCode = reqString(req, "setupCode");
-    // Rate limit first, in a transaction so parallel guesses cannot slip past.
-    const hourBucket = Math.floor(Date.now() / 3600000);
-    const attemptsRef = db.collection("platform").doc("setupAttempts");
-    const attemptKey = `${uid}_${hourBucket}`;
-    const attempts = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(attemptsRef);
-        const count = Number(snap.data()?.[attemptKey] ?? 0) + 1;
-        tx.set(attemptsRef, { [attemptKey]: count, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
-        return count;
-    });
-    if (attempts > 5) {
-        await audit(req, "owner.claimFailed", { reason: "rate_limited" });
-        throw new https_1.HttpsError("resource-exhausted", "Too many setup attempts. Try again in an hour.");
-    }
-    const expectedHash = process.env.OWNER_SETUP_CODE_SHA256 || setupCode_1.OWNER_SETUP_CODE_SHA256;
-    if (!(0, setupCode_1.setupCodeMatches)(setupCode, expectedHash)) {
-        await audit(req, "owner.claimFailed", { reason: "bad_code" });
-        throw new https_1.HttpsError("permission-denied", "Invalid setup code");
-    }
-    // An existing superAdmin (however created) seals the claim path.
-    const auth = (0, auth_1.getAuth)();
-    let superAdminExists = false;
-    let pageToken;
-    let scanned = 0;
-    do {
-        const page = await auth.listUsers(1000, pageToken);
-        scanned += page.users.length;
-        if (page.users.some((u) => u.customClaims?.adminRole === "superAdmin"))
-            superAdminExists = true;
-        pageToken = page.pageToken;
-    } while (!superAdminExists && pageToken && scanned < 10000);
-    // Transaction on platform/owner closes the race between two claimants.
-    const ownerRef = db.collection("platform").doc("owner");
-    const claimed = await db.runTransaction(async (tx) => {
-        const owner = await tx.get(ownerRef);
-        if (!(0, setupCode_1.canClaim)({ ownerExists: owner.exists, superAdminExists }))
-            return false;
-        tx.set(ownerRef, { superAdminUid: uid, claimedAt: firestore_1.FieldValue.serverTimestamp(), method: "setupCode" });
-        return true;
-    });
-    if (!claimed) {
-        await audit(req, "owner.claimFailed", { reason: "already_claimed" });
-        throw new https_1.HttpsError("failed-precondition", "Owner setup already completed");
-    }
-    try {
-        const user = await auth.getUser(uid);
-        await auth.setCustomUserClaims(uid, {
-            ...(user.customClaims ?? {}), adminRole: "superAdmin", adminModules: [],
-        });
-    }
-    catch (e) {
-        // Roll the owner record back so a transient failure cannot lock the
-        // real owner out of claiming.
-        await ownerRef.delete().catch(() => undefined);
-        throw e;
-    }
-    await audit(req, "owner.claim", { uid });
-    return { ok: true, role: "superAdmin" };
-});
+// Owner-claim path REMOVED (Stage 3 security): no setup-code
+// endpoint can mint a SuperAdmin. Claims are provisioned only
+// by the owner with the Firebase Admin SDK.
+
 // ---------------------------------------------------------------------------
 // Admin account management (SuperAdmin only).
 // ---------------------------------------------------------------------------

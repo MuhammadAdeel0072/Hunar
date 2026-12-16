@@ -13,6 +13,7 @@ import '../../core/data/notifications.dart';
 import '../profile/local_profile.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/data/providers.dart';
+import '../../core/models/models.dart' show RequestDraft;
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
@@ -322,11 +323,11 @@ class _RealProfileActions extends ConsumerWidget {
                           ref.read(selectedCategoryProvider.notifier).state =
                               service;
                         }
-                        ref.read(requestDraftProvider.notifier).state = ref
-                            .read(requestDraftProvider)
-                            .copyWith(
-                                targetWorkerId: workerId, category: service);
-                        context.push('/request/new');
+                        ref.read(requestDraftProvider.notifier).state =
+                            RequestDraft(
+                                category: service ?? 'Electrician',
+                                targetWorkerId: workerId);
+                        context.push('/request/new?targeted=1');
                       })),
             ]),
           );
@@ -470,6 +471,7 @@ class _OffersState extends State<OffersScreen> {
       final all = await _db
           .collection('offers')
           .where('requestId', isEqualTo: widget.requestId)
+          .limit(100)
           .get();
       // Existing-booking check via query, never tx.get(bookingRef):
       // the booking does not exist yet and published rules read
@@ -514,6 +516,8 @@ class _OffersState extends State<OffersScreen> {
         // the deterministic booking id + this transaction re-reading
         // the request: a concurrent accept flips it to booked and
         // the retry sees the block reason above.
+        final sysSnap = await tx.get(_db.collection('settings').doc('system'));
+        final bps = commissionBps(sysSnap.data()?['commissionBps']);
         final winnerId = winner['workerId'] as String? ?? '';
         if (winnerId.isEmpty ||
             winnerId == _uid ||
@@ -531,6 +535,9 @@ class _OffersState extends State<OffersScreen> {
                   winner['category'] as String? ??
                   '',
               agreedPrice: agreedBidPrice(winner),
+              commissionBps: bps,
+              commissionPaisa: commissionPaisa(
+                  agreedPricePkr: agreedBidPrice(winner).toInt(), bps: bps),
               offerId: offer.id,
               scheduledAt: req['scheduledAt'],
               createdAt: FieldValue.serverTimestamp(),
@@ -685,10 +692,12 @@ class _OffersState extends State<OffersScreen> {
                                     ((o['price'] as num?) ?? 0).toInt());
                             if (price == null) return;
                             try {
-                              await d.reference.update({
-                                'counterPrice': price,
-                                'status': 'countered'
-                              });
+                              // Re-counter MUST clear any earlier
+                              // counterAccepted (rules require it),
+                              // or the new counter would price the
+                              // booking without worker acceptance.
+                              await d.reference
+                                  .update(counterOfferFields(price));
                               await sendNotification(
                                 userId: o['workerId'] as String? ?? '',
                                 type: 'offer_countered',
@@ -865,12 +874,19 @@ class _BookingDetailState extends State<BookingDetailScreen> {
           final w = await tx.get(walletRef);
           balances = WalletBalances.from(w.data()).reserve(commission);
           ledgerType = 'commission_reserve';
-        } else if (status == 'completed' && commission > 0) {
+        } else if (status == 'completed') {
+          // Settle even at zero commission: deduction + earnings
+          // ledger and commissionState deducted, exactly once.
+          // A completed booking whose commission was never reserved
+          // fails closed instead of skipping settlement.
+          if (b['commissionState'] != 'reserved') {
+            throw StateError('commission-not-reserved');
+          }
           final w = await tx.get(walletRef);
           balances = WalletBalances.from(w.data()).deduct(commission);
           ledgerType = 'commission_deduction';
-        } else if ((status == 'cancelled' || status == 'declined') &&
-            commission > 0 &&
+        } else if (status == 'cancelled' &&
+            const {'booked', 'on_the_way'}.contains(_status) &&
             b['commissionState'] == 'reserved') {
           final w = await tx.get(walletRef);
           balances = WalletBalances.from(w.data()).release(commission);
@@ -884,6 +900,11 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 'availablePaisa': balances.availablePaisa,
                 'reservedPaisa': balances.reservedPaisa,
                 'currency': 'PKR',
+                // Atomic binding checked by rules via getAfter():
+                // this wallet move is valid only with the booking
+                // transition + deterministic ledger in the same tx.
+                'lastOp': ledgerType,
+                'lastOpRef': widget.bookingId,
                 'updatedAt': FieldValue.serverTimestamp(),
               },
               SetOptions(merge: true));
@@ -904,7 +925,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 'actorId': _uid,
                 'createdAt': FieldValue.serverTimestamp(),
               });
-          if (status == 'completed') {
+          if (ledgerType == 'commission_deduction') {
             tx.set(
                 _db
                     .collection('walletTransactions')
@@ -1494,6 +1515,10 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                               _db.collection('bookings').doc(widget.bookingId),
                               {
                                 'status': 'disputed',
+                                // Freeze: deducted commission stays
+                                // deducted; no wallet move is
+                                // possible from disputed in rules.
+                                'commissionState': 'deducted_frozen',
                                 'disputedAt': FieldValue.serverTimestamp(),
                                 'disputeReason': ctrl.text.trim(),
                                 'statusUpdatedAt': FieldValue.serverTimestamp(),
@@ -1556,31 +1581,58 @@ class _ReviewState extends State<ReviewScreen> {
     setState(() => _busy = true);
     try {
       if (!validReview(_rating, _text.text)) throw StateError('invalid review');
-      final booking =
-          await _db.collection('bookings').doc(widget.bookingId).get();
-      if (!booking.exists) throw StateError('booking not found');
-      final b = booking.data() ?? {};
-      if (!reviewEligible(
-          status: '${b['status']}',
-          isCustomer: b['customerId'] == _uid,
-          alreadyReviewed: b['reviewed'] == true)) {
-        throw StateError('not eligible');
-      }
       final me = await _db.collection('users').doc(_uid).get();
-      await _db.collection('reviews').doc(reviewDocId(widget.bookingId)).set({
-        'bookingId': widget.bookingId,
-        'workerId': b['workerId'],
-        'customerId': _uid,
-        'customerName': me.data()?['name'] ?? 'Customer',
-        'rating': _rating,
-        'text': _text.text.trim(),
-        'hidden': false,
-        'createdAt': FieldValue.serverTimestamp(),
+      final myName = me.data()?['name'] ?? 'Customer';
+      // Stage 4: review + booking flag + worker rating aggregate in
+      // ONE transaction. The deterministic review id makes a retry
+      // after an ambiguous failure safe: if the review already
+      // exists the transaction is a no-op success, so the aggregate
+      // can never be counted twice for one booking. Rules bind the
+      // worker aggregate delta to this exact review document
+      // (lastReviewId + getAfter), so no client can inflate ratings.
+      await _db.runTransaction((tx) async {
+        final bookingRef = _db.collection('bookings').doc(widget.bookingId);
+        final reviewRef =
+            _db.collection('reviews').doc(reviewDocId(widget.bookingId));
+        final booking = await tx.get(bookingRef);
+        if (!booking.exists) throw StateError('booking not found');
+        final b = booking.data() ?? {};
+        final existing = await tx.get(reviewRef);
+        if (existing.exists) return; // already counted exactly once
+        if (!reviewEligible(
+            status: '${b['status']}',
+            isCustomer: b['customerId'] == _uid,
+            alreadyReviewed: b['reviewed'] == true)) {
+          throw StateError('not eligible');
+        }
+        final workerRef = _db.collection('workers').doc('${b['workerId']}');
+        final worker = await tx.get(workerRef);
+        final w = worker.data() ?? {};
+        final agg = nextRatingAggregate(
+          ratingAvg: w['ratingAvg'] as num?,
+          reviewCount: w['reviewCount'] as num?,
+          ratingSum: w['ratingSum'] as num?,
+          rating: _rating,
+        );
+        tx.set(reviewRef, {
+          'bookingId': widget.bookingId,
+          'workerId': b['workerId'],
+          'customerId': _uid,
+          'customerName': myName,
+          'rating': _rating,
+          'text': _text.text.trim(),
+          'hidden': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        tx.update(bookingRef, {'reviewed': true});
+        tx.update(workerRef, {
+          'ratingAvg': agg.ratingAvg,
+          'reviewCount': agg.reviewCount,
+          'ratingSum': agg.ratingSum,
+          'lastReviewId': reviewDocId(widget.bookingId),
+          'lastReviewBookingId': widget.bookingId,
+        });
       });
-      await _db
-          .collection('bookings')
-          .doc(widget.bookingId)
-          .update({'reviewed': true});
       if (mounted) {
         _snack(context, 'Thank you for your review.');
         context.go('/requests');

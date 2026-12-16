@@ -40,9 +40,6 @@ const workerDestinations = [
   '/worker/profile',
 ];
 
-List<String> destinationsFor(ActorMode actor) =>
-    actor == ActorMode.worker ? workerDestinations : customerDestinations;
-
 /// True when [path] belongs to the Worker section.
 bool isWorkerPath(String path) =>
     path == '/worker' || path.startsWith('/worker/');

@@ -70,6 +70,7 @@ class _ChatBadgeIconState extends State<ChatBadgeIcon> {
     _chatsSub = FirebaseFirestore.instance
         .collection('chats')
         .where('participants', arrayContains: uid)
+        .limit(200) // bounded (Stage 4); badge counts first 200 chats
         .snapshots()
         .listen(
       (snap) {

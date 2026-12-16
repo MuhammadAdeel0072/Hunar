@@ -165,12 +165,17 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                             },
                           )),
                           const SizedBox(height: 10),
-                          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                            stream: _db
+                          // Earnings via server aggregate (Stage 4):
+                          // exact sum+count without streaming every
+                          // completed booking document.
+                          FutureBuilder<AggregateQuerySnapshot>(
+                            key: ValueKey('earnings-$_retry'),
+                            future: _db
                                 .collection('bookings')
                                 .where('workerId', isEqualTo: me)
                                 .where('status', isEqualTo: 'completed')
-                                .snapshots(),
+                                .aggregate(sum('agreedPrice'), count())
+                                .get(),
                             builder: (context, bs) {
                               if (bs.hasError) {
                                 logLoadError('earnings', bs.error!);
@@ -197,12 +202,8 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                                   title: Text('Loading earnings…'),
                                 ));
                               }
-                              final docs = bs.data?.docs ?? [];
-                              final total = docs.fold<num>(
-                                  0,
-                                  (s, d) =>
-                                      s +
-                                      ((d.data()['agreedPrice'] as num?) ?? 0));
+                              final total = bs.data!.getSum('agreedPrice') ?? 0;
+                              final jobs = bs.data!.count ?? 0;
                               return Card(
                                   child: ListTile(
                                 leading: const Icon(Icons.payments_outlined,
@@ -211,7 +212,7 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                                     style: const TextStyle(
                                         fontWeight: FontWeight.w700)),
                                 subtitle: Text(
-                                    '${docs.length} completed ${docs.length == 1 ? 'job' : 'jobs'}'),
+                                    '$jobs completed ${jobs == 1 ? 'job' : 'jobs'}'),
                               ));
                             },
                           ),
@@ -483,6 +484,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
           'available': false,
           'ratingAvg': 0,
           'reviewCount': 0,
+          'ratingSum': 0,
           'feeStatus': 'unpaid',
           'createdAt': FieldValue.serverTimestamp(),
         });
@@ -1253,6 +1255,9 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
             'price': p,
             'etaMinutes': shape['etaMinutes'],
             'message': shape['message'],
+            // Re-offer never inherits stale counter state.
+            'counterPrice': null,
+            'counterAccepted': false,
             'status': 'pending',
           });
         } else {
@@ -1269,6 +1274,9 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
             'price': p,
             'etaMinutes': shape['etaMinutes'],
             'message': shape['message'],
+            // Re-offer never inherits stale counter state.
+            'counterPrice': null,
+            'counterAccepted': false,
             'status': 'pending',
           });
         } else {
@@ -1599,6 +1607,10 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
               stream: _db
                   .collection('bookings')
                   .where('workerId', isEqualTo: me)
+                  // Bounded (Stage 4); footer note when capped.
+                  // Unordered to avoid a new composite index
+                  // deploy dependency; sorted client-side below.
+                  .limit(200)
                   .snapshots(),
               builder: (context, snap) {
                 if (snap.hasError) {
@@ -1647,9 +1659,21 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                     child: ListView.separated(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(16),
-                      itemCount: docs.length,
+                      itemCount:
+                          docs.length + (snap.data!.docs.length >= 200 ? 1 : 0),
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (context, i) {
+                        if (i >= docs.length) {
+                          return const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Text(
+                                'Showing 200 jobs. Older jobs are not '
+                                'listed here.',
+                                textAlign: TextAlign.center,
+                                style:
+                                    TextStyle(color: AppColors.textSecondary)),
+                          );
+                        }
                         final b = docs[i].data();
                         String when(Object? v) {
                           try {
@@ -1920,6 +1944,7 @@ class _MyBidsState extends State<MyBidsScreen> {
                                                         ?.toInt();
                                                 await d.reference.update({
                                                   'price': v,
+                                                  'counterPrice': null,
                                                   'counterAccepted': false,
                                                   'status': 'pending',
                                                 });
