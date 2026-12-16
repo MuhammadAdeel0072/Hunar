@@ -237,13 +237,39 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
                 style: TextStyle(fontWeight: FontWeight.w700))),
         Padding(
             padding: const EdgeInsets.all(16),
-            child: Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final s in subs)
-                SelectChip(
-                    label: s,
-                    selected: sub == s,
-                    onTap: () => setState(() => _sub = s)),
-            ])),
+            child: DropdownButtonFormField<String>(
+              // One field; tapping opens the full option list for
+              // the chosen trade. Keyed by category so changing
+              // trade resets to that trade's first option.
+              key: ValueKey('what-do-you-need-$cat'),
+              initialValue: sub,
+              isExpanded: true,
+              icon: const Icon(Icons.keyboard_arrow_down,
+                  color: AppColors.primary),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.border)),
+                enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppColors.border)),
+                focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide:
+                        const BorderSide(color: AppColors.primary, width: 1.5)),
+              ),
+              items: [
+                for (final s in subs)
+                  DropdownMenuItem(value: s, child: Text(s)),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _sub = v);
+              },
+            )),
         const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: Text('Describe the problem',

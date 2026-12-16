@@ -65,5 +65,14 @@ void main() {
       expect(src, contains('subService: sub'));
       expect(src, isNot(contains("static const _subs")));
     });
+
+    test('what do you need is a single dropdown, not option chips', () {
+      final src =
+          File('lib/features/request/request_screens.dart').readAsStringSync();
+      expect(src, contains('DropdownButtonFormField<String>'));
+      expect(src, contains("ValueKey('what-do-you-need-\$cat')"));
+      expect(src, contains('DropdownMenuItem(value: s, child: Text(s))'));
+      expect(src, isNot(contains('SelectChip(')));
+    });
   });
 }
