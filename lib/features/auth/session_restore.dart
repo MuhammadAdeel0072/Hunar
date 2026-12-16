@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -58,6 +60,12 @@ String? sessionRestoreRoute({
 /// single go() to the restored destination. A profile fetch
 /// failure shows Retry / Sign out instead of guessing a route
 /// (guessing Welcome or Home is what created restore loops).
+/// Bounded fallback if restore cannot finish quickly: never an
+/// infinite splash. Verified cached session -> Home (role streams
+/// there re-resolve worker/customer); unverified -> verify screen.
+String sessionRestoreFallbackRoute({required bool emailVerified}) =>
+    emailVerified ? '/home' : '/verify-email';
+
 class SessionRestoreScreen extends StatefulWidget {
   const SessionRestoreScreen({super.key});
   @override
@@ -68,11 +76,26 @@ class _SessionRestoreState extends State<SessionRestoreScreen> {
   bool _failed = false;
   bool _suspended = false;
   int _attempt = 0;
+  Timer? _deadline;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _resolve());
+    // Hard deadline: splash can never hang (slow network / rules /
+    // token refresh). Fall back to a usable route after 7 seconds.
+    _deadline = Timer(const Duration(seconds: 7), () {
+      if (!mounted || _failed || _suspended) return;
+      final u = firebaseReady ? FirebaseAuth.instance.currentUser : null;
+      if (u == null) return;
+      context.go(sessionRestoreFallbackRoute(emailVerified: u.emailVerified));
+    });
+  }
+
+  @override
+  void dispose() {
+    _deadline?.cancel();
+    super.dispose();
   }
 
   Future<void> _resolve() async {
@@ -84,10 +107,9 @@ class _SessionRestoreState extends State<SessionRestoreScreen> {
       // Pick up a verification link tapped outside the app and
       // refresh the token so rules see email_verified correctly.
       try {
-        await user.reload().timeout(const Duration(seconds: 8));
-        await FirebaseAuth.instance.currentUser
-            ?.getIdToken(true)
-            .timeout(const Duration(seconds: 8));
+        if (!user.emailVerified) {
+          await user.reload().timeout(const Duration(seconds: 4));
+        }
       } catch (_) {
         // Offline restore: fall through with the cached session;
         // the profile fetch below decides if we can route.
@@ -100,12 +122,12 @@ class _SessionRestoreState extends State<SessionRestoreScreen> {
           .collection('users')
           .doc(current.uid)
           .get()
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 5));
       profile = doc.data();
       if (profile == null) {
         try {
           final claims =
-              (await current.getIdTokenResult()).claims ?? const {};
+              (await current.getIdTokenResult().timeout(const Duration(seconds: 3))).claims ?? const {};
           adminClaim = claims['adminRole'] != null;
         } catch (_) {}
       }
