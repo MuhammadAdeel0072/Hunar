@@ -1,10 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../core/data/journey_logic.dart' show notificationDocShape;
 import 'admin_core.dart';
 import '../../core/widgets/pull_to_refresh.dart';
 
@@ -208,6 +210,78 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
 
 // ------------------------------------------------------------ bookings
 
+/// Admin booking list card: price in the top-right corner and the
+/// status chip in the opposite (bottom-left) corner, matching the
+/// customer/worker booking cards; long category/worker text
+/// ellipsizes and the actions wrap, so nothing overflows.
+Widget adminBookingCard({
+  required Map<String, dynamic> booking,
+  required String status,
+  required VoidCallback onDetails,
+  VoidCallback? onForceComplete,
+  VoidCallback? onCancel,
+}) {
+  final category = adminStr(booking, 'category', 'Booking');
+  final date = fmtAdminDate(booking['createdAt']);
+  return Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+              child: Text(category,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700))),
+          const SizedBox(width: 8),
+          Flexible(
+              child: Text(pkr(adminNum(booking, 'agreedPrice')),
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(fontWeight: FontWeight.w700))),
+        ]),
+        const SizedBox(height: 4),
+        Text(
+            'Worker: ${adminStr(booking, 'workerName', '—')}'
+            '${date.isEmpty ? '' : ' • $date'}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 12.5, color: AppColors.textSecondary)),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Flexible(
+              child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: AdminStatusChip(status))),
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 2,
+            child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(
+                      onPressed: onDetails, child: const Text('Details')),
+                  if (onForceComplete != null)
+                    TextButton(
+                        onPressed: onForceComplete,
+                        child: const Text('Force complete')),
+                  if (onCancel != null)
+                    TextButton(
+                        style: TextButton.styleFrom(
+                            foregroundColor: AppColors.danger),
+                        onPressed: onCancel,
+                        child: const Text('Cancel')),
+                ]),
+          ),
+        ]),
+      ]),
+    ),
+  );
+}
+
 class AdminBookingsScreen extends StatefulWidget {
   const AdminBookingsScreen({super.key});
   @override
@@ -259,50 +333,21 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
         _statusOverride['${m['id']}'] ?? adminStr(m, 'status', 'booked');
     final active =
         status == 'booked' || status == 'on_the_way' || status == 'in_progress';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(
-                child: Text('$category • ${pkr(adminNum(m, 'agreedPrice'))}',
-                    style: const TextStyle(fontWeight: FontWeight.w700))),
-            const SizedBox(width: 8),
-            Flexible(child: AdminStatusChip(status)),
-          ]),
-          const SizedBox(height: 4),
-          Text(
-              'Worker: ${adminStr(m, 'workerName', '—')}'
-              '${fmtAdminDate(m['createdAt']).isEmpty ? '' : ' • ${fmtAdminDate(m['createdAt'])}'}',
-              style: const TextStyle(
-                  fontSize: 12.5, color: AppColors.textSecondary)),
-          const SizedBox(height: 8),
-          Wrap(alignment: WrapAlignment.end, children: [
-            TextButton(
-                onPressed: () => _detailSheet(context, category, [
-                      ('Status', status),
-                      ('Worker', adminStr(m, 'workerName')),
-                      ('Agreed price', pkr(adminNum(m, 'agreedPrice'))),
-                      ('Customer ID', adminStr(m, 'customerId')),
-                      ('Worker ID', adminStr(m, 'workerId')),
-                      ('Request ID', adminStr(m, 'requestId')),
-                      ('Created', fmtAdminDate(m['createdAt'])),
-                      ('Booking ID', '${m['id']}'),
-                    ]),
-                child: const Text('Details')),
-            if (active) ...[
-              TextButton(
-                  onPressed: () => _action(m, 'forceComplete'),
-                  child: const Text('Force complete')),
-              TextButton(
-                  style:
-                      TextButton.styleFrom(foregroundColor: AppColors.danger),
-                  onPressed: () => _action(m, 'cancel'),
-                  child: const Text('Cancel')),
-            ],
-          ]),
-        ]),
-      ),
+    return adminBookingCard(
+      booking: m,
+      status: status,
+      onDetails: () => _detailSheet(context, category, [
+        ('Status', status),
+        ('Worker', adminStr(m, 'workerName')),
+        ('Agreed price', pkr(adminNum(m, 'agreedPrice'))),
+        ('Customer ID', adminStr(m, 'customerId')),
+        ('Worker ID', adminStr(m, 'workerId')),
+        ('Request ID', adminStr(m, 'requestId')),
+        ('Created', fmtAdminDate(m['createdAt'])),
+        ('Booking ID', '${m['id']}'),
+      ]),
+      onForceComplete: active ? () => _action(m, 'forceComplete') : null,
+      onCancel: active ? () => _action(m, 'cancel') : null,
     );
   }
 
@@ -667,6 +712,71 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
 
 // ------------------------------------------------------------ announcements
 
+/// Announcement limits enforced by firestore.rules (announcements +
+/// notifications). Validated here so the admin gets a plain message
+/// instead of a bare permission-denied from the rules.
+const announcementTitleMax = 120;
+const announcementBodyMax = 1000;
+
+/// Plain-English validation error, or null when sendable.
+String? announcementValidationError(String title, String body) {
+  if (title.trim().isEmpty || body.trim().isEmpty) {
+    return 'Enter both a title and a message.';
+  }
+  if (title.trim().length > announcementTitleMax) {
+    return 'Title is too long. Keep it under $announcementTitleMax characters.';
+  }
+  if (body.trim().length > announcementBodyMax) {
+    return 'Message is too long. Keep it under $announcementBodyMax characters.';
+  }
+  return null;
+}
+
+/// Recipients for an announcement segment. Suspended AND deleted
+/// accounts are excluded: rules refuse a notification to either
+/// (accountActive), and one such recipient in a batch denies the
+/// whole batch, so nobody would receive the announcement.
+List<String> announcementRecipients(
+  Iterable<MapEntry<String, Map<String, dynamic>>> users, {
+  required String segment,
+  required String selfId,
+}) {
+  final role = switch (segment) {
+    'customers' => 'customer',
+    'workers' => 'worker',
+    _ => null,
+  };
+  return [
+    for (final e in users)
+      if (e.key != selfId &&
+          e.value['status'] != 'suspended' &&
+          e.value['status'] != 'deleted' &&
+          (role == null ||
+              (e.value['roles'] is List &&
+                  (e.value['roles'] as List).contains(role))))
+        e.key,
+  ];
+}
+
+/// Friendly wording for an announcement failure; never raw codes.
+String announcementErrorMessage(Object e, {required bool saved}) {
+  final code = e is FirebaseException ? e.code : '';
+  if (code == 'permission-denied') {
+    return saved
+        ? 'Announcement was saved, but notifications could not be '
+            'delivered. Your account may not have the announcements '
+            'permission for this group. Ask the SuperAdmin to check '
+            'your admin modules, refresh, and try again.'
+        : 'You do not have permission to send announcements to this '
+            'group. Ask the SuperAdmin to check your admin modules, '
+            'refresh, and try again.';
+  }
+  return saved
+      ? 'Announcement was saved, but notifications could not be '
+          'delivered. Check your connection and try again.'
+      : 'Could not send the announcement. Check your connection and try again.';
+}
+
 class AdminAnnouncementsScreen extends StatefulWidget {
   const AdminAnnouncementsScreen({super.key});
   @override
@@ -680,8 +790,11 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
   bool _busy = false;
 
   Future<void> _send() async {
-    if (_title.text.trim().isEmpty || _body.text.trim().isEmpty) {
-      adminSnack(context, 'Enter both a title and a message.');
+    final title = _title.text.trim();
+    final body = _body.text.trim();
+    final invalid = announcementValidationError(title, body);
+    if (invalid != null) {
+      adminSnack(context, invalid);
       return;
     }
     if (!adminBackendReady) {
@@ -691,8 +804,7 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
     }
     if (!await confirmAdminAction(context,
             title: 'Send announcement?',
-            body:
-                'Segment: $_segment\n${_title.text.trim()}\n\nThis will go to real users.',
+            body: 'Segment: $_segment\n$title\n\nThis will go to real users.',
             confirmLabel: 'Send') ||
         !mounted) {
       return;
@@ -701,23 +813,77 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
     // unlocked session (owner decision). Step-up stays on sensitive
     // wallet/settings/booking actions.
     setState(() => _busy = true);
+    var saved = false;
     try {
-      final res = await adminCallableOrDirect('adminSendAnnouncement', {
+      // Sent directly here (not via admin_core's adminSendAnnouncement)
+      // so suspended/deleted recipients are filtered out: rules deny a
+      // notification to them, and one in the batch denied the whole
+      // fan-out with permission-denied. Rules still enforce the
+      // announcements module on both writes.
+      final db = FirebaseFirestore.instance;
+      final me = FirebaseAuth.instance.currentUser?.uid ?? '';
+      Query<Map<String, dynamic>> q = db.collection('users').limit(500);
+      if (_segment == 'customers') {
+        q = db
+            .collection('users')
+            .where('roles', arrayContains: 'customer')
+            .limit(500);
+      } else if (_segment == 'workers') {
+        q = db
+            .collection('users')
+            .where('roles', arrayContains: 'worker')
+            .limit(500);
+      }
+      final snap = await q.get();
+      final recipients = announcementRecipients(
+        snap.docs.map((d) => MapEntry(d.id, d.data())),
+        segment: _segment,
+        selfId: me,
+      );
+      final announcementRef = db.collection('announcements').doc();
+      await announcementRef.set({
         'segment': _segment,
-        'title': _title.text.trim(),
-        'body': _body.text.trim(),
+        'segmentValue': null,
+        'title': title,
+        'body': body,
+        'sentBy': me,
+        'sentCount': recipients.length,
+        'createdAt': FieldValue.serverTimestamp(),
       });
+      saved = true;
+      for (var i = 0; i < recipients.length; i += 400) {
+        final batch = db.batch();
+        for (final userId in recipients.skip(i).take(400)) {
+          batch.set(
+            db.collection('notifications').doc(),
+            notificationDocShape(
+              userId: userId,
+              senderId: me,
+              type: 'announcement',
+              title: title,
+              body: body,
+              announcementId: announcementRef.id,
+              createdAt: FieldValue.serverTimestamp(),
+            ),
+          );
+        }
+        await batch.commit();
+      }
       await auditAdmin('announcement_send');
       if (mounted) {
         adminSnack(
             context,
-            'Announcement sent. It reached ${res['sent'] ?? 0} users.'
-            '${res['note'] == null ? '' : ' ${res['note']}'}');
+            recipients.isEmpty
+                ? 'Announcement saved. No active users in this group yet.'
+                : 'Announcement sent. It reached ${recipients.length} users.');
         _title.clear();
         _body.clear();
       }
-    } on AdminCallException catch (e) {
-      if (mounted) adminSnack(context, e.message);
+    } catch (e) {
+      logLoadError('admin announcement send', e);
+      if (mounted) {
+        adminSnack(context, announcementErrorMessage(e, saved: saved));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

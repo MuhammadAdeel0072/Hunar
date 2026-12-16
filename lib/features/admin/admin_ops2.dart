@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -7,7 +9,8 @@ import '../../core/data/providers.dart' show adminClaimsProvider;
 import '../../core/data/support_contact.dart';
 
 import '../../core/data/journey_logic.dart' show statusLabel;
-import '../../core/data/notifications.dart';
+import '../../core/data/worker_report.dart' show buildSimplePdf;
+import '../../core/download/download.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/ui_kit.dart';
@@ -18,6 +21,141 @@ import '../../core/widgets/pull_to_refresh.dart';
 
 /// Moderation, admin accounts, audit, system settings and analytics
 /// modules (v5.1.2). See admin_ops.dart for the shared pattern.
+
+/// Newest first by createdAt; documents without a date go last
+/// instead of vanishing (an orderBy query would drop them).
+List<Map<String, dynamic>> sortAdminRowsNewest(
+    List<Map<String, dynamic>> rows) {
+  final out = [...rows];
+  out.sort((a, b) {
+    final da = parseAdminDate(a['createdAt']);
+    final db = parseAdminDate(b['createdAt']);
+    if (da == null && db == null) return 0;
+    if (da == null) return 1;
+    if (db == null) return -1;
+    return db.compareTo(da);
+  });
+  return out;
+}
+
+String _reportCsvCell(Object? v) => '"${'${v ?? ''}'.replaceAll('"', '""')}"';
+
+/// CSV export of user reports (same shape as the worker report).
+String adminReportsCsv(List<Map<String, dynamic>> rows,
+    {required String filterLabel}) {
+  final b = StringBuffer()
+    ..writeln('Hunar user reports,$filterLabel')
+    ..writeln(
+        'Report ID,Type,Status,Reason,Reported user ID,Reporter ID,Chat ID,Created,Resolved by');
+  for (final m in rows) {
+    b.writeln([
+      m['id'],
+      m['type'],
+      m['status'],
+      m['reason'],
+      m['reportedUserId'],
+      m['reporterId'],
+      m['chatId'],
+      parseAdminDate(m['createdAt'])?.toIso8601String() ?? '',
+      m['resolvedBy'],
+    ].map(_reportCsvCell).join(','));
+  }
+  return b.toString();
+}
+
+/// PDF lines for user reports (fed to buildSimplePdf).
+List<String> adminReportsLines(List<Map<String, dynamic>> rows,
+    {required String filterLabel}) {
+  final open = rows.where((m) => m['status'] == 'open').length;
+  return [
+    'Hunar - User Reports',
+    'Filter: $filterLabel',
+    'Total: ${rows.length} (open $open, resolved ${rows.length - open})',
+    '',
+    for (final m in rows)
+      '${fmtAdminDate(m['createdAt'])} | ${adminStr(m, 'type', 'report')} | '
+          '${adminStr(m, 'status', 'open')} | ${adminStr(m, 'reason')} | '
+          'reported ${adminStr(m, 'reportedUserId')} | '
+          'by ${adminStr(m, 'reporterId')}',
+  ];
+}
+
+/// Read-only reported-chat viewer shared by Reported chats and
+/// Reports. Newest 100 messages, shown oldest-to-newest.
+void openReportedChatSheet(BuildContext context, String chatId, String title,
+    {Map<String, dynamic> participantNames = const {}}) {
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => SizedBox(
+      height: MediaQuery.of(context).size.height * 0.7,
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Row(children: [
+            Expanded(
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700))),
+            const AdminStatusChip('read-only'),
+          ]),
+        ),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: FirebaseFirestore.instance
+                .collection('chats')
+                .doc(chatId)
+                .collection('messages')
+                .orderBy('createdAt', descending: true)
+                .limit(100)
+                .snapshots(),
+            builder: (context, snap) {
+              if (snap.hasError) {
+                logLoadError('admin chat read', snap.error!);
+                return const Center(
+                    child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                      'Could not open this chat. It may not be flagged '
+                      'as reported, or your account may not have the '
+                      'support permission.',
+                      textAlign: TextAlign.center),
+                ));
+              }
+              if (!snap.hasData) return const SkeletonList();
+              final docs = snap.data!.docs.reversed.toList();
+              if (docs.isEmpty) {
+                return const Center(
+                    child: Text('There are no messages in this chat.'));
+              }
+              return ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount: docs.length,
+                itemBuilder: (_, i) {
+                  final m = docs[i].data();
+                  final senderId = adminStr(m, 'senderId');
+                  final sender = adminStr(m, 'senderName',
+                      '${participantNames[senderId] ?? senderId}');
+                  final text = adminStr(m, 'text');
+                  return Card(
+                    child: ListTile(
+                      title: Text(text.isNotEmpty
+                          ? text
+                          : '(${adminStr(m, 'type', 'attachment')})'),
+                      subtitle:
+                          Text('$sender • ${fmtAdminDate(m['createdAt'])}'),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ]),
+    ),
+  );
+}
 
 // ------------------------------------------------------------ reviews
 
@@ -36,8 +174,19 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
   /// Optimistic hidden-state overrides for real reviews, rolled
   /// back if the backend call fails (v5.1.7).
   final Map<String, bool> _hiddenOverride = {};
+  final Set<String> _busy = {};
 
   Future<void> _setHidden(Map<String, dynamic> m, bool hidden) async {
+    if (!_busy.add('${m['id']}')) return;
+    try {
+      await _setHiddenInner(m, hidden);
+    } finally {
+      _busy.remove('${m['id']}');
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _setHiddenInner(Map<String, dynamic> m, bool hidden) async {
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hiddenOverride['${m['id']}'] = hidden);
     final ok = await adminCall(
@@ -50,7 +199,7 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
 
   bool _matches(Map<String, dynamic> m) =>
       _q.isEmpty ||
-      '${m['customerName']} ${m['text']}'
+      '${m['customerName']} ${m['text']} ${m['workerId']} ${m['bookingId']}'
           .toLowerCase()
           .contains(_q.toLowerCase());
 
@@ -87,13 +236,17 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
                 ? FilledButton.icon(
                     icon: const Icon(Icons.visibility_outlined, size: 18),
                     label: const Text('Unhide'),
-                    onPressed: () => _setHidden(m, false))
+                    onPressed: _busy.contains('${m['id']}')
+                        ? null
+                        : () => _setHidden(m, false))
                 : TextButton.icon(
                     icon: const Icon(Icons.visibility_off_outlined, size: 18),
                     label: const Text('Hide review'),
                     style: TextButton.styleFrom(
                         foregroundColor: AppColors.dangerText),
-                    onPressed: () => _setHidden(m, true)),
+                    onPressed: _busy.contains('${m['id']}')
+                        ? null
+                        : () => _setHidden(m, true)),
           ),
         ]),
       ),
@@ -119,7 +272,7 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
 
   @override
   Widget build(BuildContext context) => AdminGate(
-        module: 'moderation',
+        module: 'support',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Review moderation', showBack: true),
           body: !adminBackendReady
@@ -147,10 +300,10 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
                             'Reviews will appear here as soon as they arrive.',
                       );
                     }
-                    final rows = snap.data!.docs
+                    final rows = sortAdminRowsNewest(snap.data!.docs
                         .map((d) => {...d.data(), 'id': d.id})
                         .where(_matches)
-                        .toList();
+                        .toList());
                     return _list(rows);
                   },
                 ),
@@ -169,55 +322,142 @@ class AdminReportsScreen extends StatefulWidget {
 
 class _AdminReportsState extends State<AdminReportsScreen> {
   int _retry = 0;
-  final Set<String> _hidden = {};
+  String _filter = 'open';
+  String _q = '';
+  bool _exporting = false;
+  final Set<String> _busy = {};
 
-  Future<void> _resolve(Map<String, dynamic> m,
-      {DocumentReference? ref}) async {
-    if (ref == null) return;
-    setState(() => _hidden.add('${m['id']}'));
+  bool _matches(Map<String, dynamic> m) {
+    if (_filter != 'all' && m['status'] != _filter) return false;
+    if (_q.isEmpty) return true;
+    return '${m['reason']} ${m['type']} ${m['reportedUserId']} '
+            '${m['reporterId']} ${m['chatId']}'
+        .toLowerCase()
+        .contains(_q.toLowerCase());
+  }
+
+  Future<void> _setStatus(
+      Map<String, dynamic> m, DocumentReference ref, String status) async {
+    if (!_busy.add('${m['id']}')) return;
+    setState(() {});
     try {
-      await ref.update({'status': 'resolved'});
-      await auditAdmin('report_resolve');
-      if (mounted) adminSnack(context, 'Report resolved.');
-    } on FirebaseException {
-      if (mounted) {
-        setState(() => _hidden.remove('${m['id']}'));
-        adminSnack(context, 'Could not resolve this report. Please try again.');
+      final me = FirebaseAuth.instance.currentUser?.uid ?? '';
+      await ref.update({
+        'status': status,
+        'resolvedBy': status == 'resolved' ? me : null,
+        'resolvedAt':
+            status == 'resolved' ? FieldValue.serverTimestamp() : null,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      // A resolved chat report also leaves the reported-chats queue
+      // (rules let a support admin clear only that flag). Best
+      // effort: the report itself is already resolved.
+      final chatId = adminStr(m, 'chatId');
+      if (status == 'resolved' && chatId.isNotEmpty) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('chats')
+              .doc(chatId)
+              .update({'reported': false});
+        } catch (_) {}
       }
-    } catch (_) {
+      await auditAdmin(
+          status == 'resolved' ? 'report_resolve' : 'report_reopen');
       if (mounted) {
-        setState(() => _hidden.remove('${m['id']}'));
-        adminSnack(context, 'Could not resolve this report. Please try again.');
+        adminSnack(context,
+            status == 'resolved' ? 'Report resolved.' : 'Report reopened.');
       }
+    } catch (e) {
+      logLoadError('admin report status', e);
+      if (mounted) adminSnack(context, friendlyAdminError(e));
+    } finally {
+      _busy.remove('${m['id']}');
+      if (mounted) setState(() {});
     }
   }
 
-  Widget _card(Map<String, dynamic> m, {DocumentReference? ref}) {
+  Future<void> _export(List<Map<String, dynamic>> rows,
+      {required bool pdf}) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final label = switch (_filter) {
+        'open' => 'Open reports',
+        'resolved' => 'Resolved reports',
+        _ => 'All reports',
+      };
+      final stamp = DateTime.now().toIso8601String().substring(0, 10);
+      final name = 'hunar-user-reports-$stamp.${pdf ? 'pdf' : 'csv'}';
+      final bytes = pdf
+          ? buildSimplePdf(adminReportsLines(rows, filterLabel: label))
+          : utf8.encode(adminReportsCsv(rows, filterLabel: label));
+      final saved = await saveExportFile(
+          name, bytes, pdf ? 'application/pdf' : 'text/csv');
+      if (mounted) adminSnack(context, 'Report exported: $saved');
+    } catch (e) {
+      logLoadError('admin reports export', e);
+      if (mounted) {
+        adminSnack(context, 'Could not export the reports. Please retry.');
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Widget _card(Map<String, dynamic> m, DocumentReference ref) {
     final status = adminStr(m, 'status', 'open');
+    final chatId = adminStr(m, 'chatId');
+    final busy = _busy.contains('${m['id']}');
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.flag_outlined, color: AppColors.danger),
-        title: Text(adminStr(m, 'reason', 'Report'),
-            style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: Text([
-          if (adminStr(m, 'reportedName').isNotEmpty)
-            'Reported: ${adminStr(m, 'reportedName')}',
-          if (adminStr(m, 'details').isNotEmpty) adminStr(m, 'details'),
-          if (fmtAdminDate(m['createdAt']).isNotEmpty)
-            fmtAdminDate(m['createdAt']),
-        ].join('\n')),
-        trailing: status == 'resolved'
-            ? const AdminStatusChip('resolved')
-            : TextButton(
-                onPressed: () => _resolve(m, ref: ref),
-                child: const Text('Resolve')),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.flag_outlined, color: AppColors.danger),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(adminStr(m, 'reason', 'Report'),
+                    style: const TextStyle(fontWeight: FontWeight.w700))),
+            AdminStatusChip(status),
+          ]),
+          const SizedBox(height: 6),
+          Text(
+              [
+                'Type: ${adminStr(m, 'type', 'report')}',
+                if (adminStr(m, 'reportedUserId').isNotEmpty)
+                  'Reported user: ${adminStr(m, 'reportedUserId')}',
+                if (adminStr(m, 'reporterId').isNotEmpty)
+                  'Reported by: ${adminStr(m, 'reporterId')}',
+                if (fmtAdminDate(m['createdAt']).isNotEmpty)
+                  fmtAdminDate(m['createdAt']),
+              ].join('\n'),
+              style: const TextStyle(
+                  fontSize: 12.5, color: AppColors.textSecondary)),
+          const SizedBox(height: 8),
+          Wrap(alignment: WrapAlignment.end, children: [
+            if (chatId.isNotEmpty)
+              TextButton.icon(
+                  icon: const Icon(Icons.forum_outlined, size: 18),
+                  label: const Text('View chat'),
+                  onPressed: () =>
+                      openReportedChatSheet(context, chatId, 'Reported chat')),
+            if (status == 'resolved')
+              TextButton(
+                  onPressed: busy ? null : () => _setStatus(m, ref, 'open'),
+                  child: const Text('Reopen'))
+            else
+              FilledButton(
+                  onPressed: busy ? null : () => _setStatus(m, ref, 'resolved'),
+                  child: const Text('Resolve')),
+          ]),
+        ]),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) => AdminGate(
-        module: 'reports',
+        module: 'support',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Reports', showBack: true),
           body: !adminBackendReady
@@ -226,8 +466,7 @@ class _AdminReportsState extends State<AdminReportsScreen> {
                   key: ValueKey(_retry),
                   stream: FirebaseFirestore.instance
                       .collection('reports')
-                      .where('status', isEqualTo: 'open')
-                      .limit(100)
+                      .limit(200)
                       .snapshots(),
                   builder: (context, snap) {
                     if (snap.hasError) {
@@ -238,36 +477,70 @@ class _AdminReportsState extends State<AdminReportsScreen> {
                           onRetry: () => setState(() => _retry++));
                     }
                     if (!snap.hasData) return const SkeletonList();
-                    if (snap.data!.docs.isEmpty) {
-                      return const FriendlyEmpty(
-                        icon: Icons.flag_outlined,
-                        title: 'No reports',
-                        subtitle:
-                            'User reports will appear here as soon as they arrive.',
-                      );
-                    }
-                    final docs = snap.data!.docs
-                        .where((d) =>
-                            d.data()['status'] == 'open' &&
-                            !_hidden.contains(d.id))
-                        .toList();
-                    if (docs.isEmpty) {
-                      return const FriendlyEmpty(
-                        icon: Icons.flag_outlined,
-                        title: 'No open reports',
-                        subtitle:
-                            'User reports will appear here as soon as they arrive.',
-                      );
-                    }
+                    final all = sortAdminRowsNewest(snap.data!.docs
+                        .map((d) => {...d.data(), 'id': d.id})
+                        .toList());
+                    final refs = {
+                      for (final d in snap.data!.docs) d.id: d.reference
+                    };
+                    final rows = all.where(_matches).toList();
                     return ListView(
                         padding: const EdgeInsets.only(bottom: 16),
                         children: [
-                          for (final d in docs)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                            child: Column(children: [
+                              AdminSearchField(
+                                  hint: 'Search reason, type or user ID',
+                                  onChanged: (v) => setState(() => _q = v)),
+                              const SizedBox(height: 10),
+                              Row(children: [
+                                for (final (v, l) in const [
+                                  ('open', 'Open'),
+                                  ('resolved', 'Resolved'),
+                                  ('all', 'All'),
+                                ])
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: ChoiceChip(
+                                      label: Text(l),
+                                      selected: _filter == v,
+                                      onSelected: (_) =>
+                                          setState(() => _filter = v),
+                                    ),
+                                  ),
+                                const Spacer(),
+                                IconButton(
+                                  tooltip: 'Export PDF',
+                                  icon:
+                                      const Icon(Icons.picture_as_pdf_outlined),
+                                  onPressed: _exporting
+                                      ? null
+                                      : () => _export(rows, pdf: true),
+                                ),
+                                IconButton(
+                                  tooltip: 'Export CSV',
+                                  icon: const Icon(Icons.description_outlined),
+                                  onPressed: _exporting
+                                      ? null
+                                      : () => _export(rows, pdf: false),
+                                ),
+                              ]),
+                            ]),
+                          ),
+                          if (rows.isEmpty)
+                            Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Text(
+                                    all.isEmpty
+                                        ? 'No reports yet. User reports will appear here as soon as they arrive.'
+                                        : 'No report matches this filter.',
+                                    textAlign: TextAlign.center)),
+                          for (final m in rows)
                             Padding(
                                 padding:
                                     const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                                child: _card({...d.data(), 'id': d.id},
-                                    ref: d.reference)),
+                                child: _card(m, refs['${m['id']}']!)),
                         ]);
                   },
                 ),
@@ -279,7 +552,8 @@ class _AdminReportsState extends State<AdminReportsScreen> {
 // ------------------------------------------------------------ reported chats
 
 /// Read-only view of chats a user reported. Admin never sends
-/// messages from here.
+/// messages from here; "Mark reviewed" only clears the reported
+/// flag so the chat leaves this queue.
 class AdminReportedChatsScreen extends StatefulWidget {
   const AdminReportedChatsScreen({super.key});
   @override
@@ -288,77 +562,38 @@ class AdminReportedChatsScreen extends StatefulWidget {
 
 class _AdminReportedChatsState extends State<AdminReportedChatsScreen> {
   int _retry = 0;
+  final Set<String> _busy = {};
 
-  void _openChat(String chatId, String title) {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (_) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: Row(children: [
-              Expanded(
-                  child: Text(title,
-                      style: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.w700))),
-              const AdminStatusChip('read-only'),
-            ]),
-          ),
-          Expanded(
-            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FirebaseFirestore.instance
-                  .collection('chats')
-                  .doc(chatId)
-                  .collection('messages')
-                  .orderBy('createdAt')
-                  .limit(100)
-                  .snapshots(),
-              builder: (context, snap) {
-                if (snap.hasError) {
-                  logLoadError('admin chat read', snap.error!);
-                  return const Center(
-                      child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                        'Could not open the chat. Check permissions and server setup.',
-                        textAlign: TextAlign.center),
-                  ));
-                }
-                if (!snap.hasData) return const SkeletonList();
-                final docs = snap.data!.docs;
-                if (docs.isEmpty) {
-                  return const Center(
-                      child: Text('There are no messages in this chat.'));
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: docs.length,
-                  itemBuilder: (_, i) {
-                    final m = docs[i].data();
-                    return Card(
-                      child: ListTile(
-                        title: Text(adminStr(m, 'text', '(attachment)')),
-                        subtitle: Text(
-                            '${adminStr(m, 'senderName', adminStr(m, 'senderId'))}'
-                            ' • ${fmtAdminDate(m['createdAt'])}'),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-        ]),
-      ),
-    );
+  Future<void> _markReviewed(
+      QueryDocumentSnapshot<Map<String, dynamic>> d) async {
+    if (!await confirmAdminAction(context,
+            title: 'Mark chat reviewed?',
+            body:
+                'This chat will leave the reported-chats queue. The chat itself is not changed.',
+            confirmLabel: 'Mark reviewed') ||
+        !mounted) {
+      return;
+    }
+    if (!_busy.add(d.id)) return;
+    if (mounted) setState(() {});
+    try {
+      // Rules allow a support admin to clear ONLY this flag, so a
+      // reviewed chat leaves the queue; nothing else on the chat
+      // document is touched.
+      await d.reference.update({'reported': false});
+      if (mounted) adminSnack(context, 'Chat marked reviewed.');
+    } catch (e) {
+      logLoadError('admin reported chat reviewed', e);
+      if (mounted) adminSnack(context, friendlyAdminError(e));
+    } finally {
+      _busy.remove(d.id);
+      if (mounted) setState(() {});
+    }
   }
 
   @override
   Widget build(BuildContext context) => AdminGate(
-        module: 'moderation',
+        module: 'support',
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Reported chats', showBack: true),
           body: !adminBackendReady
@@ -387,30 +622,43 @@ class _AdminReportedChatsState extends State<AdminReportedChatsScreen> {
                             'Reported chats will appear here in read-only form.',
                       );
                     }
-                    return ListView(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        children: [
-                          for (final d in snap.data!.docs)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                              child: Card(
-                                child: ListTile(
-                                  leading: const Icon(Icons.forum_outlined,
-                                      color: AppColors.primary),
-                                  title: Text(
-                                      adminStr(d.data(), 'title',
-                                          'Chat ${d.id.substring(0, 6)}'),
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700)),
-                                  subtitle:
-                                      Text(adminStr(d.data(), 'lastMessage')),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () => _openChat(d.id,
-                                      adminStr(d.data(), 'title', 'Chat')),
+                    return HunarPullToRefresh(
+                        onRefresh: () async {
+                          if (mounted) setState(() {});
+                        },
+                        child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.only(bottom: 16),
+                            children: [
+                              for (final d in snap.data!.docs)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                  child: Card(
+                                    child: ListTile(
+                                      leading: const Icon(Icons.forum_outlined,
+                                          color: AppColors.primary),
+                                      title: Text(
+                                          adminStr(d.data(), 'title',
+                                              'Chat ${d.id.substring(0, 6)}'),
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700)),
+                                      subtitle: Text(
+                                          adminStr(d.data(), 'lastMessage')),
+                                      trailing: TextButton(
+                                        onPressed: _busy.contains(d.id)
+                                            ? null
+                                            : () => _markReviewed(d),
+                                        child: const Text('Mark reviewed'),
+                                      ),
+                                      onTap: () => openReportedChatSheet(
+                                          context,
+                                          d.id,
+                                          adminStr(d.data(), 'title', 'Chat')),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                        ]);
+                            ]));
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 3),
@@ -1034,6 +1282,8 @@ class AdminDisputesScreen extends StatefulWidget {
 
 class _AdminDisputesState extends State<AdminDisputesScreen> {
   int _retry = 0;
+  String _filter = 'open';
+  final Set<String> _busy = {};
 
   @override
   Widget build(BuildContext context) => AdminGate(
@@ -1059,8 +1309,12 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                           onRetry: () => setState(() => _retry++));
                     }
                     if (!snap.hasData) return const SkeletonList();
-                    final docs = snap.data!.docs;
-                    if (docs.isEmpty) {
+                    final allDocs = snap.data!.docs;
+                    final docs = allDocs
+                        .where((d) =>
+                            _filter == 'all' || d.data()['status'] == _filter)
+                        .toList();
+                    if (allDocs.isEmpty) {
                       return const FriendlyEmpty(
                         icon: Icons.gavel_outlined,
                         title: 'No disputes',
@@ -1076,6 +1330,26 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: AppSpace.page,
                             children: [
+                              Wrap(spacing: 8, children: [
+                                for (final (v, l) in const [
+                                  ('open', 'Open'),
+                                  ('decided', 'Decided'),
+                                  ('all', 'All'),
+                                ])
+                                  ChoiceChip(
+                                    label: Text(l),
+                                    selected: _filter == v,
+                                    onSelected: (_) =>
+                                        setState(() => _filter = v),
+                                  ),
+                              ]),
+                              const SizedBox(height: AppSpace.md),
+                              if (docs.isEmpty)
+                                const Padding(
+                                    padding: EdgeInsets.all(24),
+                                    child: Text(
+                                        'No dispute matches this filter.',
+                                        textAlign: TextAlign.center)),
                               for (final d in docs)
                                 Padding(
                                   padding: const EdgeInsets.only(
@@ -1104,7 +1378,10 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                                                 style: AppType.body),
                                             const SizedBox(height: AppSpace.xs),
                                             Text(
-                                                'Commission: ${statusLabel(d.data()['commissionState'] ?? 'deducted_frozen')}'
+                                                'Customer: ${d.data()['customerId'] ?? '-'}'
+                                                '\nWorker: ${d.data()['workerId'] ?? '-'}'
+                                                '${fmtAdminDate(d.data()['createdAt']).isEmpty ? '' : '\nOpened: ${fmtAdminDate(d.data()['createdAt'])}'}'
+                                                '\nCommission: ${statusLabel(d.data()['commissionState'] ?? 'deducted_frozen')}'
                                                 '${d.data()['decision'] != null ? '\nDecision: ${statusLabel(d.data()['decision'])} — ${d.data()['decisionReason']}' : ''}',
                                                 style: AppType.caption),
                                             if (d.data()['status'] ==
@@ -1114,8 +1391,10 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                                               SizedBox(
                                                 width: double.infinity,
                                                 child: FilledButton(
-                                                    onPressed: () =>
-                                                        _decide(context, d),
+                                                    onPressed:
+                                                        _busy.contains(d.id)
+                                                            ? null
+                                                            : () => _decide(d),
                                                     child: const Text(
                                                         'Review and decide')),
                                               ),
@@ -1130,8 +1409,7 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
         ),
       );
 
-  Future<void> _decide(BuildContext context,
-      QueryDocumentSnapshot<Map<String, dynamic>> d) async {
+  Future<void> _decide(QueryDocumentSnapshot<Map<String, dynamic>> d) async {
     var outcome = 'no_action';
     final reason = TextEditingController();
     final ok = await showDialog<bool>(
@@ -1172,53 +1450,46 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                         child: const Text('Record decision')),
                   ],
                 )));
-    if (ok != true || reason.text.trim().isEmpty) return;
-    final me = FirebaseAuth.instance.currentUser?.uid ?? '';
-    if (me == d.data()['workerId'] || me == d.data()['customerId']) {
-      adminSnack(context, 'You cannot decide a dispute on your own booking.');
+    if (ok != true) return;
+    if (reason.text.trim().isEmpty) {
+      if (mounted) {
+        adminSnack(context, 'Enter a decision reason. Nothing was recorded.');
+      }
       return;
     }
-    final db = FirebaseFirestore.instance;
-    final batch = db.batch();
-    batch.update(d.reference, {
-      'status': 'decided',
-      'decision': outcome,
-      'decisionReason': reason.text.trim(),
-      'decidedBy': FirebaseAuth.instance.currentUser?.uid ?? '',
-      'decidedAt': FieldValue.serverTimestamp(),
-    });
-    batch.set(db.collection('auditLog').doc('dispute_decision_${d.id}'), {
-      'action': 'dispute_decision',
-      'actorId': FirebaseAuth.instance.currentUser?.uid ?? '',
-      'workerId': '${d.data()['workerId'] ?? ''}',
-      'amountPaisa': 0,
-      'reference': d.id,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    batch.set(d.reference.collection('history').doc('decision'), {
-      'action': 'decision',
-      'decision': outcome,
-      'reason': reason.text.trim(),
-      'actorId': FirebaseAuth.instance.currentUser?.uid ?? '',
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    try {
-      await batch.commit();
-      for (final uid in [d.data()['customerId'], d.data()['workerId']]) {
-        await sendNotification(
-          userId: '${uid ?? ''}',
-          type: 'dispute_update',
-          title: 'Dispute decision recorded',
-          body: reason.text.trim(),
-          bookingId: '${d.data()['bookingId'] ?? ''}',
-          dedupeEvent: 'decision',
-        );
+    if (reason.text.trim().length > 1000) {
+      if (mounted) {
+        adminSnack(context,
+            'Decision reason is too long. Keep it under 1000 characters.');
       }
-      await auditAdmin('dispute_decision');
-      if (mounted) adminSnack(context, 'Dispute decision recorded.');
+      return;
+    }
+    if (!_busy.add(d.id)) return;
+    if (mounted) setState(() {});
+    try {
+      // Sensitive decision: fresh-password step-up first (no
+      // re-ask while still fresh), then the shared admin_core
+      // logic, which re-checks self-decide/already-decided inside
+      // its transaction and records decision + audit + history
+      // atomically. adminCall shows the plain success/error
+      // message; nothing here writes Firestore directly any more.
+      if (!await ensureStepUp(context) || !mounted) return;
+      await adminCall(
+        context,
+        'adminDecideDispute',
+        {
+          'disputeId': d.id,
+          'outcome': outcome,
+          'reason': reason.text.trim(),
+        },
+        doneMessage: 'Dispute decision recorded.',
+      );
     } catch (e) {
       logLoadError('admin dispute decision', e);
       if (mounted) adminSnack(context, friendlyAdminError(e));
+    } finally {
+      _busy.remove(d.id);
+      if (mounted) setState(() {});
     }
   }
 }

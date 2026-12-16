@@ -64,7 +64,10 @@ void main() {
     expect(adminWallet, contains("type: 'wallet_update'"));
     expect(adminCore, contains("type: 'wallet_update'"));
     expect(adminCore, contains("title: 'Worker application approved'"));
-    expect(adminOps2, contains("type: 'dispute_update'"));
+    // Dispute decision notification is sent by the shared
+    // admin_core logic; the disputes screen wires into it.
+    expect(adminCore, contains("type: 'dispute_update'"));
+    expect(adminOps2, contains("'adminDecideDispute'"));
     // Rules bind the new types to real relationships.
     expect(rules, contains("type == 'offer_declined'"));
     expect(rules, contains("type == 'offer_withdrawn'"));

@@ -41,34 +41,60 @@ class _WalletFundingListState extends State<WalletFundingList> {
 
   Future<void> _decide(BuildContext c, String id, bool approve) async {
     if (!_deciding.add(id)) return;
+    if (mounted) setState(() {}); // disable this card's buttons now
     try {
       final db = FirebaseFirestore.instance;
       final adminUid = FirebaseAuth.instance.currentUser?.uid ?? '';
       String? reason;
       if (!approve) {
         final ctrl = TextEditingController();
+        String? reasonError;
         final ok = await showDialog<bool>(
             context: c,
-            builder: (dialogContext) => AlertDialog(
-                  title: const Text('Reject funding request'),
-                  content: TextField(
-                      controller: ctrl,
-                      decoration: const InputDecoration(
-                          labelText: 'Reason (required)')),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(dialogContext, false),
-                        child: const Text('Cancel')),
-                    FilledButton(
-                        onPressed: () => Navigator.pop(dialogContext, true),
-                        child: const Text('Reject')),
-                  ],
+            builder: (dialogContext) => StatefulBuilder(
+                  builder: (dialogContext, setDialogState) => AlertDialog(
+                    title: const Text('Reject funding request'),
+                    content: TextField(
+                        controller: ctrl,
+                        autofocus: true,
+                        decoration: InputDecoration(
+                            labelText: 'Reason (required)',
+                            errorText: reasonError),
+                        onChanged: (_) {
+                          if (reasonError != null) {
+                            setDialogState(() => reasonError = null);
+                          }
+                        }),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(dialogContext, false),
+                          child: const Text('Cancel')),
+                      FilledButton(
+                          onPressed: () {
+                            // Keep the dialog open with a clear error
+                            // instead of closing and doing nothing.
+                            if (ctrl.text.trim().isEmpty) {
+                              setDialogState(
+                                  () => reasonError = 'A reason is required.');
+                              return;
+                            }
+                            Navigator.pop(dialogContext, true);
+                          },
+                          child: const Text('Reject')),
+                    ],
+                  ),
                 ));
-        if (ok != true || ctrl.text.trim().isEmpty) return;
+        if (ok != true) return;
         reason = ctrl.text.trim();
       }
+      // Money movement is a sensitive action: same fresh-password
+      // step-up as fee-payment verify/reject (no re-ask while the
+      // step-up is still fresh). This queue previously skipped it.
+      if (!c.mounted || !await ensureStepUp(c) || !c.mounted) return;
       TopUpResult? topUp;
       String? toppedWorker;
+      String? toppedFeeStatus;
+      var feeMarkedInTx = false;
       String? decidedWorker;
       var decidedAmount = 0;
       try {
@@ -83,23 +109,34 @@ class _WalletFundingListState extends State<WalletFundingList> {
           if (m['status'] != 'pending' || m['method'] != 'bank_transfer') {
             throw StateError('already-decided');
           }
-          final workerId = '${m['workerId'] ?? ''}';
+          final workerIdRaw = m['workerId'];
+          final workerId = workerIdRaw is String ? workerIdRaw : '';
           if (workerId == adminUid) {
             throw StateError('self-decide');
           }
-          final amount = ((m['amountPaisa'] as num?) ?? 0).toInt();
+          // The rules bind the credit/audit to the stored amount
+          // exactly; a non-integer amountPaisa can never be decided
+          // honestly, so refuse it clearly instead of truncating.
+          final amountRaw = m['amountPaisa'];
+          if (amountRaw is! int || amountRaw <= 0) {
+            throw StateError('invalid-funding-request');
+          }
+          final amount = amountRaw;
           decidedWorker = workerId;
           decidedAmount = amount;
-          if (approve && (workerId.isEmpty || amount <= 0)) {
+          if (workerId.isEmpty) {
             throw StateError('invalid-funding-request');
           }
           DocumentSnapshot<Map<String, dynamic>>? wallet;
           DocumentSnapshot<Map<String, dynamic>>? ledger;
+          DocumentSnapshot<Map<String, dynamic>>? worker;
           if (approve) {
             wallet = await tx.get(db.collection('wallets').doc(workerId));
             ledger = await tx
                 .get(db.collection('walletTransactions').doc('${id}_credit'));
             if (ledger.exists) throw StateError('already-decided');
+            worker = await tx.get(db.collection('workers').doc(workerId));
+            toppedFeeStatus = worker.data()?['feeStatus'] as String?;
           }
           tx.update(ref, {
             'status': approve ? 'approved' : 'rejected',
@@ -137,6 +174,25 @@ class _WalletFundingListState extends State<WalletFundingList> {
               'actorId': adminUid,
               'createdAt': FieldValue.serverTimestamp(),
             });
+            // Fee covered by this credit while the worker never
+            // marked the fee 'pending' ('unpaid'/'rejected'): mark
+            // it verified in THIS transaction, bound by the rules
+            // to this funding request via feeVerifiedRef
+            // (feeVerifiedBound). 'pending' keeps the post-commit
+            // mark below, which the existing rules already allow.
+            if ((topUp?.feeFullyCovered ?? false) &&
+                worker != null &&
+                worker.exists &&
+                (toppedFeeStatus == null ||
+                    toppedFeeStatus == 'unpaid' ||
+                    toppedFeeStatus == 'rejected')) {
+              tx.update(db.collection('workers').doc(workerId), {
+                'feeStatus': 'verified',
+                'feeVerifiedRef': id,
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+              feeMarkedInTx = true;
+            }
           }
           // Audit record in the SAME transaction, deterministic id:
           // rules require it (getAfter) for the funding decision and
@@ -154,7 +210,10 @@ class _WalletFundingListState extends State<WalletFundingList> {
                 'createdAt': FieldValue.serverTimestamp(),
               });
         });
+        var feeMarkFailed = false;
         if (approve &&
+            !feeMarkedInTx &&
+            toppedFeeStatus == 'pending' &&
             (topUp?.feeFullyCovered ?? false) &&
             toppedWorker != null) {
           try {
@@ -162,7 +221,11 @@ class _WalletFundingListState extends State<WalletFundingList> {
               'feeStatus': 'verified',
               'updatedAt': FieldValue.serverTimestamp(),
             });
-          } catch (_) {}
+          } catch (_) {
+            // The credit itself committed; only the fee-status mark
+            // was refused. Say so honestly instead of swallowing it.
+            feeMarkFailed = true;
+          }
         }
         await sendNotification(
           userId: decidedWorker ?? '',
@@ -182,7 +245,12 @@ class _WalletFundingListState extends State<WalletFundingList> {
                       'negative amount; wallet balance '
                       'Rs. ${t.availablePaisa ~/ 100}.'
                   : 'Credited once.';
-          ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(msg)));
+          ScaffoldMessenger.of(c).showSnackBar(SnackBar(
+              content: Text(feeMarkFailed
+                  ? '$msg The registration fee is covered, but the '
+                      'worker fee status could not be marked verified; '
+                      'check the worker in Admin > Workers.'
+                  : msg)));
         }
       } catch (e) {
         if (c.mounted) {
@@ -204,6 +272,7 @@ class _WalletFundingListState extends State<WalletFundingList> {
       }
     } finally {
       _deciding.remove(id);
+      if (mounted) setState(() {});
     }
   }
 

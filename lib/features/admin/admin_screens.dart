@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/data/request_options.dart';
+import '../../core/data/worker_report.dart' show buildSimplePdf;
+import '../../core/download/download.dart' show saveExportFile;
 import '../../core/data/support_logic.dart';
 import '../../core/data/journey_logic.dart'
     show approvalNeedsFeeOverride, feeStatusInfo, paymentStatusInfo;
@@ -456,12 +458,31 @@ class AdminDashboardBody extends StatelessWidget {
                                 style: TextStyle(
                                     color: Colors.white,
                                     fontWeight: FontWeight.w600)),
-                            trailing: Text(pkr(data.feesCollected),
-                                style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white)),
-                            onTap: () => context.go('/admin/payments'),
+                            subtitle: const Text(
+                                'Tap to view collected payments',
+                                style: TextStyle(
+                                    color: Colors.white70, fontSize: 12)),
+                            trailing:
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                              Flexible(
+                                child: Text(pkr(data.feesCollected),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white)),
+                              ),
+                              const Icon(Icons.chevron_right,
+                                  color: Colors.white),
+                            ]),
+                            // Collected-fees history (same verified/
+                            // approved feePayments the total sums),
+                            // not the pending-review queue.
+                            onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        const AdminCollectedFeesScreen())),
                           ),
                         ),
                       ),
@@ -608,6 +629,244 @@ class _AdminDashboardState extends State<AdminDashboardScreen> {
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 0),
+        ),
+      );
+}
+
+/// One collected registration-fee payment, newest first. Pure
+/// sorting/summing/lines so the history and its PDF export are
+/// unit-testable without Firebase.
+List<Map<String, dynamic>> sortedCollectedFees(
+    List<Map<String, dynamic>> rows) {
+  DateTime when(Map<String, dynamic> m) =>
+      parseAdminDate(m['reviewedAt']) ??
+      parseAdminDate(m['createdAt']) ??
+      DateTime.fromMillisecondsSinceEpoch(0);
+  return [...rows]..sort((a, b) => when(b).compareTo(when(a)));
+}
+
+num collectedFeesTotal(List<Map<String, dynamic>> rows) =>
+    rows.fold<num>(0, (total, m) => total + adminNum(m, 'amount'));
+
+/// PDF lines for the collected-fees history (buildSimplePdf is
+/// ASCII-only, so separators stay plain).
+List<String> collectedFeePdfLines(List<Map<String, dynamic>> rows,
+    {DateTime? generatedAt}) {
+  final sorted = sortedCollectedFees(rows);
+  final stamp = (generatedAt ?? DateTime.now()).toIso8601String();
+  return [
+    'Hunar - Registration Fees Collected',
+    'Generated: ${stamp.substring(0, 10)}',
+    'Payments: ${sorted.length}   Total: ${pkr(collectedFeesTotal(sorted))}',
+    '',
+    'Date | Worker | Amount | Method | Reference | Status',
+    for (final m in sorted)
+      '${fmtAdminDate(m['reviewedAt'] ?? m['createdAt'])} | '
+          '${adminStr(m, 'workerName', 'Worker')} | '
+          '${pkr(adminNum(m, 'amount'))} | '
+          '${adminStr(m, 'method', '-')} | '
+          '${adminStr(m, 'reference', '-')} | '
+          '${statusLabel(adminStr(m, 'status'))}',
+    if (sorted.isEmpty) 'No collected registration fees yet.',
+  ];
+}
+
+/// Pure collected-fees history body (unit-testable without Firebase).
+class AdminCollectedFeesBody extends StatelessWidget {
+  const AdminCollectedFeesBody(
+      {super.key, required this.rows, this.onExportPdf, this.capped = false});
+  final List<Map<String, dynamic>> rows;
+  final VoidCallback? onExportPdf;
+
+  /// True when the bounded query hit its cap: say so, never truncate
+  /// silently.
+  final bool capped;
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = sortedCollectedFees(rows);
+    return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(children: [
+                const Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Total collected',
+                            style: TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 12.5)),
+                      ]),
+                ),
+                Flexible(
+                  child: Text(pkr(collectedFeesTotal(sorted)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primary)),
+                ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+              '${sorted.length} collected '
+              '${sorted.length == 1 ? 'payment' : 'payments'}'
+              '${capped ? ' (showing the first ${sorted.length}; older payments are not listed here)' : ''}',
+              style: const TextStyle(
+                  color: AppColors.textSecondary, fontSize: 12.5)),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('Export PDF'),
+              onPressed: onExportPdf,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (sorted.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('No collected registration fees yet.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textSecondary)),
+            )
+          else
+            for (final m in sorted)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                      adminStr(m, 'workerName', 'Worker'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 15)),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(pkr(adminNum(m, 'amount')),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.primary,
+                                        fontSize: 16)),
+                              ]),
+                          const SizedBox(height: 4),
+                          Text(
+                              [
+                                adminStr(m, 'method'),
+                                if (adminStr(m, 'reference').isNotEmpty)
+                                  'Ref ${adminStr(m, 'reference')}',
+                                statusLabel(adminStr(m, 'status')),
+                              ].where((v) => v.isNotEmpty).join(' • '),
+                              style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12.5)),
+                          if (fmtAdminDate(m['reviewedAt'] ?? m['createdAt'])
+                              .isNotEmpty)
+                            Text(
+                                fmtAdminDate(m['reviewedAt'] ?? m['createdAt']),
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.textSecondary)),
+                        ]),
+                  ),
+                ),
+              ),
+        ]);
+  }
+}
+
+/// Registration fees collected: history of the verified/approved
+/// feePayments behind the dashboard total, with PDF export reusing
+/// the worker-report helpers (buildSimplePdf + saveExportFile).
+class AdminCollectedFeesScreen extends StatefulWidget {
+  const AdminCollectedFeesScreen({super.key});
+  @override
+  State<AdminCollectedFeesScreen> createState() => _AdminCollectedFeesState();
+}
+
+class _AdminCollectedFeesState extends State<AdminCollectedFeesScreen> {
+  int _retry = 0;
+  bool _exporting = false;
+
+  Future<void> _exportPdf(List<Map<String, dynamic>> rows) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final stamp = DateTime.now().toIso8601String().substring(0, 10);
+      final saved = await saveExportFile('hunar-registration-fees-$stamp.pdf',
+          buildSimplePdf(collectedFeePdfLines(rows)), 'application/pdf');
+      if (mounted) adminSnack(context, 'Fees history exported: $saved');
+    } catch (e) {
+      logLoadError('admin collected fees export', e);
+      if (mounted) {
+        adminSnack(context, 'Could not export the PDF. Please retry.');
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AdminGate(
+        module: 'payments',
+        builder: (context) => Scaffold(
+          appBar:
+              adminBar(context, 'Registration fees collected', showBack: true),
+          body: !adminBackendReady
+              ? AdminBackendUnavailable(onRetry: () => setState(() => _retry++))
+              : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  key: ValueKey(_retry),
+                  // Same statuses the dashboard total sums. Unordered
+                  // (no composite-index dependency); sorted client-side.
+                  stream: FirebaseFirestore.instance
+                      .collection('feePayments')
+                      .where('status', whereIn: ['verified', 'approved'])
+                      .limit(500)
+                      .snapshots(),
+                  builder: (context, snap) {
+                    if (snap.hasError) {
+                      logLoadError('admin collected fees', snap.error!);
+                      return AdminLoadError(
+                          title: 'Could not load collected fees',
+                          error: snap.error,
+                          onRetry: () => setState(() => _retry++));
+                    }
+                    if (!snap.hasData) return const SkeletonList();
+                    final rows = snap.data!.docs
+                        .map((d) => {...d.data(), 'id': d.id})
+                        .toList();
+                    return HunarPullToRefresh(
+                        onRefresh: () async {
+                          if (mounted) setState(() {});
+                        },
+                        child: AdminCollectedFeesBody(
+                          rows: rows,
+                          capped: rows.length >= 500,
+                          onExportPdf:
+                              _exporting ? null : () => _exportPdf(rows),
+                        ));
+                  },
+                ),
+          bottomNavigationBar: const AdminNav(index: 2),
         ),
       );
 }
@@ -1201,6 +1460,318 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
 
 // ------------------------------------------------------------ categories
 
+/// Category editor sheet (name, pricing mode, "What do you need?"
+/// options). A scrollable bottom sheet instead of an AlertDialog:
+/// the old dialog had no viewInsets padding, so with many options
+/// the keyboard covered the field being edited, and its unkeyed
+/// option fields lost focus/state when rows moved. Here the sheet
+/// pads by the keyboard inset, keeps Cancel/Save pinned above the
+/// keyboard, scrolls the focused field into view, and keys every
+/// option row to its controller. Pops with
+/// (name, pricingMode, subOptions), or null when cancelled.
+class AdminCategoryEditorSheet extends StatefulWidget {
+  const AdminCategoryEditorSheet({
+    super.key,
+    required this.isNew,
+    required this.initialName,
+    required this.initialPricing,
+    required this.initialOptions,
+  });
+  final bool isNew;
+  final String initialName;
+  final String initialPricing;
+  final List<String> initialOptions;
+
+  @override
+  State<AdminCategoryEditorSheet> createState() =>
+      _AdminCategoryEditorSheetState();
+}
+
+class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
+  late final TextEditingController _name =
+      TextEditingController(text: widget.initialName);
+  late String _pricing = widget.initialPricing;
+  late final List<TextEditingController> _options = [
+    for (final o in widget.initialOptions) TextEditingController(text: o)
+  ];
+  final _nameFocus = FocusNode();
+  late final List<FocusNode> _optionFocus = [
+    for (var i = 0; i < widget.initialOptions.length; i++) FocusNode()
+  ];
+  final _scroll = ScrollController();
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameFocus.addListener(() => _reveal(_nameFocus));
+    for (final node in _optionFocus) {
+      node.addListener(() => _reveal(node));
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _nameFocus.dispose();
+    for (final c in _options) {
+      c.dispose();
+    }
+    for (final n in _optionFocus) {
+      n.dispose();
+    }
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Keep the focused field visible above the keyboard: reveal now
+  /// and again once the keyboard animation has settled.
+  void _reveal(FocusNode node) {
+    if (!node.hasFocus) return;
+    void show() {
+      final ctx = node.context;
+      if (mounted && node.hasFocus && ctx != null) {
+        Scrollable.ensureVisible(ctx,
+            alignment: 0.15,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut);
+      }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => show());
+    Future<void>.delayed(const Duration(milliseconds: 350), show);
+  }
+
+  void _addOption() {
+    if (_options.length >= 20) return;
+    final node = FocusNode();
+    setState(() {
+      _options.add(TextEditingController());
+      _optionFocus.add(node);
+      _error = null;
+    });
+    node.addListener(() => _reveal(node));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) node.requestFocus();
+    });
+  }
+
+  void _removeOption(int i) {
+    final ctrl = _options[i];
+    final node = _optionFocus[i];
+    setState(() {
+      _options.removeAt(i);
+      _optionFocus.removeAt(i);
+      _error = null;
+    });
+    // Dispose after the row leaves the tree, not during the build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ctrl.dispose();
+      node.dispose();
+    });
+  }
+
+  void _moveOption(int i, int delta) {
+    final j = i + delta;
+    if (j < 0 || j >= _options.length) return;
+    setState(() {
+      final ctrl = _options.removeAt(i);
+      _options.insert(j, ctrl);
+      final node = _optionFocus.removeAt(i);
+      _optionFocus.insert(j, node);
+    });
+  }
+
+  void _save() {
+    if (_name.text.trim().isEmpty) {
+      setState(() => _error = 'Category name is required.');
+      _nameFocus.requestFocus();
+      return;
+    }
+    final raw = _options.map((c) => c.text.trim()).toList();
+    if (raw.any((v) => v.isNotEmpty && v.length < 2)) {
+      setState(() => _error = 'Each option must be at least 2 characters.');
+      return;
+    }
+    Navigator.pop(context, (
+      _name.text.trim(),
+      _pricing,
+      sanitizeSubOptions(raw),
+    ));
+  }
+
+  Widget _optionRow(int i) {
+    Widget iconBtn(IconData icon, String tip, VoidCallback? onPressed) =>
+        IconButton(
+          icon: Icon(icon, size: 18),
+          tooltip: tip,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+          onPressed: onPressed,
+        );
+    return Padding(
+      // Keyed to the controller so focus/text survive reorder/remove.
+      key: ObjectKey(_options[i]),
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(children: [
+        SizedBox(
+            width: 24,
+            child: Text('${i + 1}.',
+                style: const TextStyle(color: AppColors.textSecondary))),
+        Expanded(
+          child: TextField(
+            controller: _options[i],
+            focusNode: _optionFocus[i],
+            maxLength: 60,
+            textInputAction: i == _options.length - 1
+                ? TextInputAction.done
+                : TextInputAction.next,
+            onSubmitted: (_) {
+              if (i + 1 < _optionFocus.length) {
+                _optionFocus[i + 1].requestFocus();
+              } else {
+                _optionFocus[i].unfocus();
+              }
+            },
+            decoration: InputDecoration(
+              labelText: 'Option ${i + 1}',
+              counterText: '',
+              isDense: true,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            ),
+          ),
+        ),
+        iconBtn(Icons.arrow_upward, 'Move up',
+            i == 0 ? null : () => _moveOption(i, -1)),
+        iconBtn(Icons.arrow_downward, 'Move down',
+            i == _options.length - 1 ? null : () => _moveOption(i, 1)),
+        iconBtn(Icons.delete_outline, 'Remove option', () => _removeOption(i)),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final keyboard = mq.viewInsets.bottom;
+    return AnimatedPadding(
+      // Keyboard inset: the whole sheet (incl. pinned actions) sits
+      // above the keyboard instead of behind it.
+      padding: EdgeInsets.only(bottom: keyboard),
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 560,
+          maxHeight: (mq.size.height - keyboard - 16)
+              .clamp(300.0, mq.size.height * 0.94)
+              .toDouble(),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 10),
+          Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                  color: AppColors.border,
+                  borderRadius: BorderRadius.circular(999))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Row(children: [
+              Expanded(
+                child: Text(widget.isNew ? 'New category' : 'Edit category',
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Cancel',
+                  onPressed: () => Navigator.pop(context)),
+            ]),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              controller: _scroll,
+              // Manual dismiss only: scrolling/tapping the list must
+              // not hide the keyboard mid-edit.
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                        controller: _name,
+                        focusNode: _nameFocus,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                            labelText: 'Category name', isDense: true)),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: _pricing,
+                      isDense: true,
+                      decoration:
+                          const InputDecoration(labelText: 'Pricing mode'),
+                      items: const [
+                        DropdownMenuItem(
+                            value: 'negotiable',
+                            child: Text('Negotiable price')),
+                        DropdownMenuItem(
+                            value: 'fixed', child: Text('Fixed price')),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _pricing = v ?? _pricing),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text('What do you need? options',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    const Text(
+                        'Customers pick one of these in the New Request dropdown. Leave empty to show only "Other".',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary)),
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < _options.length; i++) _optionRow(i),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(_error!,
+                            style: const TextStyle(color: Colors.red)),
+                      ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.add),
+                      label: Text(_options.length >= 20
+                          ? 'Add option (max 20)'
+                          : 'Add option'),
+                      onPressed: _options.length >= 20 ? null : _addOption,
+                    ),
+                  ]),
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancel')),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child:
+                      FilledButton(onPressed: _save, child: const Text('Save')),
+                ),
+              ]),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 /// SCR-129/130 Categories: add, edit, enable/disable (soft delete),
 /// reorder, pricing mode. Step-up required for real changes.
 class AdminCategoriesScreen extends StatefulWidget {
@@ -1214,7 +1785,6 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
   int _retry = 0;
 
   Future<void> _edit({Map<String, dynamic>? existing}) async {
-    final name = TextEditingController(text: adminStr(existing, 'name'));
     var pricing = adminStr(existing, 'pricingMode', 'negotiable');
     if (pricing != 'fixed' && pricing != 'negotiable') pricing = 'negotiable';
     // "What do you need?" sub-options: stored list wins; a seeded
@@ -1226,130 +1796,21 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
         : existing.containsKey('subOptions')
             ? sanitizeSubOptions(existing['subOptions'])
             : requestOptionsForCategory(adminStr(existing, 'name'));
-    final optionCtrls = [
-      for (final o in initialOptions) TextEditingController(text: o)
-    ];
-    String? optionsError;
-    final ok = await showDialog<bool>(
+    final result = await showModalBottomSheet<(String, String, List<String>)>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setLocal) => AlertDialog(
-          title: Text(existing == null ? 'New category' : 'Edit category'),
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(
-                    controller: name,
-                    decoration:
-                        const InputDecoration(labelText: 'Category name')),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: pricing,
-                  decoration: const InputDecoration(labelText: 'Pricing mode'),
-                  items: const [
-                    DropdownMenuItem(
-                        value: 'negotiable', child: Text('Negotiable price')),
-                    DropdownMenuItem(
-                        value: 'fixed', child: Text('Fixed price')),
-                  ],
-                  onChanged: (v) => setLocal(() => pricing = v ?? pricing),
-                ),
-                const SizedBox(height: 16),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('What do you need? options',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                ),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                      'Customers pick one of these in the New Request dropdown. Leave empty to show only "Other".',
-                      style: TextStyle(
-                          fontSize: 12, color: AppColors.textSecondary)),
-                ),
-                const SizedBox(height: 8),
-                for (var i = 0; i < optionCtrls.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(children: [
-                      Expanded(
-                        child: TextField(
-                          controller: optionCtrls[i],
-                          maxLength: 60,
-                          decoration: InputDecoration(
-                              labelText: 'Option ${i + 1}',
-                              counterText: ''),
-                        ),
-                      ),
-                      IconButton(
-                          icon: const Icon(Icons.arrow_upward, size: 18),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: i == 0
-                              ? null
-                              : () => setLocal(() {
-                                    final c = optionCtrls.removeAt(i);
-                                    optionCtrls.insert(i - 1, c);
-                                  })),
-                      IconButton(
-                          icon: const Icon(Icons.arrow_downward, size: 18),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: i == optionCtrls.length - 1
-                              ? null
-                              : () => setLocal(() {
-                                    final c = optionCtrls.removeAt(i);
-                                    optionCtrls.insert(i + 1, c);
-                                  })),
-                      IconButton(
-                          icon: const Icon(Icons.delete_outline, size: 18),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              setLocal(() => optionCtrls.removeAt(i))),
-                    ]),
-                  ),
-                if (optionsError != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(optionsError!,
-                        style: const TextStyle(color: Colors.red)),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add option'),
-                    onPressed: optionCtrls.length >= 20
-                        ? null
-                        : () => setLocal(
-                            () => optionCtrls.add(TextEditingController())),
-                  ),
-                ),
-              ]),
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Cancel')),
-            FilledButton(
-                onPressed: () {
-                  final raw =
-                      optionCtrls.map((c) => c.text.trim()).toList();
-                  if (raw.any((v) => v.isNotEmpty && v.length < 2)) {
-                    setLocal(() => optionsError =
-                        'Each option must be at least 2 characters.');
-                    return;
-                  }
-                  Navigator.pop(dialogContext, true);
-                },
-                child: const Text('Save')),
-          ],
-        ),
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => AdminCategoryEditorSheet(
+        isNew: existing == null,
+        initialName: adminStr(existing, 'name'),
+        initialPricing: pricing,
+        initialOptions: initialOptions,
       ),
     );
-    final subOptions =
-        sanitizeSubOptions(optionCtrls.map((c) => c.text).toList());
-    if (ok != true || name.text.trim().isEmpty || !mounted) return;
+    if (result == null || !mounted) return;
+    final (name, pricingMode, subOptions) = result;
     if (!adminBackendReady) {
       adminSnack(context,
           'Admin backend is not configured, so the category was not saved.');
@@ -1360,17 +1821,17 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
       final col = FirebaseFirestore.instance.collection('categories');
       if (existing == null) {
         await col.add({
-          'name': name.text.trim(),
+          'name': name,
           'active': true,
-          'pricingMode': pricing,
+          'pricingMode': pricingMode,
           'subOptions': subOptions,
           'sortOrder': 999,
           'createdAt': FieldValue.serverTimestamp(),
         });
       } else {
         await col.doc('${existing['id']}').update({
-          'name': name.text.trim(),
-          'pricingMode': pricing,
+          'name': name,
+          'pricingMode': pricingMode,
           'subOptions': subOptions,
         });
       }
@@ -2046,11 +2507,30 @@ class AdminMoreScreen extends StatelessWidget {
                 label: 'Admin logout',
                 icon: Icons.logout,
                 onPressed: () async {
+                  // Capture the router before the await (same pattern
+                  // as customer/worker logout): the Admin screen may
+                  // unmount while Firebase signs out.
+                  final router = GoRouter.of(context);
+                  // Lock/reset the Admin session first, so Admin
+                  // cannot reopen without the Admin password even
+                  // if Firebase sign-out fails.
                   AdminSession.signOutReset();
-                  if (adminBackendReady) {
-                    await FirebaseAuth.instance.signOut();
+                  try {
+                    if (adminBackendReady) {
+                      await FirebaseAuth.instance.signOut();
+                    }
+                  } catch (e) {
+                    logLoadError('admin logout', e);
+                  } finally {
+                    // First welcome/authentication screen: '/'
+                    // renders Welcome (Register Customer/Worker,
+                    // Login, Admin login, Install Hunar) when
+                    // signed out. If sign-out failed, session
+                    // restore routes the still-signed-in, locked
+                    // Admin back to Admin login instead of leaving
+                    // this Admin screen open.
+                    router.go('/');
                   }
-                  if (context.mounted) context.go('/admin-login');
                 }),
           ]),
           bottomNavigationBar: const AdminNav(index: 4),
