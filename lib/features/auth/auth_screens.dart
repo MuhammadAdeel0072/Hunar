@@ -852,6 +852,22 @@ class _LoginState extends ConsumerState<LoginScreen> {
         await repo.loginWithMobile(_id.text, _pass.text);
       }
       if (!mounted) return;
+      // Single login form: judge the account from its claims, not
+      // from a Customer/Worker selector (there is none). An
+      // admin-claim account goes to the Admin gate in Admin builds.
+      var adminClaim = false;
+      try {
+        final claims = (await FirebaseAuth.instance.currentUser
+                ?.getIdTokenResult()
+                .timeout(const Duration(seconds: 3)))
+            ?.claims;
+        adminClaim = claims?['adminRole'] != null;
+      } catch (_) {}
+      if (!mounted) return;
+      if (adminClaim && kAdminBuild && widget.args?.addRole == null) {
+        context.go('/admin-login');
+        return;
+      }
       // Mandatory e-mail verification: an unverified customer/worker
       // never enters the system, even with an existing profile.
       // Reload first so a link tapped in the mail app is picked up.
@@ -937,9 +953,11 @@ class _LoginState extends ConsumerState<LoginScreen> {
         context.go(addRole == 'worker' ? '/worker/profile' : '/home');
         return;
       }
-      // Workers land on their dashboard; everyone else on customer home.
+      // Role judged from the account: worker-only -> Worker
+      // dashboard, customer/dual-role -> Customer Home.
       final roles = (profile?['roles'] as List?) ?? const [];
-      context.go(homeRouteForRoles(roles));
+      context.go(loginRouteForAccount(
+          roles: roles, adminClaim: adminClaim, adminBuild: kAdminBuild));
     } on FirebaseAuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1040,21 +1058,10 @@ class _LoginState extends ConsumerState<LoginScreen> {
                         trailing: Icons.arrow_forward,
                         loading: _busy,
                         onPressed: _login),
-                    const SizedBox(height: 16),
-                    Row(children: [
-                      Expanded(
-                          child: OutlineButtonX(
-                              label: 'Customer',
-                              icon: Icons.person_outline,
-                              onPressed: () =>
-                                  context.push('/choose-service'))),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: OutlineButtonX(
-                              label: 'Worker',
-                              icon: Icons.engineering_outlined,
-                              onPressed: () => context.push('/signup/worker'))),
-                    ]),
+                    // One login form only: no Customer/Worker
+                    // selector — the account's roles/claims decide
+                    // the destination after sign-in. Registration
+                    // lives on the welcome screen.
                     // Private Admin build only (const-guarded, v5.1.2).
                     if (kAdminBuild) ...[
                       const SizedBox(height: 18),

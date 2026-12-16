@@ -180,10 +180,10 @@ void main() {
   });
 
   group('stage5 config', () {
-    test('ADMIN_BUILD defaults false (fail-closed public)', () {
-      expect(kAdminBuild, isFalse);
+    test('ADMIN_BUILD defaults true (owner: Admin on Pages/APK)', () {
+      expect(kAdminBuild, isTrue);
     });
-    test('workflows pin Flutter, gate, and pass ADMIN_BUILD=false', () {
+    test('workflows pin Flutter, gate, and pass ADMIN_BUILD=true', () {
       for (final f in [
         '.github/workflows/ci.yml',
         '.github/workflows/pages.yml',
@@ -194,9 +194,9 @@ void main() {
         expect(y, contains('flutter analyze'), reason: f);
         expect(y, contains('flutter test'), reason: f);
       }
-      expect(src('.github/workflows/pages.yml'), contains('ADMIN_BUILD=false'));
+      expect(src('.github/workflows/pages.yml'), contains('ADMIN_BUILD=true'));
       expect(src('.github/workflows/build-apk.yml'),
-          contains('ADMIN_BUILD=false'));
+          contains('ADMIN_BUILD=true'));
       expect(src('.github/workflows/build-apk.yml'),
           contains('HUNAR_REQUIRE_RELEASE_SIGNING'));
     });

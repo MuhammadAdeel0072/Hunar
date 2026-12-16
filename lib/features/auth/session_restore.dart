@@ -52,7 +52,10 @@ String? sessionRestoreRoute({
   }
   if (profileNeedsRepair(profile)) return '/complete-profile';
   final roles = (profile['roles'] as List?) ?? const [];
-  return homeRouteForRoles(roles);
+  // Admin-claim accounts judge as Admin even if a marketplace
+  // profile also exists (previously they landed on Customer Home).
+  return loginRouteForAccount(
+      roles: roles, adminClaim: adminClaim, adminBuild: adminBuild);
 }
 
 /// Entry route '/': Welcome when signed out, otherwise a brief
@@ -124,13 +127,14 @@ class _SessionRestoreState extends State<SessionRestoreScreen> {
           .get()
           .timeout(const Duration(seconds: 5));
       profile = doc.data();
-      if (profile == null) {
-        try {
-          final claims =
-              (await current.getIdTokenResult().timeout(const Duration(seconds: 3))).claims ?? const {};
-          adminClaim = claims['adminRole'] != null;
-        } catch (_) {}
-      }
+      try {
+        final claims = (await current
+                    .getIdTokenResult()
+                    .timeout(const Duration(seconds: 3)))
+                .claims ??
+            const {};
+        adminClaim = claims['adminRole'] != null;
+      } catch (_) {}
       if (!mounted || attempt != _attempt) return;
       final route = sessionRestoreRoute(
         signedIn: true,
@@ -158,29 +162,27 @@ class _SessionRestoreState extends State<SessionRestoreScreen> {
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.block_outlined,
-                      size: 52, color: AppColors.danger),
-                  const SizedBox(height: 14),
-                  const Text('Account suspended',
-                      style:
-                          TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  const Text(
-                      'This account has been suspended. Please contact '
-                      'support if you think this is a mistake.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textSecondary)),
-                  const SizedBox(height: 20),
-                  PrimaryButton(
-                      label: 'Sign out',
-                      onPressed: () async {
-                        await FirebaseAuth.instance.signOut();
-                        if (context.mounted) context.go('/');
-                      }),
-                ]),
+            child:
+                Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              const Icon(Icons.block_outlined,
+                  size: 52, color: AppColors.danger),
+              const SizedBox(height: 14),
+              const Text('Account suspended',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              const Text(
+                  'This account has been suspended. Please contact '
+                  'support if you think this is a mistake.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textSecondary)),
+              const SizedBox(height: 20),
+              PrimaryButton(
+                  label: 'Sign out',
+                  onPressed: () async {
+                    await FirebaseAuth.instance.signOut();
+                    if (context.mounted) context.go('/');
+                  }),
+            ]),
           ),
         ),
       );
@@ -190,40 +192,38 @@ class _SessionRestoreState extends State<SessionRestoreScreen> {
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.cloud_off_outlined,
-                      size: 52, color: AppColors.primary),
-                  const SizedBox(height: 14),
-                  const Text('Could not restore your session',
-                      style:
-                          TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  const Text(
-                      'Check your internet connection, then retry. '
-                      'You are still signed in.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textSecondary)),
-                  const SizedBox(height: 20),
-                  PrimaryButton(
-                      label: 'Retry',
-                      onPressed: () {
-                        setState(() {
-                          _failed = false;
-                          _attempt++;
-                        });
-                        _resolve();
-                      }),
-                  const SizedBox(height: 10),
-                  OutlineButtonX(
-                      label: 'Sign out',
-                      icon: Icons.logout,
-                      onPressed: () async {
-                        await FirebaseAuth.instance.signOut();
-                        if (context.mounted) context.go('/');
-                      }),
-                ]),
+            child:
+                Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              const Icon(Icons.cloud_off_outlined,
+                  size: 52, color: AppColors.primary),
+              const SizedBox(height: 14),
+              const Text('Could not restore your session',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              const Text(
+                  'Check your internet connection, then retry. '
+                  'You are still signed in.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textSecondary)),
+              const SizedBox(height: 20),
+              PrimaryButton(
+                  label: 'Retry',
+                  onPressed: () {
+                    setState(() {
+                      _failed = false;
+                      _attempt++;
+                    });
+                    _resolve();
+                  }),
+              const SizedBox(height: 10),
+              OutlineButtonX(
+                  label: 'Sign out',
+                  icon: Icons.logout,
+                  onPressed: () async {
+                    await FirebaseAuth.instance.signOut();
+                    if (context.mounted) context.go('/');
+                  }),
+            ]),
           ),
         ),
       );
