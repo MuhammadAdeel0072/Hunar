@@ -29,18 +29,16 @@ void main() {
     });
   });
 
-  test('welcome page wires Install Hunar button to download dialog', () {
+  test('welcome page has no Install Hunar button or dialog', () {
     final source =
         File('lib/features/auth/auth_screens.dart').readAsStringSync();
-    expect(source, contains("label: 'Install Hunar'"));
-    expect(source, contains('showInstallHunarDialog(context)'));
-    expect(source, contains("label: const Text('Download APK')"));
-    expect(source, contains('launchUrl(uri'));
-    expect(source, contains('ApkDownload.url'));
-    // Button sits below the login/register/admin options on the first page.
-    final installAt = source.indexOf("label: 'Install Hunar'");
-    expect(installAt, greaterThan(source.indexOf("'Register as Customer'")));
-    expect(installAt, greaterThan(source.indexOf("'Register as Worker'")));
-    expect(installAt, greaterThan(source.indexOf("'Admin login'")));
+    expect(source, isNot(contains('Install Hunar')));
+    expect(source, isNot(contains('showInstallHunarDialog')));
+    expect(source, isNot(contains('Download APK')));
+    expect(source, isNot(contains('apk_download')));
+    // Previous first page options remain.
+    expect(source, contains("'Register as Customer'"));
+    expect(source, contains("'Register as Worker'"));
+    expect(source, contains("'Admin login'"));
   });
 }
