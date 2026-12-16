@@ -3,7 +3,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart';
+import '../../core/data/journey_logic.dart' show statusLabel;
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/states.dart';
+import '../../core/widgets/ui_kit.dart';
 import 'admin_core.dart';
 
 /// Admin funding queue: approve bank transfers exactly once
@@ -14,8 +18,9 @@ class AdminWalletScreen extends StatelessWidget {
   Widget build(BuildContext context) => AdminGate(
         module: 'payments',
         builder: (context) => Scaffold(
-          appBar: AppBar(title: const Text('Wallet funding')),
+          appBar: adminBar(context, 'Wallet funding', showBack: true),
           body: const WalletFundingList(),
+          bottomNavigationBar: const AdminNav(index: 4),
         ),
       );
 }
@@ -47,8 +52,8 @@ class _WalletFundingListState extends State<WalletFundingList> {
                   title: const Text('Reject funding request'),
                   content: TextField(
                       controller: ctrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Reason (required)')),
+                      decoration: const InputDecoration(
+                          labelText: 'Reason (required)')),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(dialogContext, false),
@@ -149,16 +154,16 @@ class _WalletFundingListState extends State<WalletFundingList> {
         if (c.mounted) {
           ScaffoldMessenger.of(c).showSnackBar(SnackBar(
               content: Text(switch (e) {
-                StateError(message: 'already-decided') =>
-                  'This payment was already decided.',
-                StateError(message: 'invalid-funding-request') =>
-                  'This payment has no valid worker or amount, so it cannot be approved.',
-                FirebaseException(code: 'permission-denied') =>
-                  'Payment not ${approve ? 'approved' : 'rejected'}: your Admin account needs the payments module, or the published Firestore rules are older than the app. Publish the current firestore.rules and try again.',
-                FirebaseException(code: 'failed-precondition') =>
-                  'Payment could not be processed because its state changed. Refresh and try again.',
-                _ => friendlyAdminError(e),
-              })));
+            StateError(message: 'already-decided') =>
+              'This payment was already decided.',
+            StateError(message: 'invalid-funding-request') =>
+              'This payment has no valid worker or amount, so it cannot be approved.',
+            FirebaseException(code: 'permission-denied') =>
+              'Payment not ${approve ? 'approved' : 'rejected'}: your Admin account needs the payments module, or the published Firestore rules are older than the app. Publish the current firestore.rules and try again.',
+            FirebaseException(code: 'failed-precondition') =>
+              'Payment could not be processed because its state changed. Refresh and try again.',
+            _ => friendlyAdminError(e),
+          })));
         }
       }
     } finally {
@@ -187,7 +192,11 @@ class _WalletFundingListState extends State<WalletFundingList> {
               onRetry: () => setState(() => _retry++));
         }
         if (!snap.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return SkeletonList(
+              count: 2,
+              padding: widget.shrinkWrap
+                  ? const EdgeInsets.symmetric(horizontal: 16)
+                  : AppSpace.page);
         }
         if (snap.data!.docs.isEmpty) {
           return widget.shrinkWrap
@@ -210,30 +219,71 @@ class _WalletFundingListState extends State<WalletFundingList> {
           });
         return ListView(
             shrinkWrap: widget.shrinkWrap,
-            physics: widget.shrinkWrap
-                ? const NeverScrollableScrollPhysics()
-                : null,
+            physics:
+                widget.shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+            padding: widget.shrinkWrap
+                ? const EdgeInsets.fromLTRB(16, 8, 16, 0)
+                : AppSpace.page,
             children: docs.map((d) {
               final m = d.data();
-              return ListTile(
-                title: Text(
-                    'Wallet top-up • Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(0)}'),
-                subtitle: Text(
-                    '${m['method']} • Ref ${m['reference']} • ${m['senderName'] ?? ''}'),
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  IconButton(
-                      icon: const Icon(Icons.check),
-                      tooltip: 'Approve',
-                      onPressed: _deciding.contains(d.id)
-                          ? null
-                          : () => _decide(context, d.id, true)),
-                  IconButton(
-                      icon: const Icon(Icons.close),
-                      tooltip: 'Reject',
-                      onPressed: _deciding.contains(d.id)
-                          ? null
-                          : () => _decide(context, d.id, false)),
-                ]),
+              final amount =
+                  'Rs. ${(((m['amountPaisa'] as num?) ?? 0) / 100).toStringAsFixed(0)}';
+              final sender = '${m['senderName'] ?? ''}';
+              final busy = _deciding.contains(d.id);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: AppSpace.md),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpace.lg),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            const Expanded(
+                                child: Text('Wallet top-up',
+                                    style: AppType.bodyStrong)),
+                            Text(amount, style: AppType.price),
+                          ]),
+                          const SizedBox(height: AppSpace.xs),
+                          Text(
+                              [
+                                if (sender.isNotEmpty) 'From $sender',
+                                statusLabel(m['method']),
+                                'Ref ${m['reference']}',
+                              ].join(' • '),
+                              style: AppType.caption),
+                          const SizedBox(height: AppSpace.md),
+                          ActionRow(children: [
+                            OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.danger,
+                                    side: const BorderSide(
+                                        color: AppColors.danger)),
+                                onPressed: busy
+                                    ? null
+                                    : () => _decide(context, d.id, false),
+                                child: const Text('Reject')),
+                            FilledButton(
+                                onPressed: busy
+                                    ? null
+                                    : () async {
+                                        if (await confirmAction(context,
+                                                title: 'Approve $amount?',
+                                                message:
+                                                    'This adds $amount to the '
+                                                    'professional\'s wallet. '
+                                                    'Check the payment reference '
+                                                    'first.',
+                                                confirmLabel: 'Approve') &&
+                                            context.mounted) {
+                                          await _decide(context, d.id, true);
+                                        }
+                                      },
+                                child: const Text('Approve')),
+                          ]),
+                        ]),
+                  ),
+                ),
               );
             }).toList());
       },

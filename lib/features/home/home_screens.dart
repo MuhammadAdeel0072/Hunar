@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import '../../core/branding.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/data/categories.dart';
 import '../../core/data/category_icons.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/side_switch.dart';
 import '../../core/widgets/widgets.dart';
@@ -49,9 +50,8 @@ class WorkerCard extends StatelessWidget {
                           width: 13,
                           height: 13,
                           decoration: BoxDecoration(
-                              color: w.available
-                                  ? const Color(0xFF1FA45F)
-                                  : Colors.grey,
+                              color:
+                                  w.available ? AppColors.online : Colors.grey,
                               shape: BoxShape.circle,
                               border:
                                   Border.all(color: Colors.white, width: 2)))),
@@ -82,14 +82,21 @@ class WorkerCard extends StatelessWidget {
                       Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            const Icon(Icons.star,
-                                size: 14, color: AppColors.accent),
-                            const SizedBox(width: 3),
-                            Text(w.rating.toStringAsFixed(1),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12.5)),
-                            Text('  (${w.reviewCount} reviews)',
+                            // A new professional has no rating yet; "0.0"
+                            // would read as a bad score.
+                            if (w.reviewCount > 0) ...[
+                              const Icon(Icons.star,
+                                  size: 14, color: AppColors.accent),
+                              const SizedBox(width: 3),
+                              Text(w.rating.toStringAsFixed(1),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12.5)),
+                            ],
+                            Text(
+                                w.reviewCount > 0
+                                    ? '  (${w.reviewCount} ${w.reviewCount == 1 ? 'review' : 'reviews'})'
+                                    : 'No reviews yet',
                                 style: const TextStyle(
                                     fontSize: 12,
                                     color: AppColors.textSecondary)),
@@ -103,40 +110,32 @@ class WorkerCard extends StatelessWidget {
                     ])),
               ]),
               const Divider(height: 20),
-              Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                            color: w.available
-                                ? AppColors.tint
-                                : const Color(0xFFF3F4F6),
-                            borderRadius: BorderRadius.circular(10)),
-                        child: Text(w.available ? 'Available now' : 'Busy',
-                            style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: w.available
-                                    ? AppColors.primaryPressed
-                                    : AppColors.textSecondary))),
-                    Text.rich(TextSpan(
-                        text: 'Base fee ',
-                        style: const TextStyle(
-                            fontSize: 12, color: AppColors.textSecondary),
-                        children: [
-                          TextSpan(
-                              text: pkr(w.baseFee),
-                              style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.primary))
-                        ])),
-                  ]),
+              SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        StatusBadge(
+                            label: w.available ? 'Available now' : 'Busy',
+                            tone: w.available
+                                ? AppTone.success
+                                : AppTone.neutral),
+                        Text.rich(TextSpan(
+                            text: 'Base fee ',
+                            style: const TextStyle(
+                                fontSize: 12, color: AppColors.textSecondary),
+                            children: [
+                              TextSpan(
+                                  text: pkr(w.baseFee),
+                                  style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primary))
+                            ])),
+                      ])),
             ]),
           ),
         ),
@@ -158,8 +157,7 @@ class HomeScreen extends ConsumerWidget {
     // Live admin-edited categories only; empty means none configured.
     final liveCategories =
         ref.watch(categoriesProvider).valueOrNull ?? const <String>[];
-    final homeCategories =
-        liveCategories.take(8).map((name) => Category(name, '')).toList();
+    final homeCategories = liveCategories.take(8).toList();
     return Scaffold(
       body: HunarPullToRefresh(
           onRefresh: () async {
@@ -170,320 +168,38 @@ class HomeScreen extends ConsumerWidget {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.zero,
               children: [
-                Container(
-                  padding: EdgeInsets.fromLTRB(
-                      16, MediaQuery.paddingOf(context).top + 16, 16, 22),
-                  decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [AppColors.primaryPressed, AppColors.primary],
-                      ),
-                      borderRadius:
-                          BorderRadius.vertical(bottom: Radius.circular(28))),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(children: [
-                          const BrandingLogo(size: 40),
-                          const SizedBox(width: 10),
-                          const Expanded(
-                              child: BrandingAppName(
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w700))),
-                          const SizedBox(width: 10),
-                          // Own synced photo; tap opens Profile.
-                          GestureDetector(
-                            onTap: () => context.go('/profile'),
-                            child: ListenableBuilder(
-                              listenable: LocalProfile.instance,
-                              builder: (_, __) => ProfileAvatar(
-                                  name: LocalProfile.instance.name,
-                                  radius: 20,
-                                  onDark: true),
-                            ),
-                          ),
-                        ]),
-                        const SizedBox(height: 20),
-                        GestureDetector(
-                          onTap: () => context.push('/location-picker'),
-                          child: Row(children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: const Icon(Icons.place_outlined,
-                                  color: Colors.white, size: 21),
-                            ),
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'YOUR LOCATION',
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.72),
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.8,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Row(children: [
-                                    Flexible(
-                                      child: Text(
-                                        loc == null || loc.areaLabel.isEmpty
-                                            ? 'Choose your location'
-                                            : loc.areaLabel,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700),
-                                      ),
-                                    ),
-                                    const Icon(Icons.keyboard_arrow_down,
-                                        color: Colors.white, size: 19),
-                                  ]),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 42,
-                              height: 42,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: IconButton(
-                                padding: EdgeInsets.zero,
-                                tooltip: 'Notifications',
-                                onPressed: () => context.push('/notifications'),
-                                icon: const NotificationBadgeIcon(
-                                    icon: Icons.notifications_none,
-                                    color: Colors.white,
-                                    size: 22),
-                              ),
-                            ),
-                          ]),
-                        ),
-                        const SizedBox(height: 20),
-                        const Text(
-                            'Find trusted skilled\nprofessionals near you',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.3,
-                                height: 1.2)),
-                        const SizedBox(height: 16),
-                        GestureDetector(
-                          onTap: () => context.push('/search'),
-                          child: Container(
-                              height: 54,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 14),
-                              decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x22000000),
-                                      blurRadius: 16,
-                                      offset: Offset(0, 6),
-                                    )
-                                  ]),
-                              child: Row(children: [
-                                const Icon(Icons.search,
-                                    color: AppColors.primary, size: 22),
-                                const SizedBox(width: 10),
-                                const Expanded(
-                                    child: Text('Search service or place',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            color: AppColors.textSecondary))),
-                                Container(
-                                  width: 34,
-                                  height: 34,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.tint,
-                                    borderRadius: BorderRadius.circular(11),
-                                  ),
-                                  child: const Icon(Icons.arrow_forward_rounded,
-                                      color: AppColors.primary, size: 18),
-                                ),
-                              ])),
-                        ),
-                      ]),
-                ),
+                _HomeHeader(areaLabel: loc?.areaLabel ?? ''),
                 const ProfileSyncBanner(),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                  child: Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () => context.push('/request/new'),
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        child: Row(children: [
-                          Container(
-                            width: 46,
-                            height: 46,
-                            decoration: BoxDecoration(
-                              color: AppColors.tint,
-                              borderRadius: BorderRadius.circular(15),
-                            ),
-                            child: const Icon(Icons.handyman_outlined,
-                                color: AppColors.primary, size: 23),
-                          ),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Need a skilled professional?',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700)),
-                                SizedBox(height: 3),
-                                Text('Post a request and get offers',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        color: AppColors.textSecondary,
-                                        fontSize: 12)),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(Icons.arrow_forward_rounded,
-                                color: Colors.white, size: 18),
-                          ),
-                        ]),
-                      ),
-                    ),
-                  ),
+                  padding: const EdgeInsets.fromLTRB(
+                      AppSpace.lg, AppSpace.sm, AppSpace.sm, 0),
+                  child: SectionHeader(
+                      title: 'Explore services',
+                      actionLabel: 'View all',
+                      onAction: () => context.push('/categories')),
                 ),
+                if (homeCategories.isNotEmpty)
+                  _HomeCategories(
+                      names: homeCategories,
+                      onSelected: (name) {
+                        ref.read(selectedCategoryProvider.notifier).state =
+                            name;
+                        context.push('/search');
+                      }),
+                const _PostRequestCard(),
                 Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Expanded(
-                              child: Text('Explore services',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700))),
-                          TextButton(
-                              onPressed: () => context.push('/categories'),
-                              child: const Text('View all')),
-                        ])),
-                GridView.count(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: 4,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  childAspectRatio: 0.85,
-                  children: [
-                    for (final c in homeCategories)
-                      Material(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () {
-                            ref.read(selectedCategoryProvider.notifier).state =
-                                c.name;
-                            context.push('/search');
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 3, vertical: 6),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Container(
-                                  width: 56,
-                                  height: 56,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.tint,
-                                    borderRadius: BorderRadius.circular(17),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: c.asset.isNotEmpty
-                                      ? Image.asset(c.asset,
-                                          width: 48,
-                                          height: 48,
-                                          fit: BoxFit.contain)
-                                      : Icon(categoryIcon(c.name),
-                                          color: AppColors.primary),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(c.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600))
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Expanded(
-                          child: Text('Top rated near you',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 16, fontWeight: FontWeight.w700))),
-                      TextButton(
-                          onPressed: () => context.push('/search'),
-                          child: const Text('See all')),
-                    ],
-                  ),
+                  padding: const EdgeInsets.fromLTRB(
+                      AppSpace.lg, AppSpace.sm, AppSpace.sm, 0),
+                  child: SectionHeader(
+                      title: 'Top rated near you',
+                      actionLabel: 'See all',
+                      onAction: () => context.push('/search')),
                 ),
                 // Real Firestore workers only. When there are none, show the
                 // genuine empty/offline state with real actions and retry.
                 workers.when(
-                  loading: () => const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: CircularProgressIndicator())),
+                  loading: () => const SkeletonList(
+                      padding: EdgeInsets.symmetric(horizontal: AppSpace.lg)),
                   error: (e, _) {
                     logLoadError('home workers', e);
                     return _noLiveWorkers(context, ref, cat,
@@ -516,6 +232,226 @@ class HomeScreen extends ConsumerWidget {
       bottomNavigationBar: const CustomerNav(index: 0),
     );
   }
+}
+
+/// Compact header: brand, location, notifications and search, so services
+/// are visible without scrolling on a small phone.
+class _HomeHeader extends StatelessWidget {
+  const _HomeHeader({required this.areaLabel});
+  final String areaLabel;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.fromLTRB(
+            AppSpace.lg,
+            MediaQuery.paddingOf(context).top + AppSpace.md,
+            AppSpace.lg,
+            AppSpace.lg),
+        decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [AppColors.primaryPressed, AppColors.primary],
+            ),
+            borderRadius:
+                BorderRadius.vertical(bottom: Radius.circular(AppRadius.xl))),
+        child: Column(children: [
+          Row(children: [
+            const BrandingLogo(size: 40),
+            const SizedBox(width: AppSpace.md),
+            Expanded(
+              child: Semantics(
+                button: true,
+                hint: 'Change your location',
+                child: InkWell(
+                  borderRadius: AppRadius.smAll,
+                  onTap: () => context.push('/location-picker'),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const BrandingAppName(
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600)),
+                          Row(children: [
+                            Flexible(
+                              child: Text(
+                                areaLabel.isEmpty
+                                    ? 'Choose your location'
+                                    : areaLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            const Icon(Icons.keyboard_arrow_down,
+                                color: Colors.white, size: 20),
+                          ]),
+                        ]),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Notifications',
+              onPressed: () => context.push('/notifications'),
+              icon: const NotificationBadgeIcon(
+                  icon: Icons.notifications_none,
+                  color: Colors.white,
+                  size: 24),
+            ),
+            // Own synced photo; tap opens Profile.
+            Semantics(
+              button: true,
+              label: 'Your profile',
+              excludeSemantics: true,
+              onTap: () => context.go('/profile'),
+              child: InkResponse(
+                onTap: () => context.go('/profile'),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpace.xs),
+                  child: ListenableBuilder(
+                    listenable: LocalProfile.instance,
+                    builder: (_, __) => ProfileAvatar(
+                        name: LocalProfile.instance.name,
+                        radius: 20,
+                        onDark: true),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: AppSpace.md),
+          Semantics(
+            button: true,
+            child: Material(
+              color: Colors.white,
+              borderRadius: AppRadius.mdAll,
+              child: InkWell(
+                borderRadius: AppRadius.mdAll,
+                onTap: () => context.push('/search'),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 52),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(children: [
+                      Icon(Icons.search, color: AppColors.primary, size: 22),
+                      SizedBox(width: 10),
+                      Expanded(
+                          child: Text('Search service or place',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  color: AppColors.textSecondary))),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      );
+}
+
+/// Service shortcuts: four per row on phones, more on wide screens, and
+/// taller cells when the device text size is larger.
+class _HomeCategories extends StatelessWidget {
+  const _HomeCategories({required this.names, required this.onSelected});
+  final List<String> names;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final labelHeight = scaler.scale(12) * 1.25 * 2;
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: scaler.scale(1) > 1.3 ? 130 : 104,
+          mainAxisExtent: 52 + 6 + labelHeight + 14,
+          mainAxisSpacing: AppSpace.xs,
+          crossAxisSpacing: AppSpace.xs),
+      itemCount: names.length,
+      itemBuilder: (context, i) => Semantics(
+        button: true,
+        child: InkWell(
+          borderRadius: AppRadius.lgAll,
+          onTap: () => onSelected(names[i]),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+            child: Column(children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                    color: AppColors.tint, borderRadius: AppRadius.lgAll),
+                child: Icon(categoryIcon(names[i]), color: AppColors.primary),
+              ),
+              const SizedBox(height: 6),
+              Text(names[i],
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12, height: 1.25, fontWeight: FontWeight.w600)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The other way to find someone: describe the job and receive offers.
+class _PostRequestCard extends StatelessWidget {
+  const _PostRequestCard();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.xs),
+        child: Semantics(
+          button: true,
+          child: Card(
+            child: InkWell(
+              onTap: () => context.push('/request/new'),
+              child: const Padding(
+                padding: EdgeInsets.all(AppSpace.lg),
+                child: Row(children: [
+                  Icon(Icons.post_add_outlined,
+                      color: AppColors.primary, size: 28),
+                  SizedBox(width: AppSpace.md),
+                  Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Need a skilled professional?',
+                              style: AppType.bodyStrong),
+                          SizedBox(height: 2),
+                          Text('Post a request and get offers',
+                              style: AppType.caption),
+                        ]),
+                  ),
+                  Icon(Icons.chevron_right, color: AppColors.primary),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 /// Genuine empty/offline state with real actions and retry.

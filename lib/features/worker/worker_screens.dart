@@ -12,11 +12,13 @@ import '../../core/data/journey_logic.dart'
         workerCategorySpellingDiffers,
         workerOffersCategory;
 import '../../core/data/notifications.dart';
-import '../../core/data/wallet_logic.dart' show offerBlockedReason;
+import '../../core/data/wallet_logic.dart';
 import '../../core/data/providers.dart'
     show adminClaimsProvider, categoriesProvider, firebaseReady;
 import 'profile_completeness.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
@@ -35,6 +37,35 @@ String? get _uid =>
 
 void _snack(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
+
+/// Whether [request] should be offered to this worker as a new request.
+/// Used by the request list and the dashboard count, so both agree.
+bool requestOpenForWorker({
+  required String workerId,
+  required Map<String, dynamic> worker,
+  required String requestId,
+  required Map<String, dynamic> request,
+  required DateTime now,
+}) {
+  final trade = worker['mainTrade'] as String? ?? '';
+  final hasCategories = (worker['categories'] as List?)?.isNotEmpty ?? false;
+  final decided = <String>{
+    ...((worker['declinedRequestIds'] as List?) ?? const []).map((e) => '$e'),
+    ...((worker['offeredRequestIds'] as List?) ?? const []).map((e) => '$e'),
+  };
+  return worker['status'] == 'approved' &&
+      biddingOpen({
+        ...request,
+        if (request['expiresAt'] is Timestamp)
+          'expiresAt': (request['expiresAt'] as Timestamp).toDate()
+      }, now) &&
+      !decided.contains(requestId) &&
+      request['customerId'] != workerId &&
+      ((trade.isEmpty && !hasCategories) ||
+          workerOffersCategory(worker, request['category'] as String? ?? '')) &&
+      (request['targetWorkerId'] == null ||
+          request['targetWorkerId'] == workerId);
+}
 
 /// SCR-112 Worker dashboard: availability, application/fee status, earnings.
 class WorkerDashboardScreen extends StatefulWidget {
@@ -115,23 +146,51 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.all(16),
                         children: [
-                          Card(
-                              child: ListTile(
-                            leading: PhotoAvatar(
+                          Row(children: [
+                            PhotoAvatar(
                                 name: m['displayName'] as String? ?? 'Worker',
                                 photoData: m['photoData'] as String?,
                                 photoUrl: m['photoUrl'] as String?,
-                                radius: 24),
-                            title: Text(m['displayName'] as String? ?? 'Worker',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700, fontSize: 17)),
-                            subtitle: Text(
-                                'Worker • ${m['mainTrade'] ?? ''} • ${m['areaLabel'] ?? ''}\n'
-                                'Application: ${statusLabel(status)} • Fee: ${fee.label}'
-                                '${status == 'approved' && fee.needsOverride ? '\nApproved before fee verification — the fee is still ${fee.label.toLowerCase()}.' : ''}'),
-                            isThreeLine: true,
-                          )),
-                          const SizedBox(height: 10),
+                                radius: 26),
+                            const SizedBox(width: AppSpace.md),
+                            Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                  Text(m['displayName'] as String? ?? 'Worker',
+                                      style: AppType.title),
+                                  Text(
+                                      '${m['mainTrade'] ?? ''} • ${m['areaLabel'] ?? ''}',
+                                      style: AppType.caption),
+                                ])),
+                            IconButton(
+                                tooltip: 'Edit profile, services and fee',
+                                onPressed: () =>
+                                    context.push('/worker/profile'),
+                                icon: const Icon(Icons.edit_outlined)),
+                          ]),
+                          const SizedBox(height: AppSpace.md),
+                          Wrap(
+                              spacing: AppSpace.sm,
+                              runSpacing: AppSpace.sm,
+                              children: [
+                                StatusBadge(
+                                    label:
+                                        'Application: ${statusLabel(status)}',
+                                    tone: statusTone(status)),
+                                StatusBadge(
+                                    label: 'Fee: ${fee.label}',
+                                    tone:
+                                        statusTone(m['feeStatus'] ?? 'unpaid')),
+                              ]),
+                          if (status == 'approved' && fee.needsOverride) ...[
+                            const SizedBox(height: AppSpace.sm),
+                            Text(
+                                'Approved before fee verification — the fee is still ${fee.label.toLowerCase()}.',
+                                style: AppType.caption),
+                          ],
+                          const SizedBox(height: AppSpace.lg),
                           Card(
                               child: SwitchListTile(
                             title: const Text('Available for work'),
@@ -164,77 +223,160 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                               }
                             },
                           )),
-                          const SizedBox(height: 10),
-                          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                            stream: _db
-                                .collection('bookings')
-                                .where('workerId', isEqualTo: me)
-                                .where('status', isEqualTo: 'completed')
-                                .snapshots(),
-                            builder: (context, bs) {
-                              if (bs.hasError) {
-                                logLoadError('earnings', bs.error!);
-                                return Card(
-                                    child: ListTile(
-                                  leading: const Icon(Icons.cloud_off_outlined,
-                                      color: AppColors.primary),
-                                  title: const Text(
-                                      'Earnings could not be loaded',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w700)),
-                                  subtitle: Text(describeLoadError(bs.error!)),
-                                  trailing: TextButton(
-                                    onPressed: () => setState(() => _retry++),
-                                    child: const Text('Retry'),
-                                  ),
-                                ));
-                              }
-                              if (!bs.hasData) {
-                                return const Card(
-                                    child: ListTile(
-                                  leading: Icon(Icons.payments_outlined,
-                                      color: AppColors.primary),
-                                  title: Text('Loading earnings…'),
-                                ));
-                              }
-                              final docs = bs.data?.docs ?? [];
-                              final total = docs.fold<num>(
-                                  0,
-                                  (s, d) =>
-                                      s +
-                                      ((d.data()['agreedPrice'] as num?) ?? 0));
-                              return Card(
-                                  child: ListTile(
-                                leading: const Icon(Icons.payments_outlined,
-                                    color: AppColors.primary),
-                                title: Text('Earnings: ${pkr(total)}',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                                subtitle: Text(
-                                    '${docs.length} completed ${docs.length == 1 ? 'job' : 'jobs'}'),
-                              ));
-                            },
-                          ),
-                          const SizedBox(height: 14),
-                          PrimaryButton(
-                              label: 'Edit profile, services and fee',
-                              onPressed: () => context.push('/worker/profile')),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: AppSpace.md),
+                          _DashboardWork(workerId: me, worker: m),
+                          const SizedBox(height: AppSpace.md),
                           OutlineButtonX(
-                              label: 'New requests near me',
-                              icon: Icons.inbox_outlined,
-                              onPressed: () => context.go('/worker/requests')),
-                          const SizedBox(height: 10),
-                          OutlineButtonX(
-                              label: 'My jobs',
-                              icon: Icons.work_outline,
-                              onPressed: () => context.go('/worker/jobs')),
+                              label: 'My bids',
+                              icon: Icons.gavel_outlined,
+                              onPressed: () => context.push('/worker/bids')),
                         ]));
               },
             ),
       bottomNavigationBar: const WorkerNav(index: 0),
     );
   }
+}
+
+/// New requests, active jobs, wallet and earnings, in order of urgency,
+/// from the same queries as the Requests, Jobs and Wallet screens.
+class _DashboardWork extends StatelessWidget {
+  const _DashboardWork({required this.workerId, required this.worker});
+  final String workerId;
+  final Map<String, dynamic> worker;
+
+  static const _activeStatuses = {
+    'awaiting_acceptance',
+    'booked',
+    'on_the_way',
+    'in_progress',
+    'done_by_worker',
+  };
+
+  @override
+  Widget build(BuildContext context) =>
+      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _db
+            .collection('bookings')
+            .where('workerId', isEqualTo: workerId)
+            .snapshots(),
+        builder: (context, bs) {
+          if (bs.hasError) logLoadError('dashboard jobs', bs.error!);
+          final jobs = bs.data?.docs.map((d) => d.data()).toList();
+          final completed =
+              jobs?.where((b) => b['status'] == 'completed').toList();
+          final active = jobs
+              ?.where((b) => _activeStatuses.contains(b['status']))
+              .toList();
+          final waiting = active
+                  ?.where((b) => b['status'] == 'awaiting_acceptance')
+                  .length ??
+              0;
+          final total = completed?.fold<num>(
+              0, (s, b) => s + ((b['agreedPrice'] as num?) ?? 0));
+          final unknown = bs.hasError ? 'Not available' : '…';
+          return Column(children: [
+            IntrinsicHeight(
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        stream: _db
+                            .collection('requests')
+                            .where('notifiedWorkerIds', arrayContains: workerId)
+                            .limit(50)
+                            .snapshots(),
+                        builder: (context, rs) {
+                          if (rs.hasError) {
+                            logLoadError('dashboard requests', rs.error!);
+                          }
+                          final now = DateTime.now();
+                          final count = rs.data?.docs
+                              .where((d) => requestOpenForWorker(
+                                  workerId: workerId,
+                                  worker: worker,
+                                  requestId: d.id,
+                                  request: d.data(),
+                                  now: now))
+                              .length;
+                          return StatTile(
+                              label: 'New requests',
+                              compact: true,
+                              value: count == null
+                                  ? (rs.hasError ? 'Not available' : '…')
+                                  : '$count',
+                              caption: 'In your trade',
+                              icon: Icons.inbox_outlined,
+                              tone: AppTone.info,
+                              onTap: () => context.go('/worker/requests'));
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: AppSpace.md),
+                    Expanded(
+                      child: StatTile(
+                          label: 'Active jobs',
+                          compact: true,
+                          value: active == null ? unknown : '${active.length}',
+                          caption: active == null
+                              ? null
+                              : waiting > 0
+                                  ? '$waiting to accept'
+                                  : 'None to accept',
+                          icon: Icons.work_outline,
+                          tone: waiting > 0 ? AppTone.warning : AppTone.success,
+                          onTap: () => context.go('/worker/jobs')),
+                    ),
+                  ]),
+            ),
+            const SizedBox(height: AppSpace.md),
+            _DashboardWallet(workerId: workerId),
+            const SizedBox(height: AppSpace.md),
+            StatTile(
+                label: 'Earnings',
+                value: total == null ? unknown : pkr(total),
+                caption: completed == null
+                    ? null
+                    : '${completed.length} completed ${completed.length == 1 ? 'job' : 'jobs'}',
+                icon: Icons.payments_outlined,
+                onTap: () => context.push('/worker/history')),
+          ]);
+        },
+      );
+}
+
+/// Wallet balance and the way into the wallet, which is not on the
+/// bottom navigation.
+class _DashboardWallet extends StatelessWidget {
+  const _DashboardWallet({required this.workerId});
+  final String workerId;
+
+  @override
+  Widget build(BuildContext context) =>
+      StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: _db.collection('wallets').doc(workerId).snapshots(),
+        builder: (context, snap) {
+          if (snap.hasError) logLoadError('dashboard wallet', snap.error!);
+          final b =
+              snap.hasData ? WalletBalances.from(snap.data!.data()) : null;
+          final due = b != null && b.availablePaisa < 0;
+          String rs(int paisa) => 'Rs. ${(paisa / 100).toStringAsFixed(2)}';
+          return StatTile(
+              label: 'Wallet',
+              value: b == null
+                  ? (snap.hasError ? 'Not available' : '…')
+                  : rs(b.availablePaisa),
+              caption: b == null
+                  ? 'Open wallet'
+                  : due
+                      ? 'Amount due. Top up to clear it.'
+                      : 'Available • Reserved ${rs(b.reservedPaisa)}',
+              icon: Icons.account_balance_wallet_outlined,
+              tone: due ? AppTone.danger : AppTone.success,
+              onTap: () => context.push('/worker/wallet'));
+        },
+      );
 }
 
 /// SCR-092..110 Worker onboarding/profile/services/fee in one working form.
@@ -547,11 +689,12 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 15, color: AppColors.primary),
           const SizedBox(width: 5),
-          Text(label,
-              style: const TextStyle(
-                  color: AppColors.primaryPressed,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700)),
+          Flexible(
+              child: Text(label,
+                  style: const TextStyle(
+                      color: AppColors.primaryPressed,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700))),
         ]),
       );
 
@@ -626,9 +769,11 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                       if (mounted) await _load();
                     },
                     child: const Padding(
-                      padding: EdgeInsets.all(7),
+                      padding: EdgeInsets.all(AppSpace.md),
                       child: Icon(Icons.photo_camera_outlined,
-                          size: 18, color: AppColors.primary),
+                          size: 20,
+                          color: AppColors.primary,
+                          semanticLabel: 'Change photo'),
                     ),
                   ),
                 ),
@@ -763,11 +908,13 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         const SizedBox(height: 10),
         AppField(
             controller: _name,
+            label: 'Display name',
             hint: 'Display name',
             icon: Icons.person_outline),
         const SizedBox(height: 10),
         AppField(
             controller: _phone,
+            label: 'Contact phone number',
             hint: isValidContactPhone(_phone.text)
                 ? 'Contact phone number'
                 : 'Contact phone number (required, e.g. 03xx-xxxxxxx)',
@@ -863,6 +1010,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         const SizedBox(height: 10),
         AppField(
             controller: _area,
+            label: 'Your area',
             hint: 'Your area, e.g. Johar Town, Lahore',
             icon: Icons.place_outlined),
         const SizedBox(height: 10),
@@ -881,18 +1029,21 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
           Expanded(
               child: AppField(
                   controller: _fee,
+                  label: 'Starting fee (Rs.)',
                   hint: 'Starting fee Rs.',
                   keyboard: TextInputType.number)),
           const SizedBox(width: 10),
           Expanded(
               child: AppField(
                   controller: _radius,
+                  label: 'Radius (km)',
                   hint: 'Service radius (km)',
                   keyboard: TextInputType.number)),
         ]),
         const SizedBox(height: 10),
         AppField(
             controller: _experience,
+            label: 'Years of experience',
             hint: 'Years of experience',
             keyboard: TextInputType.number),
         const SizedBox(height: 10),
@@ -1356,10 +1507,12 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                 onPressed: () => context.push('/worker/bids'),
                 child: const WorkerSectionBadge(
                     section: 'bids', child: Text('My bids'))),
-            OutlinedButton(
+            IconButton(
+                tooltip: 'Wallet',
                 onPressed: () => context.push('/worker/wallet'),
-                child: const WorkerSectionBadge(
-                    section: 'wallet', child: Text('Wallet'))),
+                icon: const WorkerSectionBadge(
+                    section: 'wallet',
+                    child: Icon(Icons.account_balance_wallet_outlined))),
           ]),
       body: me == null
           ? FriendlyEmpty(
@@ -1398,19 +1551,8 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                   );
                 }
                 final workerData = ws.data!.data() ?? const {};
-                final trade = workerData['mainTrade'] as String? ?? '';
-                final hasCategories =
-                    (workerData['categories'] as List?)?.isNotEmpty ?? false;
                 final myName =
                     ws.data!.data()?['displayName'] as String? ?? 'Worker';
-                final decided = <String>{
-                  ...((ws.data!.data()?['declinedRequestIds'] as List?) ??
-                          const [])
-                      .map((e) => '$e'),
-                  ...((ws.data!.data()?['offeredRequestIds'] as List?) ??
-                          const [])
-                      .map((e) => '$e'),
-                };
                 return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                   // Rules-provable query: only requests this worker was
                   // notified about (onRequestCreated sets notifiedWorkerIds);
@@ -1449,22 +1591,13 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                     ]).map((m) => byId[m['id']]!).toList();
                     final docs = sortedDocs
                         .where((d) =>
-                            workerData['status'] == 'approved' &&
-                            biddingOpen({
-                              ...d.data(),
-                              if (d.data()['expiresAt'] is Timestamp)
-                                'expiresAt':
-                                    (d.data()['expiresAt'] as Timestamp)
-                                        .toDate()
-                            }, DateTime.now()) &&
                             !_hidden.contains(d.id) &&
-                            !decided.contains(d.id) &&
-                            d.data()['customerId'] != me &&
-                            ((trade.isEmpty && !hasCategories) ||
-                                workerOffersCategory(workerData,
-                                    d.data()['category'] as String? ?? '')) &&
-                            (d.data()['targetWorkerId'] == null ||
-                                d.data()['targetWorkerId'] == me))
+                            requestOpenForWorker(
+                                workerId: me,
+                                worker: workerData,
+                                requestId: d.id,
+                                request: d.data(),
+                                now: DateTime.now()))
                         .toList();
                     if (docs.isEmpty) {
                       final approved = workerData['status'] == 'approved';
@@ -1504,44 +1637,44 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
                                             Expanded(
                                                 child: Text(
                                                     '${r['category'] ?? ''} • ${r['subService'] ?? ''}',
-                                                    style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w700))),
+                                                    style: AppType.bodyStrong)),
+                                            const SizedBox(width: AppSpace.sm),
                                             Text(
                                                 pkr((r['proposedPrice']
                                                         as num?) ??
                                                     0),
-                                                style: const TextStyle(
-                                                    fontWeight: FontWeight.w700,
-                                                    color: AppColors.primary)),
+                                                style: AppType.price),
                                           ]),
-                                      const SizedBox(height: 4),
-                                      Text(r['description'] as String? ?? ''),
-                                      Text(
-                                          '${loc['areaLabel'] ?? ''} • ${r['offerCount'] ?? 0} bids • ${bidTimeRemaining((r['expiresAt'] as Timestamp?)?.toDate(), DateTime.now())}',
-                                          style: const TextStyle(
-                                              color: AppColors.textSecondary,
-                                              fontSize: 12.5)),
-                                      const SizedBox(height: 10),
-                                      Wrap(
-                                          spacing: 10,
-                                          runSpacing: 8,
-                                          children: [
-                                            FilledButton(
-                                                onPressed: () =>
-                                                    _offer(context, d, myName),
-                                                child:
-                                                    const Text('Make offer')),
-                                            OutlinedButton(
-                                                onPressed: () => _decline(d),
-                                                child: const Text('Decline')),
-                                          ]),
+                                      const SizedBox(height: AppSpace.xs),
+                                      Text(r['description'] as String? ?? '',
+                                          style: AppType.body),
+                                      const SizedBox(height: AppSpace.sm),
+                                      _MetaLine(Icons.place_outlined,
+                                          '${loc['areaLabel'] ?? ''}'),
+                                      _MetaLine(Icons.gavel_outlined,
+                                          '${r['offerCount'] ?? 0} ${r['offerCount'] == 1 ? 'bid' : 'bids'} so far'),
+                                      _MetaLine(
+                                          Icons.schedule_outlined,
+                                          bidTimeRemaining(
+                                              (r['expiresAt'] as Timestamp?)
+                                                  ?.toDate(),
+                                              DateTime.now())),
+                                      const SizedBox(height: AppSpace.md),
+                                      ActionRow(children: [
+                                        OutlinedButton(
+                                            onPressed: () => _decline(d),
+                                            child: const Text('Decline')),
+                                        FilledButton(
+                                            onPressed: () =>
+                                                _offer(context, d, myName),
+                                            child: const Text('Make offer')),
+                                      ]),
                                     ]),
                               ),
                             );
@@ -1554,6 +1687,25 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
       bottomNavigationBar: const WorkerNav(index: 1),
     );
   }
+}
+
+/// Icon + fact line inside a card; hidden when there is nothing to say.
+class _MetaLine extends StatelessWidget {
+  const _MetaLine(this.icon, this.text);
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => text.trim().isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Row(children: [
+            Icon(icon, size: 16, color: AppColors.textSecondary),
+            const SizedBox(width: 6),
+            Expanded(child: Text(text, style: AppType.caption)),
+          ]),
+        );
 }
 
 /// SCR-116/117 My jobs (bookings where I am the worker).
@@ -1611,9 +1763,7 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                     onAction: () => setState(() => _retry++),
                   );
                 }
-                if (!snap.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+                if (!snap.hasData) return const SkeletonList();
                 final byId = {for (final d in snap.data!.docs) d.id: d};
                 final allDocs = sortRequestsLatestFirst([
                   for (final d in snap.data!.docs)
@@ -1652,16 +1802,11 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                       itemBuilder: (context, i) {
                         final b = docs[i].data();
                         String when(Object? v) {
-                          try {
-                            final d = (v as dynamic).toDate() as DateTime;
-                            return d
-                                .toLocal()
-                                .toIso8601String()
-                                .substring(0, 16)
-                                .replaceFirst('T', ' ');
-                          } catch (_) {
-                            return '';
-                          }
+                          if (v is! Timestamp) return '';
+                          final d = v.toDate().toLocal();
+                          final l = MaterialLocalizations.of(context);
+                          return '${l.formatMediumDate(d)}, '
+                              '${l.formatTimeOfDay(TimeOfDay.fromDateTime(d))}';
                         }
 
                         final date = when(b['completedAt']).isNotEmpty
@@ -1670,28 +1815,44 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                                 ? when(b['scheduledAt'])
                                 : when(b['createdAt']);
                         return Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.receipt_long_outlined,
-                                color: AppColors.primary),
-                            title: Text(b['category'] as String? ?? 'Job',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700)),
-                            subtitle: Text(
-                                '${b['customerName'] ?? 'Customer'} • ${statusLabel(b['status'])}'
-                                '${date.isEmpty ? '' : '\n$date'}'
-                                '${b['areaLabel'] == null ? '' : ' • ${b['areaLabel']}'}'),
-                            isThreeLine: date.isNotEmpty,
-                            trailing: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(pkr((b['agreedPrice'] as num?) ?? 0),
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.primary)),
-                                  const Icon(Icons.chevron_right, size: 18),
-                                ]),
+                          child: InkWell(
                             onTap: () => context.push('/booking/${docs[i].id}'),
+                            child: Padding(
+                              padding: const EdgeInsets.all(AppSpace.lg),
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          const Icon(
+                                              Icons.receipt_long_outlined,
+                                              size: 20,
+                                              color: AppColors.primary),
+                                          const SizedBox(width: AppSpace.sm),
+                                          Expanded(
+                                              child: Text(
+                                                  b['category'] as String? ??
+                                                      'Job',
+                                                  style: AppType.bodyStrong)),
+                                          Text(
+                                              pkr((b['agreedPrice'] as num?) ??
+                                                  0),
+                                              style: AppType.price),
+                                        ]),
+                                    const SizedBox(height: AppSpace.sm),
+                                    StatusBadge(
+                                        label: statusLabel(b['status']),
+                                        tone: statusTone(b['status'])),
+                                    const SizedBox(height: AppSpace.sm),
+                                    _MetaLine(Icons.person_outline,
+                                        '${b['customerName'] ?? 'Customer'}'),
+                                    _MetaLine(Icons.schedule_outlined, date),
+                                    _MetaLine(Icons.place_outlined,
+                                        '${b['areaLabel'] ?? ''}'),
+                                  ]),
+                            ),
                           ),
                         );
                       },
@@ -1773,9 +1934,7 @@ class _MyBidsState extends State<MyBidsScreen> {
                     onAction: () => setState(() => _retry++),
                   );
                 }
-                if (!snap.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+                if (!snap.hasData) return const SkeletonList();
                 final byId = {for (final d in snap.data!.docs) d.id: d};
                 final docs = sortRequestsLatestFirst([
                   for (final d in snap.data!.docs)
@@ -1810,39 +1969,31 @@ class _MyBidsState extends State<MyBidsScreen> {
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                      '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)} • ${statusLabel(o['status'])}',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700)),
-                                  if ('${o['message'] ?? ''}'.isNotEmpty)
-                                    Text('${o['message']}'),
-                                  if (o['status'] == 'countered')
+                                  Row(children: [
+                                    Expanded(
+                                        child: Text('${o['category'] ?? ''}',
+                                            style: AppType.bodyStrong)),
+                                    Text(pkr((o['price'] as num?) ?? 0),
+                                        style: AppType.price),
+                                  ]),
+                                  const SizedBox(height: AppSpace.sm),
+                                  StatusBadge(
+                                      label: statusLabel(o['status']),
+                                      tone: statusTone(o['status'])),
+                                  if ('${o['message'] ?? ''}'.isNotEmpty) ...[
+                                    const SizedBox(height: AppSpace.sm),
+                                    Text('${o['message']}',
+                                        style: AppType.body),
+                                  ],
+                                  if (o['status'] == 'countered') ...[
+                                    const SizedBox(height: AppSpace.sm),
                                     Text(
                                         'Customer counter-offer: ${pkr((o['counterPrice'] as num?) ?? 0)}',
-                                        style: const TextStyle(
-                                            color: AppColors.primary,
-                                            fontWeight: FontWeight.w600)),
+                                        style: AppType.bodyStrong.copyWith(
+                                            color: AppColors.primary)),
+                                  ],
                                   const SizedBox(height: 8),
                                   Wrap(spacing: 8, runSpacing: 8, children: [
-                                    if (chatAvailableForBid(o))
-                                      OutlinedButton.icon(
-                                          onPressed: () async {
-                                            final req = await _db
-                                                .collection('requests')
-                                                .doc('${o['requestId']}')
-                                                .get();
-                                            if (context.mounted) {
-                                              openChat(context,
-                                                  '${req.data()?['customerId'] ?? ''}',
-                                                  otherName: 'Customer',
-                                                  requestId:
-                                                      '${o['requestId']}');
-                                            }
-                                          },
-                                          icon: const Icon(
-                                              Icons.chat_bubble_outline,
-                                              size: 18),
-                                          label: const Text('Chat')),
                                     if (o['status'] == 'countered') ...[
                                       FilledButton(
                                           onPressed: () async {
@@ -1872,8 +2023,27 @@ class _MyBidsState extends State<MyBidsScreen> {
                                           },
                                           child: const Text('Reject counter')),
                                     ],
+                                    if (chatAvailableForBid(o))
+                                      TextButton.icon(
+                                          onPressed: () async {
+                                            final req = await _db
+                                                .collection('requests')
+                                                .doc('${o['requestId']}')
+                                                .get();
+                                            if (context.mounted) {
+                                              openChat(context,
+                                                  '${req.data()?['customerId'] ?? ''}',
+                                                  otherName: 'Customer',
+                                                  requestId:
+                                                      '${o['requestId']}');
+                                            }
+                                          },
+                                          icon: const Icon(
+                                              Icons.chat_bubble_outline,
+                                              size: 18),
+                                          label: const Text('Chat')),
                                     if (active) ...[
-                                      OutlinedButton(
+                                      TextButton(
                                           onPressed: () async {
                                             final ctrl = TextEditingController(
                                                 text: '${o['price'] ?? ''}');
@@ -1943,9 +2113,22 @@ class _MyBidsState extends State<MyBidsScreen> {
                                             }
                                           },
                                           child: const Text('Edit')),
-                                      OutlinedButton(
-                                          onPressed: () => d.reference
-                                              .update({'status': 'withdrawn'}),
+                                      TextButton(
+                                          style: TextButton.styleFrom(
+                                              foregroundColor:
+                                                  AppColors.dangerText),
+                                          onPressed: () async {
+                                            if (await confirmAction(context,
+                                                title: 'Withdraw this bid?',
+                                                message: 'The customer will no '
+                                                    'longer be able to accept it.',
+                                                cancelLabel: 'Keep bid',
+                                                confirmLabel: 'Withdraw',
+                                                destructive: true)) {
+                                              await d.reference.update(
+                                                  {'status': 'withdrawn'});
+                                            }
+                                          },
                                           child: const Text('Withdraw')),
                                     ],
                                   ]),

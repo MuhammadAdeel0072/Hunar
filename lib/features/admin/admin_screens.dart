@@ -8,7 +8,10 @@ import '../../core/data/support_logic.dart';
 import '../../core/data/journey_logic.dart'
     show approvalNeedsFeeOverride, feeStatusInfo, paymentStatusInfo;
 import '../../core/profile_photo.dart';
+import '../../core/data/journey_logic.dart' show statusLabel;
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
@@ -181,7 +184,7 @@ Future<AdminDashboardData> _loadDashboard() async {
   final activity = auditDocs.isNotEmpty
       ? auditDocs
           .map((d) => (
-                adminStr(d.data(), 'action', 'Admin action'),
+                statusLabel(adminStr(d.data(), 'action', 'Admin action')),
                 [
                   adminStr(d.data(), 'actorEmail'),
                   fmtAdminDate(d.data()['createdAt']),
@@ -240,12 +243,12 @@ class AdminDashboardBody extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                   child: Card(
-                    color: const Color(0xFFFFF3D6),
+                    color: AppColors.warningTint,
                     child: Padding(
                       padding: const EdgeInsets.all(12),
                       child: Row(children: [
                         const Icon(Icons.warning_amber_outlined,
-                            color: Color(0xFF9A6B00)),
+                            color: AppColors.warningText),
                         const SizedBox(width: 10),
                         Expanded(child: Text(data.partialNote)),
                         if (onRetry != null)
@@ -263,7 +266,7 @@ class AdminDashboardBody extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const AdminProfileHeader(),
+                      const AdminProfileHeader(compact: true),
                       if (data.pendingApprovals +
                               data.pendingPayments +
                               data.openDisputes +
@@ -271,39 +274,52 @@ class AdminDashboardBody extends StatelessWidget {
                           0) ...[
                         const AdminSectionTitle('Needs attention',
                             icon: Icons.priority_high_rounded),
-                        Wrap(spacing: 8, runSpacing: 8, children: [
-                          if (data.pendingApprovals > 0)
-                            ActionChip(
-                              avatar: const Icon(Icons.how_to_reg_outlined,
-                                  size: 17),
-                              label: Text(
-                                  '${data.pendingApprovals} approvals waiting'),
-                              onPressed: () => context.go('/admin/approvals'),
-                            ),
-                          if (data.pendingPayments > 0)
-                            ActionChip(
-                              avatar:
-                                  const Icon(Icons.payments_outlined, size: 17),
-                              label: Text(
-                                  '${data.pendingPayments} payments to review'),
-                              onPressed: () => context.go('/admin/payments'),
-                            ),
-                          if (data.openDisputes > 0)
-                            ActionChip(
-                              avatar:
-                                  const Icon(Icons.gavel_outlined, size: 17),
-                              label: Text('${data.openDisputes} open disputes'),
-                              onPressed: () => context.push('/admin/disputes'),
-                            ),
-                          if (data.openTickets > 0)
-                            ActionChip(
-                              avatar: const Icon(
-                                  Icons.confirmation_number_outlined,
-                                  size: 17),
-                              label: Text('${data.openTickets} open tickets'),
-                              onPressed: () => context.go('/admin/support'),
-                            ),
-                        ]),
+                        Card(
+                          child: Column(
+                              children: ListTile.divideTiles(
+                                  context: context,
+                                  tiles: [
+                                for (final (count, one, many, icon, open) in [
+                                  (
+                                    data.pendingApprovals,
+                                    'approval waiting',
+                                    'approvals waiting',
+                                    Icons.how_to_reg_outlined,
+                                    () => context.go('/admin/approvals')
+                                  ),
+                                  (
+                                    data.pendingPayments,
+                                    'payment to review',
+                                    'payments to review',
+                                    Icons.payments_outlined,
+                                    () => context.go('/admin/payments')
+                                  ),
+                                  (
+                                    data.openDisputes,
+                                    'open dispute',
+                                    'open disputes',
+                                    Icons.gavel_outlined,
+                                    () => context.push('/admin/disputes')
+                                  ),
+                                  (
+                                    data.openTickets,
+                                    'open ticket',
+                                    'open tickets',
+                                    Icons.confirmation_number_outlined,
+                                    () => context.go('/admin/support')
+                                  ),
+                                ])
+                                  if (count > 0)
+                                    ListTile(
+                                      leading: Icon(icon,
+                                          color: AppTone.warning.foreground),
+                                      title: Text(
+                                          '$count ${count == 1 ? one : many}'),
+                                      trailing: const Icon(Icons.chevron_right),
+                                      onTap: open,
+                                    ),
+                              ]).toList()),
+                        ),
                       ],
                       AdminSectionTitle('Overview',
                           icon: Icons.grid_view_outlined,
@@ -319,13 +335,16 @@ class AdminDashboardBody extends StatelessWidget {
                           style: TextStyle(
                               color: AppColors.textSecondary, fontSize: 12.5)),
                       const SizedBox(height: 12),
-                      GridView.count(
-                        crossAxisCount: 2,
+                      GridView(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        mainAxisSpacing: 10,
-                        crossAxisSpacing: 10,
-                        childAspectRatio: 1.06,
+                        // Two columns on phones, more on wide screens.
+                        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 230,
+                            mainAxisExtent:
+                                84 + MediaQuery.textScalerOf(context).scale(74),
+                            mainAxisSpacing: AppSpace.md,
+                            crossAxisSpacing: AppSpace.md),
                         children: [
                           AdminKpiCard(
                               icon: Icons.people_outline,
@@ -576,9 +595,7 @@ class _AdminDashboardState extends State<AdminDashboardScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     return AdminDashboardBody(
                         data: snap.data!,
                         onRetry: () => setState(() => _retry++));
@@ -686,22 +703,27 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
       });
   }
 
-  Widget _detail(IconData icon, String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 17, color: AppColors.primaryPressed),
-          const SizedBox(width: 10),
-          SizedBox(
-              width: 92,
-              child: Text(label,
-                  style: const TextStyle(
-                      fontSize: 12.5, color: AppColors.textSecondary))),
+  Widget _detail(IconData icon, String label, String value) {
+    final labelText = Text(label, style: AppType.caption);
+    final valueText = Text(value,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, size: 17, color: AppColors.primaryPressed),
+        const SizedBox(width: 10),
+        if (usesLargeText(context))
           Expanded(
-              child: Text(value,
-                  style: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600))),
-        ]),
-      );
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [labelText, valueText]))
+        else ...[
+          SizedBox(width: 92, child: labelText),
+          Expanded(child: valueText),
+        ],
+      ]),
+    );
+  }
 
   Widget _card(Map<String, dynamic> m) {
     final name = adminStr(m, 'displayName', 'Worker');
@@ -736,18 +758,25 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                   Text(name,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           fontSize: 17, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 3),
                   Text(area.isEmpty ? trade : '$trade  •  $area',
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           fontSize: 13, color: AppColors.textSecondary)),
+                  if (usesLargeText(context)) ...[
+                    const SizedBox(height: 6),
+                    const AdminStatusChip('under_review'),
+                  ],
                 ])),
-            const AdminStatusChip('under_review'),
+            if (!usesLargeText(context)) ...[
+              const SizedBox(width: 8),
+              const AdminStatusChip('under_review'),
+            ],
           ]),
           const SizedBox(height: 14),
           const Divider(height: 1, color: AppColors.border),
@@ -786,7 +815,6 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
-            height: 48,
             child: FilledButton.icon(
                 icon: busy
                     ? const SizedBox(
@@ -801,27 +829,21 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                     : 'Approve worker')),
           ),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-                child: SizedBox(
-              height: 44,
-              child: OutlinedButton.icon(
-                  icon: const Icon(Icons.info_outline, size: 18),
-                  onPressed: busy ? null : () => _requestInfo(m),
-                  label: const Text('Request info')),
-            )),
-            const SizedBox(width: 10),
-            Expanded(
-                child: SizedBox(
-              height: 44,
-              child: OutlinedButton.icon(
-                  icon: const Icon(Icons.close, size: 18),
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.danger,
-                      side: const BorderSide(color: AppColors.danger)),
-                  onPressed: busy ? null : () => _reject(m),
-                  label: const Text('Reject')),
-            )),
+          ActionRow(children: [
+            OutlinedButton.icon(
+                icon: const Icon(Icons.info_outline, size: 18),
+                style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 12)),
+                onPressed: busy ? null : () => _requestInfo(m),
+                label: const Text('Request info')),
+            OutlinedButton.icon(
+                icon: const Icon(Icons.close, size: 18),
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    side: const BorderSide(color: AppColors.danger)),
+                onPressed: busy ? null : () => _reject(m),
+                label: const Text('Reject')),
           ]),
         ]),
       ),
@@ -1047,21 +1069,19 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
               'A screenshot alone is not proof.',
               style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-                child: FilledButton.icon(
-                    icon: const Icon(Icons.check, size: 18),
-                    onPressed: () => _verify(m),
-                    label: const Text('Verify'))),
-            const SizedBox(width: 10),
-            Expanded(
-                child: OutlinedButton.icon(
-                    icon: const Icon(Icons.close, size: 18),
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.danger),
-                    onPressed:
-                        _busy.contains('${m['id']}') ? null : () => _reject(m),
-                    label: const Text('Reject'))),
+          ActionRow(children: [
+            OutlinedButton.icon(
+                icon: const Icon(Icons.close, size: 18),
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    side: const BorderSide(color: AppColors.danger)),
+                onPressed:
+                    _busy.contains('${m['id']}') ? null : () => _reject(m),
+                label: const Text('Reject')),
+            FilledButton.icon(
+                icon: const Icon(Icons.check, size: 18),
+                onPressed: () => _verify(m),
+                label: const Text('Verify')),
           ]),
         ]),
       ),
@@ -1124,9 +1144,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     final rows = snap.data!.docs
                         .map((d) => {...d.data(), 'id': d.id})
                         .where((m) =>
@@ -1389,9 +1407,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     if (snap.data!.docs.isEmpty) {
                       // Genuine empty state: no live categories yet.
                       // The + button adds the first real one.
@@ -1517,30 +1533,38 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
                           const AdminProfileHeader(compact: true),
                           const AdminSectionTitle('Fee settings',
                               icon: Icons.payments_outlined),
-                          AppField(
-                              controller: _fee,
-                              hint: 'Worker registration fee (Rs.)',
-                              icon: Icons.payments_outlined,
-                              keyboard: TextInputType.number),
+                          LabeledField(
+                              label: 'Worker registration fee (Rs.)',
+                              child: AppField(
+                                  controller: _fee,
+                                  hint: 'Enter an amount',
+                                  icon: Icons.payments_outlined,
+                                  keyboard: TextInputType.number)),
                           const SizedBox(height: 12),
-                          AppField(
-                              controller: _easypaisa,
-                              hint:
+                          LabeledField(
+                              label:
                                   'EasyPaisa number (workers send payments here)',
-                              icon: Icons.phone_android,
-                              keyboard: TextInputType.phone),
+                              child: AppField(
+                                  controller: _easypaisa,
+                                  hint: '03XX XXXXXXX',
+                                  icon: Icons.phone_android,
+                                  keyboard: TextInputType.phone)),
                           const SizedBox(height: 12),
-                          AppField(
-                              controller: _jazzcash,
-                              hint:
+                          LabeledField(
+                              label:
                                   'JazzCash number (workers send payments here)',
-                              icon: Icons.phone_android,
-                              keyboard: TextInputType.phone),
+                              child: AppField(
+                                  controller: _jazzcash,
+                                  hint: '03XX XXXXXXX',
+                                  icon: Icons.phone_android,
+                                  keyboard: TextInputType.phone)),
                           const SizedBox(height: 12),
-                          AppField(
-                              controller: _merchant,
-                              hint: 'Merchant account (if any)',
-                              icon: Icons.account_balance_outlined),
+                          LabeledField(
+                              label: 'Merchant account (if any)',
+                              child: AppField(
+                                  controller: _merchant,
+                                  hint: 'Account number',
+                                  icon: Icons.account_balance_outlined)),
                           const SizedBox(height: 16),
                           PrimaryButton(
                               label: 'Save fee settings', onPressed: _save),
@@ -1641,17 +1665,34 @@ class _AdminSupportState extends State<AdminSupportScreen> {
     final status = adminStr(m, 'status', 'open');
     return Card(
       child: ListTile(
-        title: Text(adminStr(m, 'subject', 'Ticket'),
-            style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: Text([
-          '${adminStr(m, 'category', 'other')} • ${adminStr(m, 'priority', 'normal')} • $status',
-          adminStr(m, 'message'),
-          if (fmtAdminDate(m['createdAt']).isNotEmpty)
-            fmtAdminDate(m['createdAt']),
-        ].where((s) => s.isNotEmpty).join('\n')),
+        contentPadding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+        title:
+            Text(adminStr(m, 'subject', 'Ticket'), style: AppType.bodyStrong),
+        subtitle:
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (adminStr(m, 'message').isNotEmpty) ...[
+            const SizedBox(height: AppSpace.xs),
+            Text(adminStr(m, 'message')),
+          ],
+          const SizedBox(height: AppSpace.sm),
+          Wrap(
+              spacing: AppSpace.sm,
+              runSpacing: AppSpace.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                AdminStatusChip(status),
+                Text([
+                  statusLabel(adminStr(m, 'category', 'other')),
+                  '${statusLabel(adminStr(m, 'priority', 'normal'))} priority',
+                  if (fmtAdminDate(m['createdAt']).isNotEmpty)
+                    fmtAdminDate(m['createdAt']),
+                ].join(' • ')),
+              ]),
+        ]),
         trailing: ref == null
-            ? (status == 'resolved' ? const AdminStatusChip('resolved') : null)
+            ? null
             : PopupMenuButton<String>(
+                tooltip: 'Ticket actions',
                 onSelected: (v) {
                   if (v == 'assign') _act(m, ref, 'in_progress');
                   if (v == 'respond') _respond(m, ref);
@@ -1685,7 +1726,7 @@ class _AdminSupportState extends State<AdminSupportScreen> {
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Wrap(spacing: 8, children: [
+              child: Wrap(spacing: 8, runSpacing: 4, children: [
                 for (final f in [
                   'all',
                   'open',
@@ -1694,7 +1735,7 @@ class _AdminSupportState extends State<AdminSupportScreen> {
                   'closed'
                 ])
                   ChoiceChip(
-                      label: Text(f),
+                      label: Text(statusLabel(f)),
                       selected: _filter == f,
                       onSelected: (_) => setState(() => _filter = f)),
               ]),
@@ -1733,9 +1774,7 @@ class _AdminSupportState extends State<AdminSupportScreen> {
                           error: snap.error,
                           onRetry: () => setState(() => _retry++));
                     }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
+                    if (!snap.hasData) return const SkeletonList();
                     final tickets = snap.data!.docs
                         .where((d) =>
                             ticketMatchesFilter(d.data(), _filter) &&

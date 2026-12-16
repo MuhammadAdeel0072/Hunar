@@ -12,6 +12,7 @@ import 'core/theme/app_theme.dart';
 import 'core/widgets/notification_banner.dart';
 import 'core/widgets/presence_host.dart';
 import 'core/widgets/pull_to_refresh.dart';
+import 'core/widgets/ui_kit.dart';
 import 'features/splash/splash_screen.dart';
 import 'firebase_options.dart';
 
@@ -102,7 +103,7 @@ class HunarApp extends ConsumerWidget {
         builder: (context, child) => PresenceHost(
           child: NotificationBannerHost(
             onOpen: (route) => appRouter.push(route),
-            child: child ?? const SizedBox.shrink(),
+            child: WideScreenFrame(child: child ?? const SizedBox.shrink()),
           ),
         ),
       );

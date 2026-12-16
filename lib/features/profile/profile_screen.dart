@@ -10,6 +10,8 @@ import '../../core/build_flags.dart';
 import '../../core/data/journey_logic.dart' show profileRoleLabel;
 import '../../core/data/providers.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/connection_status.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -36,25 +38,10 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
   bool _nameLoaded = false;
   bool _emailSynced = false;
 
-  Widget _badge(bool verified) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-            color: verified ? AppColors.tint : const Color(0xFFFFF3D6),
-            borderRadius: BorderRadius.circular(20)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(verified ? Icons.verified : Icons.pending_outlined,
-              size: 14,
-              color: verified ? AppColors.primary : const Color(0xFF9A6B00)),
-          const SizedBox(width: 4),
-          Text(verified ? 'Verified' : 'Not verified',
-              style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: verified
-                      ? AppColors.primaryPressed
-                      : const Color(0xFF9A6B00))),
-        ]),
-      );
+  Widget _badge(bool verified) => StatusBadge(
+      label: verified ? 'Verified' : 'Not verified',
+      icon: verified ? Icons.verified : Icons.pending_outlined,
+      tone: verified ? AppTone.success : AppTone.warning);
 
   @override
   Widget build(BuildContext context) {
@@ -156,40 +143,39 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                         ? m!['mobile'] as String
                         : (user.phoneNumber ?? m?['email'] ?? user.email ?? '');
                     return Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 22),
+                      padding: const EdgeInsets.all(AppSpace.lg),
                       decoration: BoxDecoration(
                           color: AppColors.primary,
-                          borderRadius: BorderRadius.circular(20)),
-                      child: Column(children: [
+                          borderRadius: AppRadius.lgAll),
+                      child: Row(children: [
                         ProfileAvatar(
-                            name: displayName, radius: 38, onDark: true),
-                        const SizedBox(height: 10),
-                        Text(displayName,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 19,
-                                fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 3),
-                        if (contact.isNotEmpty)
-                          Text(contact,
-                              textAlign: TextAlign.center,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white70)),
-                        const SizedBox(height: 8),
-                        ProfileRoleChip(
-                            label: rolePending ? 'Account' : roleLabel),
+                            name: displayName, radius: 32, onDark: true),
+                        const SizedBox(width: AppSpace.lg),
+                        Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(displayName,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppType.title
+                                        .copyWith(color: Colors.white)),
+                                if (contact.isNotEmpty)
+                                  Text(contact,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 13, color: Colors.white)),
+                                const SizedBox(height: AppSpace.sm),
+                                ProfileRoleChip(
+                                    label: rolePending ? 'Account' : roleLabel),
+                              ]),
+                        ),
                       ]),
                     );
                   },
                 ),
                 const SizedBox(height: 14),
-                const ConnectionStatusCard(),
-                const SizedBox(height: 10),
                 Card(
                     child: ListTile(
                   leading:
@@ -327,6 +313,8 @@ class _ProfileState extends ConsumerState<ProfileScreen> {
                   ]),
                   onTap: () => context.push('/notifications'),
                 )),
+                const SizedBox(height: 10),
+                const ConnectionStatusCard(),
                 // Admin mode: hidden from normal users (FR-ADM-M1).
                 if (kAdminBuild && isAdmin)
                   Card(
@@ -443,33 +431,28 @@ class HelpScreen extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: AppColors.textSecondary)),
                 const SizedBox(height: 14),
-                Row(children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(50),
-                          backgroundColor: AppColors.primary,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14))),
-                      onPressed: () => _open(context,
-                          Uri.parse('tel:${AppConfig.supportPhoneIntl}')),
-                      icon: const Icon(Icons.call),
-                      label: const Text('Call'),
-                    ),
+                ActionRow(children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(50),
+                        backgroundColor: AppColors.primary,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14))),
+                    onPressed: () => _open(context,
+                        Uri.parse('tel:${AppConfig.supportPhoneIntl}')),
+                    icon: const Icon(Icons.call),
+                    label: const Text('Call'),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(50),
-                          backgroundColor: const Color(0xFF128C4B),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14))),
-                      onPressed: () => _open(
-                          context, Uri.parse(AppConfig.supportWhatsAppUrl)),
-                      icon: const Icon(Icons.chat),
-                      label: const Text('WhatsApp'),
-                    ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(50),
+                        backgroundColor: const Color(0xFF128C4B),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14))),
+                    onPressed: () =>
+                        _open(context, Uri.parse(AppConfig.supportWhatsAppUrl)),
+                    icon: const Icon(Icons.chat),
+                    label: const Text('WhatsApp'),
                   ),
                 ]),
               ]),

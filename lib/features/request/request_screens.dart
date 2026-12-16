@@ -12,6 +12,8 @@ import '../../core/data/request_age.dart';
 import 'dart:async';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
@@ -155,8 +157,9 @@ class RequestRepository {
   }
 }
 
-Widget _top(BuildContext c, int step, String label) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+Widget _top(BuildContext c, int step, String label, {double inset = 16}) =>
+    Padding(
+      padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Step $step of 5 • $label',
             style:
@@ -198,8 +201,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
             child: Card(
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side:
-                        const BorderSide(color: AppColors.primary, width: 1.5)),
+                    side: const BorderSide(color: AppColors.border)),
                 child: ListTile(
                     title: Text(cat,
                         style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -207,8 +209,9 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
                         'Negotiable price • guide Rs. 300 to Rs. 800'),
                     trailing: const Text('Change',
                         style: TextStyle(
+                            fontSize: 14,
                             color: AppColors.primary,
-                            fontWeight: FontWeight.w600)),
+                            fontWeight: FontWeight.w700)),
                     onTap: () => context.push('/categories')))),
         const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
@@ -318,13 +321,6 @@ class _PriceState extends ConsumerState<PriceScreen> {
     super.dispose();
   }
 
-  void _setPrice(int value) {
-    setState(() {
-      _price = value.clamp(1, 100000000);
-      _priceCtrl.text = '$_price';
-    });
-  }
-
   Future<void> _submit() async {
     if (!_priceForm.currentState!.validate()) return;
     _price = PriceStepperField.parse(_priceCtrl.text) ?? _price;
@@ -352,29 +348,20 @@ class _PriceState extends ConsumerState<PriceScreen> {
             title: const Text('New request',
                 style: TextStyle(fontWeight: FontWeight.w700))),
         body: ListView(padding: const EdgeInsets.all(16), children: [
-          _top(context, 4, 'Your price'),
+          _top(context, 4, 'Your price', inset: 0),
           const SizedBox(height: 16),
           const Center(
               child: Text('What price do you offer?',
                   style: TextStyle(fontWeight: FontWeight.w600))),
           const SizedBox(height: 12),
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            IconButton.outlined(
-                key: const ValueKey('request-price-decrement'),
-                tooltip: 'Decrease price by Rs. 50',
-                onPressed: () => _setPrice(_price - 50),
-                icon: const Icon(Icons.remove)),
-            Text(pkr(_price),
-                style: const TextStyle(
-                    fontSize: 44,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary)),
-            IconButton.outlined(
-                key: const ValueKey('request-price-increment'),
-                tooltip: 'Increase price by Rs. 50',
-                onPressed: () => _setPrice(_price + 50),
-                icon: const Icon(Icons.add)),
-          ]),
+          Center(
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(pkr(_price),
+                      style: const TextStyle(
+                          fontSize: 40,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primary)))),
           const SizedBox(height: 16),
           Form(
               key: _priceForm,
@@ -416,7 +403,7 @@ class _PriceState extends ConsumerState<PriceScreen> {
                 child: Text(
                     'This is below the usual minimum. You may get fewer offers.',
                     style: TextStyle(
-                        color: AppColors.warning,
+                        color: AppColors.warningText,
                         fontWeight: FontWeight.w600))),
           const SizedBox(height: 12),
           const Text(
@@ -609,8 +596,8 @@ class _WaitingState extends State<WaitingScreen> {
                           const SizedBox(height: 12),
                           Center(
                               child: Container(
-                                  width: 150,
-                                  height: 150,
+                                  width: 120,
+                                  height: 120,
                                   decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       color: AppColors.primary
@@ -636,15 +623,13 @@ class _WaitingState extends State<WaitingScreen> {
                                                           fontSize: 17,
                                                           fontWeight: FontWeight
                                                               .w700)))))))),
-                          const SizedBox(height: 20),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: AppSpace.lg),
                           Text(
                               promptDue
                                   ? 'No one accepted this request'
                                   : 'Looking for workers',
                               textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  fontSize: 17, fontWeight: FontWeight.w700)),
+                              style: AppType.title),
                           Center(
                               child: Text(
                                   promptDue
@@ -673,10 +658,21 @@ class _WaitingState extends State<WaitingScreen> {
                                       '${pkr(m['proposedPrice'] ?? 0)} • ${m['description'] ?? ''}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis),
-                                  trailing: Chip(
-                                      label: Text('$offers offers'),
-                                      backgroundColor: AppColors.tint))),
+                                  trailing: StatusBadge(
+                                      label:
+                                          '$offers ${offers == 1 ? 'offer' : 'offers'}',
+                                      icon: Icons.handshake_outlined,
+                                      tone: offers > 0
+                                          ? AppTone.success
+                                          : AppTone.neutral))),
                           const SizedBox(height: 18),
+                          PrimaryButton(
+                              label: offers > 0
+                                  ? 'View offers ($offers)'
+                                  : 'View offers',
+                              onPressed: () => context
+                                  .push('/request/${widget.requestId}/offers')),
+                          const SizedBox(height: 10),
                           if (promptDue) ...[
                             Card(
                                 color: AppColors.tint,
@@ -776,14 +772,20 @@ class _WaitingState extends State<WaitingScreen> {
                                 }),
                             const SizedBox(height: 10),
                           ],
-                          PrimaryButton(
-                              label: 'View offers',
-                              onPressed: () => context
-                                  .push('/request/${widget.requestId}/offers')),
-                          const SizedBox(height: 10),
-                          OutlineButtonX(
-                              label: 'Cancel request',
+                          TextButton(
+                              style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.dangerText),
+                              child: const Text('Cancel request'),
                               onPressed: () async {
+                                if (!await confirmAction(context,
+                                    title: 'Cancel this request?',
+                                    message: 'Professionals will no longer '
+                                        'see it and current offers will close.',
+                                    cancelLabel: 'Keep request',
+                                    confirmLabel: 'Cancel request',
+                                    destructive: true)) {
+                                  return;
+                                }
                                 {
                                   try {
                                     final db = FirebaseFirestore.instance;
@@ -911,9 +913,8 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                           onAction: () => setState(() => _retry++),
                         );
                       }
-                      if (!snapshot.hasData) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
+                      if (!snapshot.hasData)
+                        return const SkeletonList(count: 4);
 
                       final requests = snapshot.data!.docs
                           .where((doc) => _matchesTab(doc.data()))
@@ -972,7 +973,7 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                           },
                           child: ListView.separated(
                             physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                             itemCount: requests.length,
                             separatorBuilder: (_, __) =>
                                 const SizedBox(height: 10),
@@ -991,49 +992,49 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                   (request['offerCount'] as num?)?.toInt() ?? 0;
                               final bookingId = request['bookingId'] as String?;
 
+                              final status = myRequestStatusLabel(
+                                  _normalized(request), DateTime.now());
                               return Card(
                                 child: ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 8,
-                                  ),
-                                  title: Text(
-                                    category,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
+                                  contentPadding:
+                                      const EdgeInsets.all(AppSpace.lg),
+                                  title: Row(children: [
+                                    Expanded(
+                                        child: Text(category,
+                                            style: AppType.bodyStrong)),
+                                    const SizedBox(width: AppSpace.sm),
+                                    StatusBadge(
+                                        label: status,
+                                        tone: switch (status) {
+                                          'Offers' => AppTone.warning,
+                                          'Done' => AppTone.success,
+                                          'Open' || 'Booked' => AppTone.info,
+                                          _ => AppTone.neutral,
+                                        }),
+                                  ]),
                                   subtitle: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
                                       if (description.isNotEmpty) ...[
                                         const SizedBox(height: 4),
-                                        Text(
-                                          description,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                        Text(description,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis),
                                       ],
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        '${pkr(price)}  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
-                                        style: const TextStyle(
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Chip(
-                                        label: Text(myRequestStatusLabel(
-                                            _normalized(request),
-                                            DateTime.now())),
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      const Icon(Icons.chevron_right),
+                                      const SizedBox(height: AppSpace.sm),
+                                      Text.rich(TextSpan(
+                                          text: pkr(price),
+                                          style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.primary),
+                                          children: [
+                                            TextSpan(
+                                                text:
+                                                    '  •  $offers ${offers == 1 ? 'offer' : 'offers'}',
+                                                style: AppType.caption),
+                                          ])),
                                     ],
                                   ),
                                   onTap: () {

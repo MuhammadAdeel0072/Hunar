@@ -13,6 +13,8 @@ import '../../core/actor_navigation.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/app_config.dart';
 import '../../core/build_flags.dart';
@@ -37,7 +39,7 @@ class WelcomeScreen extends StatelessWidget {
                 margin: const EdgeInsets.all(16),
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
                 decoration: BoxDecoration(
-                    color: const Color(0xFF0E6B3D),
+                    color: AppColors.primaryPressed,
                     borderRadius: BorderRadius.circular(20)),
                 child: const Column(children: [
                   BrandingLogo(size: 88),
@@ -124,7 +126,7 @@ class WelcomeScreen extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                          color: const Color(0xFFFFF3D6),
+                          color: AppColors.warningTint,
                           borderRadius: BorderRadius.circular(12)),
                       child: const Text(
                           'Firebase is not set up yet. You can look around, but sign-up is unavailable until setup is complete.',
@@ -259,11 +261,12 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
             ]),
             const SizedBox(height: 12),
             Expanded(
-              child: GridView.count(
-                crossAxisCount: 3,
+              child: GridView.extent(
+                maxCrossAxisExtent: 150,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
-                childAspectRatio: 0.92,
+                childAspectRatio:
+                    MediaQuery.textScalerOf(context).scale(1) > 1.3 ? .7 : .92,
                 children: [
                   for (final name
                       in ref.watch(categoriesProvider).valueOrNull ??
@@ -343,7 +346,8 @@ class _SignupState extends State<SignupScreen> {
               email: email,
               justSent: outcome.emailSent,
               errorCode: outcome.emailErrorCode,
-              next: _dest, fromAuth: true));
+              next: _dest,
+              fromAuth: true));
     } else {
       context.go(_dest);
     }
@@ -371,7 +375,8 @@ class _SignupState extends State<SignupScreen> {
                 email: data.email,
                 justSent: true,
                 next: _dest,
-                signupData: data, fromAuth: true));
+                signupData: data,
+                fromAuth: true));
       } on FirebaseAuthException catch (e) {
         if (!mounted) return;
         setState(() => _loading = false);
@@ -390,9 +395,8 @@ class _SignupState extends State<SignupScreen> {
                   trade: data.trade));
           return;
         }
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text('${mapEmailError(e.code, e.message)}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${mapEmailError(e.code, e.message)}')));
       } catch (e) {
         if (!mounted) return;
         setState(() => _loading = false);
@@ -454,26 +458,16 @@ class _SignupState extends State<SignupScreen> {
                                   children: [
                                 Text(
                                     _worker
-                                        ? 'Register as Worker'
-                                        : 'Register as Customer',
-                                    style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.primaryPressed)),
-                                const SizedBox(height: 4),
-                                Text(
-                                    _worker
                                         ? 'Showcase your skills and get more work'
                                         : 'Find trusted skilled professionals near you',
-                                    style: const TextStyle(
-                                        color: AppColors.textSecondary,
-                                        fontSize: 13)),
+                                    style: AppType.section.copyWith(
+                                        color: AppColors.primaryPressed)),
                               ])),
                           Image.asset(
                               _worker
                                   ? 'assets/images/hero_worker.png'
                                   : 'assets/images/hero_customer.png',
-                              height: 100),
+                              height: 72),
                         ]),
                       ),
                       const SizedBox(height: 14),
@@ -484,7 +478,7 @@ class _SignupState extends State<SignupScreen> {
                               ? 'Basic Info · Skills · Location · Documents · Done'
                               : 'Basic Info · Location · Done',
                           style: const TextStyle(
-                              fontSize: 11, color: AppColors.textSecondary)),
+                              fontSize: 12, color: AppColors.textSecondary)),
                       const SizedBox(height: 16),
                       const Text('Verify with Email',
                           style: TextStyle(
@@ -696,9 +690,8 @@ class _OtpState extends ConsumerState<OtpScreen> {
       }
     } on FirebaseAuthException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text('${mapAuthError(e.code, e.message)}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${mapAuthError(e.code, e.message)}')));
       }
     } catch (e) {
       if (mounted) {
@@ -787,8 +780,7 @@ class _OtpState extends ConsumerState<OtpScreen> {
 /// Login route arguments, incl. adding the other role to an
 /// existing account with the same e-mail.
 class LoginArgs {
-  const LoginArgs(
-      {this.email = '', this.addRole, this.phone, this.trade});
+  const LoginArgs({this.email = '', this.addRole, this.phone, this.trade});
   final String email;
   final String? addRole; // customer | worker
   final String? phone;
@@ -874,7 +866,8 @@ class _LoginState extends ConsumerState<LoginScreen> {
                   email: service.realAccountEmail,
                   next: '/complete-profile',
                   signupData: const SignupData(
-                      role: 'customer', name: '', phone: '', password: ''), fromAuth: true));
+                      role: 'customer', name: '', phone: '', password: ''),
+                  fromAuth: true));
           // Name/role are collected on Complete Profile instead.
         } else {
           context.go('/complete-profile');
@@ -894,9 +887,9 @@ class _LoginState extends ConsumerState<LoginScreen> {
               phone: widget.args?.phone);
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(
-                  '${addRole == 'worker' ? 'Worker' : 'Customer'} role '
-                  'added to your account.')));
+              content:
+                  Text('${addRole == 'worker' ? 'Worker' : 'Customer'} role '
+                      'added to your account.')));
         }
         context.go(addRole == 'worker' ? '/worker/profile' : '/home');
         return;
@@ -936,7 +929,9 @@ class _LoginState extends ConsumerState<LoginScreen> {
                     ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: SizedBox(
-                            height: 132,
+                            // Taller on wide screens so faces are not cropped.
+                            height: (MediaQuery.sizeOf(context).width * .3)
+                                .clamp(110, 230),
                             width: double.infinity,
                             child: Image.asset('assets/images/hero_workers.png',
                                 fit: BoxFit.cover,
@@ -951,7 +946,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
                               children: [
                             Text('Welcome back',
                                 style: TextStyle(
-                                    fontSize: 26,
+                                    fontSize: 24,
                                     fontWeight: FontWeight.w700,
                                     color: AppColors.primaryPressed)),
                             Text('Hunar',
@@ -1005,19 +1000,19 @@ class _LoginState extends ConsumerState<LoginScreen> {
                         loading: _busy,
                         onPressed: _login),
                     const SizedBox(height: 16),
-                    Row(children: [
-                      Expanded(
-                          child: OutlineButtonX(
-                              label: 'Customer',
-                              icon: Icons.person_outline,
-                              onPressed: () =>
-                                  context.push('/choose-service'))),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: OutlineButtonX(
-                              label: 'Worker',
-                              icon: Icons.engineering_outlined,
-                              onPressed: () => context.push('/signup/worker'))),
+                    const Center(
+                        child: Text('New to Hunar? Create an account as',
+                            style: AppType.caption)),
+                    const SizedBox(height: AppSpace.sm),
+                    ActionRow(children: [
+                      OutlineButtonX(
+                          label: 'Customer',
+                          icon: Icons.person_outline,
+                          onPressed: () => context.push('/choose-service')),
+                      OutlineButtonX(
+                          label: 'Worker',
+                          icon: Icons.engineering_outlined,
+                          onPressed: () => context.push('/signup/worker')),
                     ]),
                     // Private Admin build only (const-guarded, v5.1.2).
                     if (kAdminBuild) ...[
