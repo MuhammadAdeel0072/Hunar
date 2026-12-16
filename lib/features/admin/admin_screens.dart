@@ -259,18 +259,66 @@ class AdminDashboardBody extends StatelessWidget {
                   ),
                 ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Row(children: [
-                        Expanded(
-                            child: Text('Overview',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 16))),
-                      ]),
-                      const SizedBox(height: 10),
+                      const AdminProfileHeader(),
+                      if (data.pendingApprovals +
+                              data.pendingPayments +
+                              data.openDisputes +
+                              data.openTickets >
+                          0) ...[
+                        const AdminSectionTitle('Needs attention',
+                            icon: Icons.priority_high_rounded),
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          if (data.pendingApprovals > 0)
+                            ActionChip(
+                              avatar: const Icon(Icons.how_to_reg_outlined,
+                                  size: 17),
+                              label: Text(
+                                  '${data.pendingApprovals} approvals waiting'),
+                              onPressed: () => context.go('/admin/approvals'),
+                            ),
+                          if (data.pendingPayments > 0)
+                            ActionChip(
+                              avatar:
+                                  const Icon(Icons.payments_outlined, size: 17),
+                              label: Text(
+                                  '${data.pendingPayments} payments to review'),
+                              onPressed: () => context.go('/admin/payments'),
+                            ),
+                          if (data.openDisputes > 0)
+                            ActionChip(
+                              avatar:
+                                  const Icon(Icons.gavel_outlined, size: 17),
+                              label: Text('${data.openDisputes} open disputes'),
+                              onPressed: () => context.push('/admin/disputes'),
+                            ),
+                          if (data.openTickets > 0)
+                            ActionChip(
+                              avatar: const Icon(
+                                  Icons.confirmation_number_outlined,
+                                  size: 17),
+                              label: Text('${data.openTickets} open tickets'),
+                              onPressed: () => context.go('/admin/support'),
+                            ),
+                        ]),
+                      ],
+                      AdminSectionTitle('Overview',
+                          icon: Icons.grid_view_outlined,
+                          trailing: onRetry == null
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Refresh',
+                                  icon: const Icon(Icons.refresh,
+                                      color: AppColors.primary),
+                                  onPressed: onRetry,
+                                )),
+                      const Text('Live platform figures',
+                          style: TextStyle(
+                              color: AppColors.textSecondary, fontSize: 12.5)),
+                      const SizedBox(height: 12),
                       GridView.count(
                         crossAxisCount: 2,
                         shrinkWrap: true,
@@ -335,29 +383,59 @@ class AdminDashboardBody extends StatelessWidget {
                               onTap: () => context.push('/admin/bookings')),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Card(
-                        child: ListTile(
-                          leading: const Icon(
-                              Icons.account_balance_wallet_outlined,
-                              color: AppColors.primary),
-                          title: const Text('Registration fees collected'),
-                          trailing: Text(pkr(data.feesCollected),
-                              style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.primary)),
-                          onTap: () => context.go('/admin/payments'),
+                      const SizedBox(height: 12),
+                      Container(
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(colors: [
+                            AppColors.primary,
+                            AppColors.primaryPressed
+                          ]),
+                          borderRadius: BorderRadius.circular(18),
+                          boxShadow: const [
+                            BoxShadow(
+                                color: Color(0x2E0A5C35),
+                                blurRadius: 14,
+                                offset: Offset(0, 6)),
+                          ],
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 6),
+                            leading: Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                  color: Colors.white24,
+                                  borderRadius: BorderRadius.circular(13)),
+                              child: const Icon(
+                                  Icons.account_balance_wallet_outlined,
+                                  color: Colors.white),
+                            ),
+                            title: const Text('Registration fees collected',
+                                style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600)),
+                            trailing: Text(pkr(data.feesCollected),
+                                style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white)),
+                            onTap: () => context.go('/admin/payments'),
+                          ),
                         ),
                       ),
-                      const AdminSectionTitle('Requests — last 7 days'),
+                      const AdminSectionTitle('Requests — last 7 days',
+                          icon: Icons.bar_chart_outlined),
                       Card(
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
                           child: AdminBarChart(bars: data.requestsLast7Days),
                         ),
                       ),
-                      const AdminSectionTitle('Requests by category'),
+                      const AdminSectionTitle('Requests by category',
+                          icon: Icons.category_outlined),
                       Card(
                         child: Padding(
                           padding: const EdgeInsets.all(14),
@@ -375,7 +453,8 @@ class AdminDashboardBody extends StatelessWidget {
                                 ]),
                         ),
                       ),
-                      const AdminSectionTitle('Quick actions'),
+                      const AdminSectionTitle('Quick actions',
+                          icon: Icons.bolt_outlined),
                       if (adminCan('approvals'))
                         const AdminModuleTile(
                             icon: Icons.how_to_reg_outlined,
@@ -396,23 +475,36 @@ class AdminDashboardBody extends StatelessWidget {
                             icon: Icons.support_agent,
                             title: 'Support tickets',
                             route: '/admin/support'),
-                      const AdminSectionTitle('Recent activity'),
+                      const AdminSectionTitle('Recent activity',
+                          icon: Icons.history_outlined),
                       if (data.activity.isEmpty)
                         const Text('No activity yet.',
                             style: TextStyle(color: AppColors.textSecondary))
                       else
-                        for (final (title, subtitle) in data.activity)
-                          Card(
-                            child: ListTile(
-                              leading: const Icon(Icons.history_outlined,
-                                  color: AppColors.primary),
-                              title: Text(title,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600)),
-                              subtitle:
-                                  subtitle.isEmpty ? null : Text(subtitle),
-                            ),
-                          ),
+                        Card(
+                          child: Column(children: [
+                            for (var i = 0; i < data.activity.length; i++) ...[
+                              if (i > 0) const Divider(height: 1, indent: 70),
+                              ListTile(
+                                leading: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: const BoxDecoration(
+                                      color: AppColors.tint,
+                                      shape: BoxShape.circle),
+                                  child: const Icon(Icons.history_outlined,
+                                      color: AppColors.primary, size: 20),
+                                ),
+                                title: Text(data.activity[i].$1,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600)),
+                                subtitle: data.activity[i].$2.isEmpty
+                                    ? null
+                                    : Text(data.activity[i].$2),
+                              ),
+                            ],
+                          ]),
+                        ),
                     ]),
               ),
             ]));
@@ -1422,6 +1514,9 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
                           error: _loadError,
                           onRetry: _load)
                       : ListView(padding: const EdgeInsets.all(16), children: [
+                          const AdminProfileHeader(compact: true),
+                          const AdminSectionTitle('Fee settings',
+                              icon: Icons.payments_outlined),
                           AppField(
                               controller: _fee,
                               hint: 'Worker registration fee (Rs.)',
@@ -1669,16 +1764,7 @@ class AdminMoreScreen extends StatelessWidget {
         builder: (context) => Scaffold(
           appBar: adminBar(context, 'Admin modules'),
           body: ListView(padding: const EdgeInsets.all(16), children: [
-            if (AdminSession.email != null)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.admin_panel_settings_outlined,
-                      color: AppColors.primary),
-                  title: Text(AdminSession.email!,
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('Role: ${AdminSession.role ?? 'Admin'}'),
-                ),
-              ),
+            const AdminProfileHeader(),
             const AdminSectionTitle('People'),
             if (adminCan('users'))
               const AdminModuleTile(

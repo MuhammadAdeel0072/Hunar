@@ -32,6 +32,9 @@ void main() {
     expect(find.text('Your Admin account'), findsOneWidget);
     expect(find.text('owner@example.com'), findsOneWidget);
     expect(find.textContaining('Role: superAdmin'), findsOneWidget);
+    // Profile header at the top pushes this below the fold.
+    await tester.scrollUntilVisible(find.text('Adding another Admin'), 200,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('Adding another Admin'), findsOneWidget);
     expect(find.textContaining('assign-admin-claims.js', skipOffstage: false),
         findsOneWidget);

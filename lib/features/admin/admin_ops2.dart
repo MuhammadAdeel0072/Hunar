@@ -455,6 +455,13 @@ class AdminAccountsScreen extends ConsumerWidget {
             body: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
               children: [
+                AdminProfileHeader(
+                    email: user?.email ?? AdminSession.email,
+                    name: user?.displayName,
+                    role: role,
+                    modulesCount: modules.length,
+                    compact: true),
+                const SizedBox(height: 14),
                 const Text('Your Admin account',
                     style:
                         TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
@@ -465,21 +472,6 @@ class AdminAccountsScreen extends ConsumerWidget {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(children: [
-                            const Icon(Icons.admin_panel_settings_outlined,
-                                color: AppColors.primary),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                  user?.email ??
-                                      AdminSession.email ??
-                                      'Signed-in Admin',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700)),
-                            ),
-                            AdminStatusChip(adminRoleLabel(role)),
-                          ]),
-                          const SizedBox(height: 8),
                           Text('Role: ${role ?? '—'}',
                               style: const TextStyle(
                                   color: AppColors.textSecondary)),

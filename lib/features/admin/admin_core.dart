@@ -21,8 +21,7 @@ import '../../core/data/registration_fee.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
-import '../worker/profile_completeness.dart'
-    show missingWorkerFieldsFromDocs;
+import '../worker/profile_completeness.dart' show missingWorkerFieldsFromDocs;
 
 /// Shared admin plumbing: session lock, role gate, password
 /// session/claims checks for sensitive actions, callable wrapper and the
@@ -47,6 +46,7 @@ class AdminSession {
   static String? role;
   static List<String> modules = const [];
   static String? email;
+  static String? displayName;
 
   static void touch() => _lastActivity = DateTime.now();
 
@@ -74,6 +74,7 @@ class AdminSession {
     role = null;
     modules = const [];
     email = null;
+    displayName = null;
     _lastActivity = null;
   }
 }
@@ -177,8 +178,8 @@ String plainCallableError(String? code, String? serverMessage) {
       return 'Could not reach the server. Check your connection and try again.';
     default:
       return (serverMessage == null || serverMessage == 'internal')
-        ? 'Something went wrong. Please try again.'
-        : serverMessage;
+          ? 'Something went wrong. Please try again.'
+          : serverMessage;
   }
 }
 
@@ -189,9 +190,12 @@ String friendlyAdminError(Object e) {
   return switch (code) {
     'permission-denied' =>
       'You do not have permission for this action. Refresh and try again.',
-    'unauthenticated' || 'user-token-expired' =>
+    'unauthenticated' ||
+    'user-token-expired' =>
       'Your session has expired. Please sign in again.',
-    'unavailable' || 'network-request-failed' || 'deadline-exceeded' =>
+    'unavailable' ||
+    'network-request-failed' ||
+    'deadline-exceeded' =>
       'Could not reach the server. Check your connection and try again.',
     'not-found' => 'That record could not be found. Refresh and try again.',
     'already-exists' => 'That already exists.',
@@ -202,7 +206,9 @@ String friendlyAdminError(Object e) {
 
 /// Pure session check: one login + verified claims is enough.
 bool adminSessionActionAllowed(
-        {required bool signedIn, required String? role, required bool expired}) =>
+        {required bool signedIn,
+        required String? role,
+        required bool expired}) =>
     signedIn && role != null && role.isNotEmpty && !expired;
 
 Map<String, dynamic> _asStringMap(Object? v) {
@@ -228,8 +234,10 @@ Future<Map<String, dynamic>> adminCallable(
         'unavailable', plainCallableError('unavailable', null));
   }
   try {
-    final result =
-        await FirebaseFunctions.instance.httpsCallable(name).call(data).timeout(const Duration(seconds: 30));
+    final result = await FirebaseFunctions.instance
+        .httpsCallable(name)
+        .call(data)
+        .timeout(const Duration(seconds: 30));
     return _asStringMap(result.data);
   } on FirebaseFunctionsException catch (e) {
     throw AdminCallException(e.code, plainCallableError(e.code, e.message));
@@ -273,8 +281,7 @@ Future<Map<String, dynamic>> adminDirectAction(
   String need(String key) {
     final v = data[key];
     if (v is String && v.isNotEmpty) return v;
-    throw AdminCallException(
-        'invalid-argument', 'Missing $key.');
+    throw AdminCallException('invalid-argument', 'Missing $key.');
   }
 
   try {
@@ -283,8 +290,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
         if (w == null) {
-          throw AdminCallException(
-              'not-found', 'Worker not found.');
+          throw AdminCallException('not-found', 'Worker not found.');
         }
         if (!workerApprovable(w)) {
           throw AdminCallException('failed-precondition',
@@ -292,12 +298,14 @@ Future<Map<String, dynamic>> adminDirectAction(
         }
         // Mandatory-information gate: approval only when the profile
         // is complete, including private contact phone on users/{uid}.
-        final userDoc = await db.collection('users').doc(need('workerId')).get();
+        final userDoc =
+            await db.collection('users').doc(need('workerId')).get();
         final missing = missingWorkerFieldsFromDocs(w, userDoc.data());
         if (missing.isNotEmpty) {
-          throw AdminCallException('failed-precondition',
+          throw AdminCallException(
+              'failed-precondition',
               'Cannot approve yet. Missing: ${missing.join('; ')}. '
-              'Use Request information so the worker can complete it.');
+                  'Use Request information so the worker can complete it.');
         }
         // v5.1.10: an unverified fee never blocks approval. The
         // override is recorded on the worker document (feeOverride +
@@ -312,8 +320,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         // remainder is spendable. Deterministic ledger id +
         // transaction check make the charge exactly-once.
         final workerId = need('workerId');
-        final settings =
-            await db.collection('settings').doc('fees').get();
+        final settings = await db.collection('settings').doc('fees').get();
         final feePaisa = registrationFeePaisa(settings.data());
         final charge = shouldChargeRegistrationFee(w, feePaisa: feePaisa);
         var feeCharged = false;
@@ -394,7 +401,8 @@ Future<Map<String, dynamic>> adminDirectAction(
             await db.collection('users').doc(need('workerId')).get();
         final missing = missingWorkerFieldsFromDocs(w, userDoc.data());
         final detail = missing.isEmpty
-            ? (data['reason'] as String? ?? 'Please review and update your profile information.')
+            ? (data['reason'] as String? ??
+                'Please review and update your profile information.')
             : 'Missing information: ${missing.join('; ')}.';
         // Reuses the published-rules reject transition (status +
         // rejectReason) so the worker sees it on their profile and
@@ -423,8 +431,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         final ref = db.collection('workers').doc(need('workerId'));
         final w = (await ref.get()).data();
         if (w == null) {
-          throw AdminCallException(
-              'not-found', 'Worker not found.');
+          throw AdminCallException('not-found', 'Worker not found.');
         }
         if (!['under_review', 'pending', 'draft'].contains(w['status'])) {
           throw AdminCallException('failed-precondition',
@@ -441,8 +448,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         final ref = db.collection('feePayments').doc(need('paymentId'));
         final p = (await ref.get()).data();
         if (p == null) {
-          throw AdminCallException(
-              'not-found', 'Payment not found.');
+          throw AdminCallException('not-found', 'Payment not found.');
         }
         if (p['status'] != 'pending') {
           throw AdminCallException('failed-precondition',
@@ -451,8 +457,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         final workerRef = db.collection('workers').doc('${p['workerId']}');
         final w = (await workerRef.get()).data();
         if (w == null) {
-          throw AdminCallException(
-              'not-found', 'Worker not found.');
+          throw AdminCallException('not-found', 'Worker not found.');
         }
         final batch = db.batch();
         if (fn == 'verifyPayment') {
@@ -494,12 +499,12 @@ Future<Map<String, dynamic>> adminDirectAction(
         final uid = need('uid');
         final status = need('status');
         if (status != 'active' && status != 'suspended') {
-          throw AdminCallException('invalid-argument',
-              "Status must be active or suspended.");
+          throw AdminCallException(
+              'invalid-argument', "Status must be active or suspended.");
         }
         if (uid == me) {
-          throw AdminCallException('failed-precondition',
-              'You cannot suspend your own account.');
+          throw AdminCallException(
+              'failed-precondition', 'You cannot suspend your own account.');
         }
         final batch = db.batch();
         batch.update(db.collection('users').doc(uid), {
@@ -528,24 +533,23 @@ Future<Map<String, dynamic>> adminDirectAction(
         await batch.commit();
         return {
           'ok': true,
-          'note':
-              'Profile status updated.',
+          'note': 'Profile status updated.',
         };
       case 'adminBookingAction':
         final bookingId = need('bookingId');
         final action = need('action');
         final reason = need('reason');
         if (action != 'cancel' && action != 'forceComplete') {
-          throw AdminCallException('invalid-argument',
-              'Action must be cancel or forceComplete.');
+          throw AdminCallException(
+              'invalid-argument', 'Action must be cancel or forceComplete.');
         }
         final ref = db.collection('bookings').doc(bookingId);
         final b = (await ref.get()).data();
         if (b == null) {
-          throw AdminCallException(
-              'not-found', 'Booking not found.');
+          throw AdminCallException('not-found', 'Booking not found.');
         }
-        if (!['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress'].contains(b['status'])) {
+        if (!['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress']
+            .contains(b['status'])) {
           throw AdminCallException('failed-precondition',
               'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b['status'] ?? 'unknown'}.');
         }
@@ -585,8 +589,8 @@ Future<Map<String, dynamic>> adminDirectAction(
       case 'adminModerateReview':
         final hidden = data['hidden'];
         if (hidden is! bool) {
-          throw AdminCallException('invalid-argument',
-              'hidden must be true or false.');
+          throw AdminCallException(
+              'invalid-argument', 'hidden must be true or false.');
         }
         await db.collection('reviews').doc(need('reviewId')).update({
           'hidden': hidden,
@@ -650,12 +654,11 @@ Future<Map<String, dynamic>> adminDirectAction(
           'ok': true,
           'sent': recipients.length,
           'announcementId': announcementRef.id,
-          'note':
-              'In-app notifications sent.',
+          'note': 'In-app notifications sent.',
         };
       default:
-        throw AdminCallException('not-found',
-            'This action is not available in the current setup.');
+        throw AdminCallException(
+            'not-found', 'This action is not available in the current setup.');
     }
   } on AdminCallException {
     rethrow;
@@ -727,14 +730,16 @@ Future<bool> adminCall(
 /// through.
 Future<bool> stepUp(BuildContext context) async {
   if (!adminBackendReady) {
-    adminSnack(context, 'Admin service is unavailable. Please try again later.');
+    adminSnack(
+        context, 'Admin service is unavailable. Please try again later.');
     return false;
   }
   final user = FirebaseAuth.instance.currentUser;
   if (AdminSession.expired) {
     AdminSession.lock();
     if (context.mounted) {
-      adminSnack(context, 'Your Admin session has expired. Please sign in again.');
+      adminSnack(
+          context, 'Your Admin session has expired. Please sign in again.');
     }
     return false;
   }
@@ -873,6 +878,9 @@ class AdminGate extends ConsumerWidget {
           AdminSession.email = adminBackendReady
               ? FirebaseAuth.instance.currentUser?.email
               : AdminSession.email;
+          AdminSession.displayName = adminBackendReady
+              ? FirebaseAuth.instance.currentUser?.displayName
+              : AdminSession.displayName;
           return SecureScreen(child: Builder(builder: builder));
         },
       );
@@ -1012,7 +1020,18 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
     PreferredSize(
       preferredSize: const Size.fromHeight(92),
       child: Container(
-        color: AppColors.primaryPressed,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [AppColors.primary, AppColors.primaryPressed],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
+          boxShadow: [
+            BoxShadow(
+                color: Color(0x2E0A5C35), blurRadius: 14, offset: Offset(0, 6)),
+          ],
+        ),
         child: SafeArea(
           bottom: false,
           child: Padding(
@@ -1122,20 +1141,212 @@ class AdminNav extends StatelessWidget {
 }
 
 class AdminSectionTitle extends StatelessWidget {
-  const AdminSectionTitle(this.text, {super.key, this.trailing});
+  const AdminSectionTitle(this.text, {super.key, this.trailing, this.icon});
   final String text;
   final Widget? trailing;
+  final IconData? icon;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 18, bottom: 8),
+        padding: const EdgeInsets.only(top: 20, bottom: 10),
         child: Row(children: [
+          Container(
+            width: 4,
+            height: 20,
+            decoration: BoxDecoration(
+                color: AppColors.primary,
+                borderRadius: BorderRadius.circular(4)),
+          ),
+          const SizedBox(width: 9),
+          if (icon != null) ...[
+            Icon(icon, size: 19, color: AppColors.primary),
+            const SizedBox(width: 7),
+          ],
           Expanded(
               child: Text(text,
                   style: const TextStyle(
-                      fontWeight: FontWeight.w700, fontSize: 15))),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15.5,
+                      letterSpacing: -0.2))),
           if (trailing != null) trailing!,
         ]),
       );
+}
+
+/// Display name for the Admin header: the account's own name when
+/// set, otherwise a readable form of the email prefix, never raw
+/// claim values.
+String adminDisplayName({String? displayName, String? email}) {
+  final name = displayName?.trim() ?? '';
+  if (name.isNotEmpty) return name;
+  final prefix = (email ?? '').split('@').first.trim();
+  if (prefix.isEmpty) return 'Admin';
+  return prefix
+      .replaceAll(RegExp(r'[._-]+'), ' ')
+      .split(' ')
+      .where((w) => w.isNotEmpty)
+      .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+      .join(' ');
+}
+
+/// Premium Admin profile header (dashboard, More, accounts and
+/// settings): green gradient card, circle avatar with the Admin's
+/// initial, name, email and role/module chips. Identity only —
+/// gating still comes from claims via AdminGate/adminCan.
+class AdminProfileHeader extends StatelessWidget {
+  const AdminProfileHeader(
+      {super.key,
+      this.name,
+      this.email,
+      this.role,
+      this.modulesCount,
+      this.compact = false});
+  final String? name;
+  final String? email;
+  final String? role;
+  final int? modulesCount;
+
+  /// Row layout (avatar left) for accounts/settings screens where
+  /// the full centred header would push content below the fold.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final shownEmail = email ?? AdminSession.email;
+    final shownName = adminDisplayName(
+        displayName: name ?? AdminSession.displayName, email: shownEmail);
+    final shownRole = adminRoleLabel(role ?? AdminSession.role);
+    final count = modulesCount ?? AdminSession.modules.length;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [AppColors.primary, AppColors.primaryPressed],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x330A5C35), blurRadius: 18, offset: Offset(0, 8)),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Stack(children: [
+          const Positioned(
+              right: -34,
+              top: -44,
+              child:
+                  CircleAvatar(radius: 64, backgroundColor: Color(0x1FFFFFFF))),
+          const Positioned(
+              right: 42,
+              bottom: -52,
+              child:
+                  CircleAvatar(radius: 46, backgroundColor: Color(0x14FFFFFF))),
+          if (compact)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Row(children: [
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: const BoxDecoration(
+                      color: Colors.white, shape: BoxShape.circle),
+                  child: CircleAvatar(
+                    radius: 30,
+                    backgroundColor: AppColors.tint,
+                    child: Text(shownName[0].toUpperCase(),
+                        style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primaryPressed)),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(shownName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 3),
+                        Text(shownEmail ?? 'Admin account',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 12.5)),
+                        const SizedBox(height: 9),
+                        Wrap(spacing: 7, runSpacing: 7, children: [
+                          _adminPill(Icons.shield_outlined, shownRole),
+                          if (count > 0)
+                            _adminPill(
+                                Icons.grid_view_outlined, '$count modules'),
+                        ]),
+                      ]),
+                ),
+              ]),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
+              child: Column(children: [
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: const BoxDecoration(
+                      color: Colors.white, shape: BoxShape.circle),
+                  child: CircleAvatar(
+                    radius: 38,
+                    backgroundColor: AppColors.tint,
+                    child: Text(shownName[0].toUpperCase(),
+                        style: const TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primaryPressed)),
+                  ),
+                ),
+                const SizedBox(height: 11),
+                Text(shownName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2)),
+                const SizedBox(height: 5),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  const Icon(Icons.mail_outline,
+                      size: 15, color: Colors.white70),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(shownEmail ?? 'Admin account',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 13)),
+                  ),
+                ]),
+                const SizedBox(height: 13),
+                Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _adminPill(Icons.shield_outlined, shownRole),
+                      if (count > 0)
+                        _adminPill(Icons.grid_view_outlined, '$count modules'),
+                      _adminPill(Icons.timer_outlined, 'Session 30 min'),
+                    ]),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
 }
 
 class AdminSearchField extends StatelessWidget {
@@ -1169,36 +1380,76 @@ class AdminKpiCard extends StatelessWidget {
   final bool warn;
   final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Card(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                      color: warn ? const Color(0xFFFFF3D6) : AppColors.tint,
-                      borderRadius: BorderRadius.circular(11)),
-                  child: Icon(icon,
-                      size: 20,
-                      color:
-                          warn ? const Color(0xFFB26A00) : AppColors.primary)),
-              const SizedBox(height: 8),
-              Text(value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 21, fontWeight: FontWeight.w700)),
-              Text(label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 12, color: AppColors.textSecondary)),
-            ]),
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: warn ? const Color(0xFFFFFBF0) : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+              color: warn ? const Color(0xFFF3D9A4) : AppColors.border),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x0F1F2937), blurRadius: 12, offset: Offset(0, 4)),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                  colors: warn
+                                      ? const [
+                                          Color(0xFFFFE9BE),
+                                          Color(0xFFFFF3D6)
+                                        ]
+                                      : const [
+                                          AppColors.tint,
+                                          Color(0xFFD9EFE2)
+                                        ]),
+                              borderRadius: BorderRadius.circular(13)),
+                          child: Icon(icon,
+                              size: 21,
+                              color: warn
+                                  ? const Color(0xFFB26A00)
+                                  : AppColors.primary)),
+                      const Spacer(),
+                      Icon(
+                          warn
+                              ? Icons.priority_high_rounded
+                              : Icons.north_east_rounded,
+                          size: 17,
+                          color: warn
+                              ? const Color(0xFFB26A00)
+                              : AppColors.textSecondary),
+                    ]),
+                    const Spacer(),
+                    Text(value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4)),
+                    const SizedBox(height: 2),
+                    Text(label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary)),
+                  ]),
+            ),
           ),
         ),
       );
@@ -1488,27 +1739,41 @@ class AdminModuleTile extends StatelessWidget {
   /// Live badge (e.g. new workers); null = no badge stream.
   final Stream<int>? badgeCount;
   @override
-  Widget build(BuildContext context) => Card(
-        child: ListTile(
-          leading: Icon(icon, color: AppColors.primary),
-          title: Text(title),
-          subtitle: subtitle == null
-              ? (superOnly ? const Text('SuperAdmin only') : null)
-              : Text(subtitle!),
-          trailing: badgeCount == null
-            ? const Icon(Icons.chevron_right)
-            : StreamBuilder<int>(
-                stream: badgeCount,
-                builder: (_, snap) {
-                  final count = snap.data ?? 0;
-                  return Row(mainAxisSize: MainAxisSize.min, children: [
-                    if (count > 0)
-                      Badge(label: Text('$count')),
-                    const SizedBox(width: 6),
-                    const Icon(Icons.chevron_right),
-                  ]);
-                }),
-          onTap: () => context.push(route),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Card(
+          child: ListTile(
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+            leading: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                  color: AppColors.tint,
+                  borderRadius: BorderRadius.circular(13)),
+              child: Icon(icon, color: AppColors.primary, size: 22),
+            ),
+            title: Text(title,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: subtitle == null
+                ? (superOnly ? const Text('SuperAdmin only') : null)
+                : Text(subtitle!),
+            trailing: badgeCount == null
+                ? const Icon(Icons.chevron_right,
+                    color: AppColors.textSecondary)
+                : StreamBuilder<int>(
+                    stream: badgeCount,
+                    builder: (_, snap) {
+                      final count = snap.data ?? 0;
+                      return Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (count > 0) Badge(label: Text('$count')),
+                        const SizedBox(width: 6),
+                        const Icon(Icons.chevron_right,
+                            color: AppColors.textSecondary),
+                      ]);
+                    }),
+            onTap: () => context.push(route),
+          ),
         ),
       );
 }
