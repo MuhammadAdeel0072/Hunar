@@ -96,10 +96,10 @@ void main() {
   });
 
   group('build split (public has no admin)', () {
-    test('default flags are fail-closed public (no admin)', () {
-      // Stage 5: ADMIN_BUILD defaults false; the private Admin
-      // build must pass --dart-define=ADMIN_BUILD=true explicitly.
-      expect(kAdminBuild, isFalse);
+    test('default flags include admin (owner decision)', () {
+      // Owner 2026-12-16: ADMIN_BUILD defaults true so Pages/APK
+      // show Admin login; claims still gate access.
+      expect(kAdminBuild, isTrue);
       expect(kShowGallery, isFalse);
       expect(appLabel, 'Hunar');
     });
@@ -510,17 +510,14 @@ void main() {
           isFalse);
     });
 
-    testWidgets('Welcome admin entry is admin-build only', (tester) async {
-      // Stage 5 fail-closed default: this test build has no
-      // ADMIN_BUILD define, so it is a public build and the Admin
-      // entry must NOT render. The entry exists behind kAdminBuild
-      // for the private Admin build (source-checked in stage4).
+    testWidgets('Welcome admin entry renders by default', (tester) async {
+      // Owner 2026-12-16: default build includes Admin login.
       _phoneSize(tester);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: WelcomeScreen())));
       await tester.pumpAndSettle();
-      expect(kAdminBuild, isFalse);
-      expect(find.text('Admin login'), findsNothing);
+      expect(kAdminBuild, isTrue);
+      expect(find.text('Admin login'), findsOneWidget);
     });
   });
 

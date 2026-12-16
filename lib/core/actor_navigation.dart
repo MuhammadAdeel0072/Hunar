@@ -23,6 +23,20 @@ ActorMode actorForRoles(List<dynamic> roles) =>
 String homeRouteForRoles(List<dynamic> roles) =>
     actorForRoles(roles) == ActorMode.worker ? '/worker' : '/home';
 
+/// Single login form routing: the account itself decides the
+/// destination — the user never picks Customer/Worker/Admin.
+/// An admin-claim account goes to the Admin gate (session still
+/// starts locked; claims alone never unlock it) in builds that
+/// compile Admin in. Otherwise stored roles decide: worker-only
+/// -> Worker dashboard, customer/dual-role -> Customer Home
+/// (existing dual-role landing, unchanged).
+String loginRouteForAccount({
+  required List<dynamic> roles,
+  bool adminClaim = false,
+  bool adminBuild = false,
+}) =>
+    adminClaim && adminBuild ? '/admin-login' : homeRouteForRoles(roles);
+
 /// Bottom-navigation destinations, in tab order.
 const customerDestinations = [
   '/home',

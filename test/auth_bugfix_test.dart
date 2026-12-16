@@ -8,11 +8,16 @@ import 'package:go_router/go_router.dart';
 import 'package:hunar_near_me/firebase_options.dart';
 
 void main() {
-  test('admin excluded by default; explicit admin build has login route', () {
-    // Stage 5 fail-closed default: no define = public build.
-    expect(kAdminBuild, isFalse);
-    final publicPaths =
+  test('admin included by default; explicit public build excludes it', () {
+    // Owner 2026-12-16: no define = Admin included (claims-gated).
+    expect(kAdminBuild, isTrue);
+    final defaultPaths =
         buildAppRoutes().whereType<GoRoute>().map((r) => r.path).toSet();
+    expect(defaultPaths, contains('/admin-login'));
+    final publicPaths = buildAppRoutes(adminBuild: false)
+        .whereType<GoRoute>()
+        .map((r) => r.path)
+        .toSet();
     expect(publicPaths, isNot(contains('/admin-login')));
     final paths = buildAppRoutes(adminBuild: true)
         .whereType<GoRoute>()
@@ -30,9 +35,14 @@ void main() {
             firebaseReady: true,
             adminBuild: true),
         '/admin-login');
-    // Public default build: admin routes do not exist.
+    // Explicit public build: admin routes do not exist.
     expect(
-        appRedirect(path: '/admin', signedIn: false, firebaseReady: true), '/');
+        appRedirect(
+            path: '/admin',
+            signedIn: false,
+            firebaseReady: true,
+            adminBuild: false),
+        '/');
   });
   test('setup and permission errors are meaningful', () {
     for (final code in [

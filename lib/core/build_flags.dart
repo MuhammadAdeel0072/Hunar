@@ -15,12 +15,13 @@
 /// These MUST stay `const bool.fromEnvironment(...)`: a runtime bool
 /// would keep the admin code in the public binary.
 ///
-/// Stage 5: the default is FALSE (fail-closed). A build that forgets
-/// the define is a public build with no admin code, never the other
-/// way round. Public CI also passes ADMIN_BUILD=false explicitly;
-/// the private Admin build must pass ADMIN_BUILD=true explicitly.
+/// Owner decision 2026-12-16: the default is TRUE so the GitHub
+/// Pages and APK builds include the Admin login entry (Admin access
+/// remains gated by Firebase custom claims). Pass
+/// --dart-define=ADMIN_BUILD=false for a public build with no
+/// admin code.
 const bool kAdminBuild =
-    bool.fromEnvironment('ADMIN_BUILD', defaultValue: false);
+    bool.fromEnvironment('ADMIN_BUILD', defaultValue: true);
 
 /// The generated prototype gallery (/gallery, /screen/:id) is removed
 /// from production routing: no route references the `lib/screens`
