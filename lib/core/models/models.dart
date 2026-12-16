@@ -69,8 +69,13 @@ class Worker {
   final String bio;
   final List<String> services;
   bool get isDiscoverable => status == 'approved';
-  List<String> get allCategories =>
-      categories.isEmpty ? [service] : categories;
+  List<String> get allCategories => [
+        ...categories,
+        if (service.trim().isNotEmpty &&
+            !categories.any(
+                (c) => c.trim().toLowerCase() == service.trim().toLowerCase()))
+          service,
+      ];
   double? distanceKm; // filled by the client (Haversine, approximate)
   Worker copyWith({double? lat, double? lng, String? areaLabel}) => Worker(
       id: id, name: name, service: service,
@@ -166,9 +171,17 @@ class SignupData {
       required this.phone,
       required this.password,
       this.trade,
+      this.trades = const [],
       this.email});
   final String role, name, phone, password;
   final String? trade;
+
+  /// All professions picked at worker sign-up (first = primary).
+  /// Empty for legacy single-trade data; [allTrades] unifies both.
+  final List<String> trades;
+  List<String> get allTrades => trades.isNotEmpty
+      ? trades
+      : [if (trade != null && trade!.trim().isNotEmpty) trade!.trim()];
 
   /// Optional e-mail for verification mail / password reset. Null or
   /// empty means the user skipped it; registration never requires it.

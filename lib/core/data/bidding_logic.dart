@@ -232,7 +232,7 @@ String? offerEligibilityReason({
   final category = '${request['category'] ?? ''}';
   if (!workerOffersCategory(worker, category)) {
     return 'Offer not sent: this request is for $category, which is not '
-        'in your profile categories (${worker['mainTrade'] ?? ''}). '
+        'in your profile professions (${[worker['mainTrade'], ...((worker['categories'] as List?) ?? const [])].where((e) => '$e'.trim().isNotEmpty).toSet().join(', ')}). '
         'Add $category in Worker Profile.';
   }
   final notified = request['notifiedWorkerIds'];

@@ -20,6 +20,7 @@ import 'auth_repository.dart';
 import 'auth_validators.dart';
 import 'email_verification.dart';
 import 'phone_auth.dart';
+import 'profession_picker.dart';
 import 'profile_sync.dart';
 import 'verify_email_screen.dart';
 
@@ -313,7 +314,7 @@ class _SignupState extends State<SignupScreen> {
   /// Phase 2: e-mail verification link is the only verification
   /// channel. Mobile is an optional contact field only.
   final int _method = 0;
-  String? _trade;
+  List<String> _trades = [];
   bool _loading = false;
   @override
   void dispose() {
@@ -351,13 +352,19 @@ class _SignupState extends State<SignupScreen> {
 
   Future<void> _next(WidgetRef ref) async {
     if (!_form.currentState!.validate()) return;
+    if (_worker && _trades.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Choose at least one profession.')));
+      return;
+    }
     setState(() => _loading = true);
     final data = SignupData(
         role: widget.role,
         name: _name.text.trim(),
         phone: _phone.text.trim(),
         password: _pass.text,
-        trade: _trade,
+        trade: _trades.isEmpty ? null : _trades.first,
+        trades: _trades,
         email: _email.text.trim().isEmpty ? null : _email.text.trim());
     if (_byEmail) {
       // E-mail-first: create the account, mail the verification link,
@@ -399,7 +406,8 @@ class _SignupState extends State<SignupScreen> {
                   email: data.email ?? '',
                   addRole: widget.role,
                   phone: data.phone,
-                  trade: data.trade));
+                  trade: data.trade,
+                  trades: data.allTrades));
           return;
         }
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -601,25 +609,18 @@ class _SignupState extends State<SignupScreen> {
                               AuthValidators.confirmPassword(v, _pass.text)),
                       if (_worker) ...[
                         const SizedBox(height: 12),
-                        const Text('Select Your Main Profession',
+                        const Text('Select Your Professions',
                             style: TextStyle(
                                 fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 6),
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          initialValue: _trade,
-                          decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.work_outline,
-                                  color: AppColors.textSecondary),
-                              hintText: 'Choose your profession'),
-                          items: [
-                            for (final name
-                                in ref.watch(categoriesProvider).valueOrNull ??
-                                    const <String>[])
-                              DropdownMenuItem(value: name, child: Text(name))
-                          ],
-                          onChanged: (v) => setState(() => _trade = v),
-                          validator: AuthValidators.profession,
+                        // Live admin-managed list; pick one or more
+                        // (first pick is the main profession).
+                        ProfessionPicker(
+                          options:
+                              ref.watch(categoriesProvider).valueOrNull ??
+                                  const <String>[],
+                          selected: _trades,
+                          onChanged: (v) => setState(() => _trades = v),
                         ),
                       ],
                     ]),
@@ -800,11 +801,12 @@ class _OtpState extends ConsumerState<OtpScreen> {
 /// existing account with the same e-mail.
 class LoginArgs {
   const LoginArgs(
-      {this.email = '', this.addRole, this.phone, this.trade});
+      {this.email = '', this.addRole, this.phone, this.trade, this.trades = const []});
   final String email;
   final String? addRole; // customer | worker
   final String? phone;
   final String? trade;
+  final List<String> trades;
 }
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -924,6 +926,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
           await repo.addRoleToCurrentAccount(
               role: addRole,
               trade: widget.args?.trade,
+              trades: widget.args?.trades ?? const [],
               phone: widget.args?.phone);
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(

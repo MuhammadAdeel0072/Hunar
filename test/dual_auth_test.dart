@@ -555,11 +555,11 @@ void main() {
       await tester.enterText(fields.at(2), '0300 1234567');
       await tester.enterText(fields.at(3), 'secret123');
       await tester.enterText(fields.at(4), 'secret123');
-      // Profession dropdown
-      await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      // Multi-profession chips (live admin categories): pick two.
+      await tester.ensureVisible(find.text('Electrician'));
+      await tester.tap(find.text('Electrician'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Electrician').last);
+      await tester.tap(find.text('Plumber'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
