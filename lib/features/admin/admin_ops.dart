@@ -697,7 +697,9 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
         !mounted) {
       return;
     }
-    if (!await ensureStepUp(context) || !mounted) return;
+    // No step-up password for announcements: the admin is already in an
+    // unlocked session (owner decision). Step-up stays on sensitive
+    // wallet/settings/booking actions.
     setState(() => _busy = true);
     try {
       final res = await adminCallableOrDirect('adminSendAnnouncement', {
