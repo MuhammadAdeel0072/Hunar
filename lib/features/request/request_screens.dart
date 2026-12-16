@@ -204,8 +204,13 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
     final cat = rawCat == 'All' ? 'Electrician' : rawCat;
     // Options belong to the chosen trade (Cook != Painter); a pick
     // from a previous category never carries over.
-    final subs = requestOptionsForCategory(cat);
-    final sub = effectiveRequestOption(cat, _sub);
+    final liveOptions = ref.watch(categorySubOptionsProvider).valueOrNull;
+    final key = cat.trim().toLowerCase();
+    final subs = liveOptions == null
+        ? requestOptionsForCategory(cat)
+        : resolveRequestOptions(cat, liveOptions[key],
+            hasStoredField: liveOptions[key] != null);
+    final sub = effectiveRequestOptionFrom(subs, _sub);
     final loc = ref.watch(selectedLocationProvider);
     return Scaffold(
       appBar: AppBar(
@@ -241,7 +246,7 @@ class _CreateState extends ConsumerState<CreateRequestScreen> {
               // One field; tapping opens the full option list for
               // the chosen trade. Keyed by category so changing
               // trade resets to that trade's first option.
-              key: ValueKey('what-do-you-need-$cat'),
+              key: ValueKey('what-do-you-need-$cat-${subs.join('|')}'),
               initialValue: sub,
               isExpanded: true,
               icon: const Icon(Icons.keyboard_arrow_down,

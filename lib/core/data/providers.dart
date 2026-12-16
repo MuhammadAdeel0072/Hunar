@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import '../location/free_map.dart';
 import '../models/models.dart';
+import 'request_options.dart';
 import 'support_contact.dart';
 
 export 'support_contact.dart';
@@ -321,6 +322,32 @@ final categoriesProvider = StreamProvider<List<String>>((ref) {
         return byOrder != 0 ? byOrder : a.name.compareTo(b.name);
       });
     return rows.map((r) => r.name).toList();
+  });
+});
+
+/// Live admin-managed "What do you need?" sub-options per category
+/// name (lower-cased key). A null value means the category doc has
+/// no `subOptions` field yet (seeded default applies); an empty
+/// list means Admin saved none (generic "Other" applies).
+final categorySubOptionsProvider =
+    StreamProvider<Map<String, List<String>?>>((ref) {
+  if (!firebaseReady) return Stream.value(const {});
+  return FirebaseFirestore.instance
+      .collection('categories')
+      .where('active', isEqualTo: true)
+      .limit(200)
+      .snapshots()
+      .map((s) {
+    final out = <String, List<String>?>{};
+    for (final d in s.docs) {
+      final data = d.data();
+      final name = ((data['name'] as String?) ?? '').trim().toLowerCase();
+      if (name.isEmpty || out.containsKey(name)) continue;
+      out[name] = data.containsKey('subOptions')
+          ? sanitizeSubOptions(data['subOptions'])
+          : null;
+    }
+    return out;
   });
 });
 

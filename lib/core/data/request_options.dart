@@ -14,7 +14,10 @@ const genericRequestOptions = <String>[
   'Urgent / today',
 ];
 
-List<String> requestOptionsForCategory(String category) {
+List<String> requestOptionsForCategory(String category) =>
+    _hardcodedOptionsForCategory(category) ?? genericRequestOptions;
+
+List<String>? _hardcodedOptionsForCategory(String category) {
   final n = category.trim().toLowerCase();
   bool has(List<String> keys) => keys.any(n.contains);
 
@@ -117,7 +120,7 @@ List<String> requestOptionsForCategory(String category) {
       'Other',
     ];
   }
-  return genericRequestOptions;
+  return null;
 }
 
 /// The option that counts as selected for [category]: the customer's
@@ -128,3 +131,35 @@ String effectiveRequestOption(String category, String selected) {
   final options = requestOptionsForCategory(category);
   return options.contains(selected) ? selected : options.first;
 }
+
+/// Clean an admin-stored `subOptions` value: strings only, trimmed,
+/// 2-60 chars, de-duplicated case-insensitively, max 20, order kept.
+List<String> sanitizeSubOptions(Object? raw) {
+  if (raw is! List) return const [];
+  final seen = <String>{};
+  final out = <String>[];
+  for (final e in raw) {
+    if (e is! String) continue;
+    final v = e.trim();
+    if (v.length < 2 || v.length > 60) continue;
+    if (!seen.add(v.toLowerCase())) continue;
+    out.add(v);
+    if (out.length == 20) break;
+  }
+  return out;
+}
+
+/// Live options for [category]: admin-stored [stored] list wins;
+/// an explicitly empty stored list (new category, none added yet)
+/// shows only generic "Other"; a missing field falls back to the
+/// seeded hardcoded defaults, or "Other" for an unknown trade.
+List<String> resolveRequestOptions(String category, Object? stored,
+    {required bool hasStoredField}) {
+  final clean = sanitizeSubOptions(stored);
+  if (clean.isNotEmpty) return clean;
+  if (hasStoredField) return const ['Other'];
+  return _hardcodedOptionsForCategory(category) ?? const ['Other'];
+}
+
+String effectiveRequestOptionFrom(List<String> options, String selected) =>
+    options.contains(selected) ? selected : options.first;
