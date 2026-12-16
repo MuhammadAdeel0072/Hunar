@@ -357,6 +357,50 @@ String voicePlaybackMime({String? mediaMime, String? mediaUrl}) {
   return raw.split(';').first.trim().toLowerCase();
 }
 
+/// Owner rule (2026-12-16): customer ↔ worker chat lives only while
+/// the service is active. Once the booking reaches a closed status
+/// (completed — including a later dispute, which goes through the
+/// separate dispute/support flow — cancelled, declined or expired)
+/// the thread disappears from both chat lists and no new message may
+/// be sent. Bid chats (no booking yet) stay open while the bid is
+/// live; firestore.rules already rejects sends for closed bids.
+const chatClosedBookingStatuses = {
+  'completed',
+  'disputed',
+  'cancelled',
+  'declined',
+  'expired',
+};
+
+bool chatClosedForBookingStatus(String? status) =>
+    status != null && chatClosedBookingStatuses.contains(status);
+
+/// Whether a chat document belongs in the inbox / unread badge,
+/// given the live status of its linked booking ([bookingStatuses]
+/// maps bookingId -> status). A chat with no booking (bid stage) is
+/// visible. A booking whose status is not known yet (not loaded /
+/// legacy) stays visible rather than vanishing on a guess; the room
+/// itself checks the exact booking before allowing a send.
+bool chatVisibleForBooking(
+  Map<String, dynamic> chat,
+  Map<String, String> bookingStatuses,
+) {
+  final bookingId = chat['bookingId'];
+  if (bookingId is! String || bookingId.isEmpty) return true;
+  return !chatClosedForBookingStatus(bookingStatuses[bookingId]);
+}
+
+/// Unread total counting only chats still visible (a completed
+/// booking's thread must not keep the nav badge lit).
+int chatVisibleUnreadTotal(
+  Iterable<Map<String, dynamic>> chats,
+  String me,
+  Map<String, String> bookingStatuses,
+) =>
+    chats
+        .where((c) => chatVisibleForBooking(c, bookingStatuses))
+        .fold(0, (sum, c) => sum + chatUnreadFor(c, me));
+
 /// Unread messages for [me] in one chat document (never negative).
 int chatUnreadFor(Map<String, dynamic> chat, String me) {
   final n = ((chat['unreadCounts'] as Map?)?[me] as num?)?.toInt() ?? 0;

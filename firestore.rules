@@ -1217,6 +1217,20 @@ service cloud.firestore {
         return signedIn() && (request.auth.uid in data.get('participants', [])
           || request.auth.uid in data.get('participantIds', []));
       }
+      // Owner rule (2026-12-16): chat lives only while the service
+      // is active. A completed/disputed/cancelled/declined/expired
+      // booking closes the thread for both sides (dispute/support
+      // are separate flows); a newer live bid may reopen it.
+      function bookingChatOpen(bookingId, customerId, workerId) {
+        return bookingId is string && bookingId != ''
+          && get(/databases/$(db)/documents/bookings/$(bookingId)).data.customerId
+               == customerId
+          && get(/databases/$(db)/documents/bookings/$(bookingId)).data.workerId
+               == workerId
+          && !(get(/databases/$(db)/documents/bookings/$(bookingId)).data.get('status', '')
+               in ['completed', 'disputed', 'cancelled', 'declined',
+                   'expired']);
+      }
       // Optional-field type checks shared by create and update. Absent
       // fields take a correctly-typed default, so old documents that
       // predate a field still pass when a participant updates them.
@@ -1336,12 +1350,9 @@ service cloud.firestore {
         // FR-CHAT-001: a chat exists only for a bid or its booking,
         // between that request's customer and bidding professional.
         && (
-          (request.resource.data.get('bookingId', '') is string
-            && request.resource.data.get('bookingId', '') != ''
-            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
-                 == request.resource.data.customerId
-            && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
-                 == request.resource.data.workerId)
+          bookingChatOpen(request.resource.data.get('bookingId', ''),
+            request.resource.data.customerId,
+            request.resource.data.workerId)
           || (request.resource.data.get('requestId', '') is string
             && request.resource.data.get('requestId', '') != ''
             && get(/databases/$(db)/documents/requests/$(request.resource.data.requestId)).data.customerId
@@ -1368,11 +1379,16 @@ service cloud.firestore {
         // attach an unrelated bookingId to keep messaging).
         && (request.resource.data.get('bookingId', '')
               == resource.data.get('bookingId', '')
-            || (request.resource.data.get('bookingId', '') != ''
-              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.customerId
-                   == resource.data.customerId
-              && get(/databases/$(db)/documents/bookings/$(request.resource.data.bookingId)).data.workerId
-                   == resource.data.workerId))
+            // Clearing the linkage is allowed only when the old
+            // booking is closed, so a new request between the same
+            // pair can reopen the thread under that request.
+            || (request.resource.data.get('bookingId', '') == ''
+              && resource.data.get('bookingId', '') != ''
+              && get(/databases/$(db)/documents/bookings/$(resource.data.bookingId)).data.get('status', '')
+                   in ['completed', 'disputed', 'cancelled', 'declined',
+                       'expired'])
+            || bookingChatOpen(request.resource.data.get('bookingId', ''),
+                 resource.data.customerId, resource.data.workerId))
         && (request.resource.data.get('requestId', '')
               == resource.data.get('requestId', '')
             || (request.resource.data.get('requestId', '') != ''
@@ -1447,14 +1463,20 @@ service cloud.firestore {
           && parentChat().get('blockedBy', []).size() == 0
           // Losing/closed bids reject new messages (FR-CHAT-001);
           // the winner's booking chat continues.
-          && ((parentChat().get('bookingId', '') != ''
-              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.customerId
-                   == parentChat().customerId
-              && get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.workerId
-                   == parentChat().workerId)
-              || parentChat().get('requestId', '') == ''
-              || get(/databases/$(db)/documents/offers/$(parentChat().requestId + '_' + parentChat().workerId)).data.status
-                   in ['pending', 'countered', 'accepted'])
+          // The winning offer stays 'accepted' after completion,
+          // so the bid branch must not resurrect a closed booking's
+          // chat: it only counts for a DIFFERENT (newer) request
+          // than the linked booking's.
+          && (bookingChatOpen(parentChat().get('bookingId', ''),
+                parentChat().customerId, parentChat().workerId)
+              || (parentChat().get('bookingId', '') == ''
+                  && parentChat().get('requestId', '') == '')
+              || (parentChat().get('requestId', '') != ''
+                  && get(/databases/$(db)/documents/offers/$(parentChat().requestId + '_' + parentChat().workerId)).data.status
+                       in ['pending', 'countered', 'accepted']
+                  && (parentChat().get('bookingId', '') == ''
+                      || get(/databases/$(db)/documents/bookings/$(parentChat().bookingId)).data.get('requestId', '')
+                           != parentChat().requestId)))
           && request.resource.data.keys().hasOnly([
                'senderId', 'type', 'text', 'mediaUrl', 'mediaPath',
                'mediaName', 'mediaSize', 'mediaMime', 'durationMs', 'lat',
