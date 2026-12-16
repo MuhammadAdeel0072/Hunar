@@ -18,6 +18,7 @@ import '../../core/data/journey_logic.dart'
         notificationDocShape,
         statusLabel,
         workerApprovable;
+import '../../core/data/notification_logic.dart' show notificationBadgeLabel;
 import '../../core/data/providers.dart';
 import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart' show WalletBalances, ledgerDocId;
@@ -628,8 +629,7 @@ Future<Map<String, dynamic>> adminDirectAction(
           throw AdminCallException('failed-precondition',
               'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b0['status'] ?? 'unknown'}.');
         }
-        if (action == 'forceComplete' &&
-            b0['commissionState'] != 'reserved') {
+        if (action == 'forceComplete' && b0['commissionState'] != 'reserved') {
           // Commission was never reserved, so there is nothing to
           // deduct against. Fail closed: the worker must accept
           // first (reserve), or admin cancels the booking.
@@ -1283,7 +1283,9 @@ class _SecureState extends State<SecureScreen> with WidgetsBindingObserver {
 // ------------------------------------------------------------ shared UI
 
 PreferredSizeWidget adminBar(BuildContext context, String title,
-        {String? subtitle, bool showBack = false}) =>
+        {String? subtitle,
+        bool showBack = false,
+        List<Widget> actions = const []}) =>
     PreferredSize(
       preferredSize: const Size.fromHeight(92),
       child: Container(
@@ -1340,6 +1342,7 @@ PreferredSizeWidget adminBar(BuildContext context, String title,
                       ]),
                     ]),
               ),
+              ...actions,
               IconButton(
                 tooltip: 'Lock Admin',
                 icon: const Icon(Icons.lock_outline, color: Colors.white),
@@ -1972,6 +1975,248 @@ class AdminBackendUnavailable extends StatelessWidget {
             'admin data cannot be loaded. Complete server setup and '
             'sign in with an admin account.',
         onRetry: onRetry,
+      );
+}
+
+/// Live "Needs attention" counts for the Admin bell (dashboard
+/// top bar) and the Needs attention section in Admin More:
+/// worker approvals waiting, payments to review (fee payments +
+/// wallet top-ups), open disputes and open support tickets.
+class AdminNeedsAttention {
+  const AdminNeedsAttention({
+    this.approvals = 0,
+    this.payments = 0,
+    this.disputes = 0,
+    this.tickets = 0,
+  });
+  final int approvals;
+  final int payments;
+  final int disputes;
+  final int tickets;
+
+  int get total => approvals + payments + disputes + tickets;
+
+  /// Where tapping the bell goes: straight to the one queue that
+  /// needs attention, otherwise the More section listing them all.
+  String get tapRoute {
+    final open = <String>[
+      if (approvals > 0) '/admin/approvals',
+      if (payments > 0) '/admin/payments',
+      if (disputes > 0) '/admin/disputes',
+      if (tickets > 0) '/admin/support',
+    ];
+    return open.length == 1 ? open.single : '/admin/more';
+  }
+}
+
+/// Realtime needs-attention counts. Each queue is a bounded
+/// (limit 99) snapshots listener, only for modules this admin may
+/// open; a refused query counts as 0 instead of breaking the bell.
+/// No backend (tests / unconfigured build) yields all zeros.
+Stream<AdminNeedsAttention> adminNeedsAttentionCounts() {
+  if (!adminBackendReady) {
+    return Stream.value(const AdminNeedsAttention());
+  }
+  final db = FirebaseFirestore.instance;
+  Stream<int> count(bool allowed, Query<Map<String, dynamic>> q) async* {
+    if (!allowed) {
+      yield 0;
+      return;
+    }
+    try {
+      await for (final snap in q.limit(99).snapshots()) {
+        yield snap.docs.length;
+      }
+    } catch (e) {
+      logLoadError('admin needs attention count', e);
+      yield 0;
+    }
+  }
+
+  final sources = <Stream<int>>[
+    count(adminCan('approvals'),
+        db.collection('workers').where('status', isEqualTo: 'under_review')),
+    count(adminCan('payments'),
+        db.collection('feePayments').where('status', isEqualTo: 'pending')),
+    count(
+        adminCan('payments'),
+        db
+            .collection('walletFundingRequests')
+            .where('status', isEqualTo: 'pending')),
+    count(adminCan('bookings'),
+        db.collection('disputes').where('status', isEqualTo: 'open')),
+    count(
+        adminCan('support'),
+        db
+            .collection('supportTickets')
+            .where('status', whereIn: ['open', 'pending', 'in_progress'])),
+  ];
+  final values = List<int>.filled(sources.length, 0);
+  late StreamController<AdminNeedsAttention> controller;
+  final subs = <StreamSubscription<int>>[];
+  void emit() {
+    if (!controller.isClosed) {
+      controller.add(AdminNeedsAttention(
+        approvals: values[0],
+        payments: values[1] + values[2],
+        disputes: values[3],
+        tickets: values[4],
+      ));
+    }
+  }
+
+  controller = StreamController<AdminNeedsAttention>(
+    onListen: () {
+      emit();
+      for (var i = 0; i < sources.length; i++) {
+        subs.add(sources[i].listen((v) {
+          values[i] = v;
+          emit();
+        }, onError: (_) {
+          values[i] = 0;
+          emit();
+        }));
+      }
+    },
+    onCancel: () async {
+      for (final sub in subs) {
+        await sub.cancel();
+      }
+      subs.clear();
+    },
+  );
+  return controller.stream;
+}
+
+/// Notification bell for the Admin dashboard top bar: realtime
+/// needs-attention total as a 1..9 / 9+ badge. Tap opens the one
+/// open queue, or Admin More (Needs attention section) when
+/// several queues — or none — need attention.
+class AdminNeedsAttentionBell extends StatefulWidget {
+  const AdminNeedsAttentionBell({super.key, this.counts, this.onTap});
+
+  /// Injectable for tests; defaults to the live Firestore counts.
+  final Stream<AdminNeedsAttention>? counts;
+
+  /// Injectable for tests; defaults to routing by [tapRoute].
+  final void Function(AdminNeedsAttention counts)? onTap;
+
+  @override
+  State<AdminNeedsAttentionBell> createState() =>
+      _AdminNeedsAttentionBellState();
+}
+
+class _AdminNeedsAttentionBellState extends State<AdminNeedsAttentionBell> {
+  late Stream<AdminNeedsAttention> _counts =
+      widget.counts ?? adminNeedsAttentionCounts();
+
+  @override
+  void didUpdateWidget(AdminNeedsAttentionBell old) {
+    super.didUpdateWidget(old);
+    if (widget.counts != old.counts) {
+      _counts = widget.counts ?? adminNeedsAttentionCounts();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<AdminNeedsAttention>(
+        stream: _counts,
+        builder: (context, snap) {
+          final counts = snap.data ?? const AdminNeedsAttention();
+          return IconButton(
+            tooltip: counts.total > 0
+                ? 'Needs attention (${counts.total})'
+                : 'Needs attention',
+            icon: Badge(
+              isLabelVisible: counts.total > 0,
+              label: Text(notificationBadgeLabel(counts.total)),
+              child:
+                  const Icon(Icons.notifications_outlined, color: Colors.white),
+            ),
+            onPressed: () {
+              if (widget.onTap != null) {
+                widget.onTap!(counts);
+              } else if (counts.tapRoute == '/admin/disputes') {
+                context.push(counts.tapRoute);
+              } else {
+                context.go(counts.tapRoute);
+              }
+            },
+          );
+        },
+      );
+}
+
+/// "Needs attention" section shown in Admin More (moved off the
+/// dashboard): one chip per open queue, tapping through to that
+/// queue. Counts are the same realtime stream as the bell.
+class AdminNeedsAttentionSection extends StatefulWidget {
+  const AdminNeedsAttentionSection({super.key, this.counts});
+
+  /// Injectable for tests; defaults to the live Firestore counts.
+  final Stream<AdminNeedsAttention>? counts;
+
+  @override
+  State<AdminNeedsAttentionSection> createState() =>
+      _AdminNeedsAttentionSectionState();
+}
+
+class _AdminNeedsAttentionSectionState
+    extends State<AdminNeedsAttentionSection> {
+  late Stream<AdminNeedsAttention> _counts =
+      widget.counts ?? adminNeedsAttentionCounts();
+
+  @override
+  void didUpdateWidget(AdminNeedsAttentionSection old) {
+    super.didUpdateWidget(old);
+    if (widget.counts != old.counts) {
+      _counts = widget.counts ?? adminNeedsAttentionCounts();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<AdminNeedsAttention>(
+        stream: _counts,
+        builder: (context, snap) {
+          final counts = snap.data ?? const AdminNeedsAttention();
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const AdminSectionTitle('Needs attention',
+                    icon: Icons.priority_high_rounded),
+                if (counts.total == 0)
+                  const Text('Nothing needs attention right now.',
+                      style: TextStyle(color: AppColors.textSecondary))
+                else
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    if (counts.approvals > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.how_to_reg_outlined, size: 17),
+                        label: Text('${counts.approvals} approvals waiting'),
+                        onPressed: () => context.go('/admin/approvals'),
+                      ),
+                    if (counts.payments > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.payments_outlined, size: 17),
+                        label: Text('${counts.payments} payments to review'),
+                        onPressed: () => context.go('/admin/payments'),
+                      ),
+                    if (counts.disputes > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.gavel_outlined, size: 17),
+                        label: Text('${counts.disputes} open disputes'),
+                        onPressed: () => context.push('/admin/disputes'),
+                      ),
+                    if (counts.tickets > 0)
+                      ActionChip(
+                        avatar: const Icon(Icons.confirmation_number_outlined,
+                            size: 17),
+                        label: Text('${counts.tickets} open tickets'),
+                        onPressed: () => context.go('/admin/support'),
+                      ),
+                  ]),
+              ]);
+        },
       );
 }
 

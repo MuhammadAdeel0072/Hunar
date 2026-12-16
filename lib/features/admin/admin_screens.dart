@@ -283,48 +283,6 @@ class AdminDashboardBody extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const AdminProfileHeader(),
-                      if (data.pendingApprovals +
-                              data.pendingPayments +
-                              data.openDisputes +
-                              data.openTickets >
-                          0) ...[
-                        const AdminSectionTitle('Needs attention',
-                            icon: Icons.priority_high_rounded),
-                        Wrap(spacing: 8, runSpacing: 8, children: [
-                          if (data.pendingApprovals > 0)
-                            ActionChip(
-                              avatar: const Icon(Icons.how_to_reg_outlined,
-                                  size: 17),
-                              label: Text(
-                                  '${data.pendingApprovals} approvals waiting'),
-                              onPressed: () => context.go('/admin/approvals'),
-                            ),
-                          if (data.pendingPayments > 0)
-                            ActionChip(
-                              avatar:
-                                  const Icon(Icons.payments_outlined, size: 17),
-                              label: Text(
-                                  '${data.pendingPayments} payments to review'),
-                              onPressed: () => context.go('/admin/payments'),
-                            ),
-                          if (data.openDisputes > 0)
-                            ActionChip(
-                              avatar:
-                                  const Icon(Icons.gavel_outlined, size: 17),
-                              label: Text('${data.openDisputes} open disputes'),
-                              onPressed: () => context.push('/admin/disputes'),
-                            ),
-                          if (data.openTickets > 0)
-                            ActionChip(
-                              avatar: const Icon(
-                                  Icons.confirmation_number_outlined,
-                                  size: 17),
-                              label: Text('${data.openTickets} open tickets'),
-                              onPressed: () => context.go('/admin/support'),
-                            ),
-                        ]),
-                      ],
                       AdminSectionTitle('Overview',
                           icon: Icons.grid_view_outlined,
                           trailing: onRetry == null
@@ -568,7 +526,8 @@ class _AdminDashboardState extends State<AdminDashboardScreen> {
   Widget build(BuildContext context) => AdminGate(
         module: 'dashboard',
         builder: (context) => Scaffold(
-          appBar: adminBar(context, 'Dashboard'),
+          appBar: adminBar(context, 'Dashboard',
+              actions: const [AdminNeedsAttentionBell()]),
           body: !adminBackendReady
               ? AdminBackendUnavailable(onRetry: () => setState(() => _retry++))
               : FutureBuilder<AdminDashboardData>(
@@ -1775,6 +1734,7 @@ class AdminMoreScreen extends StatelessWidget {
           appBar: adminBar(context, 'Admin modules'),
           body: ListView(padding: const EdgeInsets.all(16), children: [
             const AdminProfileHeader(),
+            const AdminNeedsAttentionSection(),
             const AdminSectionTitle('People'),
             if (adminCan('users'))
               const AdminModuleTile(
