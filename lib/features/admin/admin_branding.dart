@@ -2,12 +2,12 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/branding.dart';
+import '../../core/profile_photo.dart' show compressProfilePhoto, photoDataUri;
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
@@ -15,16 +15,19 @@ import 'admin_core.dart';
 
 /// App logo / branding module (v5.1.7 logo, v5.1.9 app name,
 /// private Admin build only, SuperAdmin). Pick any image from
-/// gallery or camera and apply it as the in-app logo for all users:
-/// the file goes to Firebase Storage `branding/logo_<timestamp>.jpg`
-/// and its URL to Firestore `appConfig/branding` (public read),
-/// which every install streams through [brandingProvider]. The app
-/// name is written to the same document (`appName`, merge) and
-/// streams to every install the same way.
+/// gallery or camera and apply it as the in-app logo for all users.
+/// Firebase Storage needs the Blaze plan, so on the free Spark
+/// pilot the image is compressed on-device to a capped (150 KB)
+/// base64 JPEG data URI and stored as `logoData` in Firestore
+/// `appConfig/branding` (public read; the legacy Storage
+/// `logoUrl` is cleared in the same write), which every install
+/// streams through [brandingProvider]. The app name is written to
+/// the same document (`appName`, merge) and streams to every
+/// install the same way.
 ///
 /// Branding is live-or-error: with no backend, or when the
-/// upload/write fails, nothing is saved anywhere and the admin
-/// sees the real error with a chance to retry. There is no
+/// compression/write fails, nothing is saved anywhere and the
+/// admin sees the real error with a chance to retry. There is no
 /// on-device fallback copy.
 
 class AdminBrandingScreen extends ConsumerStatefulWidget {
@@ -101,16 +104,30 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         return;
       }
       if (!await ensureStepUp(context) || !mounted) return;
-      final ts = DateTime.now().millisecondsSinceEpoch;
-      final ref0 = FirebaseStorage.instance.ref('branding/logo_$ts.jpg');
-      await ref0.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
-      final url = await ref0.getDownloadURL();
+      // Spark-safe logo: compress to the same capped base64 JPEG
+      // data URI profile photos use (150 KB, firestore.rules
+      // photoValueOk), never Firebase Storage (Blaze-only). An
+      // unreadable/oversized image saves nothing.
+      final jpeg = compressProfilePhoto(bytes);
+      final logoData = jpeg == null ? null : photoDataUri(jpeg);
+      if (logoData == null) {
+        if (mounted) {
+          setState(() =>
+              _error = 'That image could not be prepared as a logo. Please '
+                  'choose a different image and try again.\n'
+                  'Please try again.');
+        }
+        return;
+      }
       final user = FirebaseAuth.instance.currentUser;
       await FirebaseFirestore.instance
           .collection(kBrandingCollection)
           .doc(kBrandingDoc)
           .set({
-        'logoUrl': url,
+        'logoData': logoData,
+        // Clear any legacy Storage URL so logoData is the one
+        // live logo everywhere.
+        'logoUrl': '',
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': user?.email ?? user?.uid ?? 'admin',
       }, SetOptions(merge: true));
@@ -131,8 +148,8 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       if (mounted) {
         setState(() {
           _error = 'Could not save the logo for all users, so nothing was '
-              'saved. Check the server setup (Storage and Firestore '
-              'rules) and your connection, then try again.\n'
+              'saved. Check the server setup (Firestore rules) and '
+              'your connection, then try again.\n'
               'Please try again.';
         });
       }
@@ -179,6 +196,9 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
           .collection(kBrandingCollection)
           .doc(kBrandingDoc)
           .set({
+        // Reset clears BOTH the Spark logoData and any legacy
+        // Storage logoUrl, so the default shows for all users.
+        'logoData': '',
         'logoUrl': '',
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': user?.email ?? user?.uid ?? 'admin',

@@ -56,7 +56,7 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
       String currentPassword, String newPassword) async {
     final user = FirebaseAuth.instance.currentUser;
     final email = user?.email;
-    if (user == null || email == null) {
+    if (user == null || email == null || email.isEmpty) {
       throw FirebaseAuthException(
           code: 'user-not-found',
           message: 'Your Admin session has expired. Sign in again.');
@@ -129,6 +129,9 @@ String? validateAdminPasswordChange({
   if (strengthError != null) return strengthError;
   if (newPassword == currentPassword) {
     return 'The new password must be different from the current password.';
+  }
+  if (confirmPassword.isEmpty) {
+    return 'Confirm your new password.';
   }
   if (newPassword != confirmPassword) {
     return 'The new passwords do not match.';
@@ -331,6 +334,7 @@ class _AdminChangePasswordState
   }
 
   Future<void> _submit() async {
+    if (_busy) return; // repeat taps must not race two changes
     final validationError = validateAdminPasswordChange(
       currentPassword: _current.text,
       newPassword: _new.text,
@@ -354,8 +358,15 @@ class _AdminChangePasswordState
       _current.clear();
       _new.clear();
       _confirm.clear();
+      // Reauthentication just proved the (old) password and the
+      // account now has the new one: count it as a fresh step-up so
+      // the next sensitive action does not prompt again, and so a
+      // second change straight away works from the cleared form.
+      AdminSession.markStepUp();
+      // Inline success only: a SnackBar here would sit over the
+      // Change password button and block changing it again straight
+      // away (repeatability), duplicating the inline message.
       setState(() => _success = 'Admin password changed successfully.');
-      adminSnack(context, 'Admin password changed successfully.');
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       setState(() => _error = switch (e.code) {
@@ -364,8 +375,21 @@ class _AdminChangePasswordState
               'Current password is incorrect.',
             'requires-recent-login' =>
               'Your session has expired. Sign in again, then retry.',
-            'user-not-found' =>
+            'user-not-found' ||
+            'user-token-expired' =>
               'Your Admin session has expired. Sign in again.',
+            'too-many-requests' =>
+              'Too many attempts. Please wait a while and try again. '
+                  'Your password was not changed.',
+            'network-request-failed' =>
+              'No internet connection. Your password was not changed. '
+                  'Check your connection and try again.',
+            'weak-password' =>
+              'New password is too weak. Use 8 to 15 characters with '
+                  'letters or numbers.',
+            'user-disabled' =>
+              'This Admin account has been disabled, so the password '
+                  'was not changed.',
             _ => plainAdminAuthError(e),
           });
     } catch (e) {
@@ -391,6 +415,10 @@ class _AdminChangePasswordState
               _fieldLabel('Current password'),
               AppField(
                   controller: _current,
+                  onChanged: (_) => setState(() {
+                        _error = null;
+                        _success = null;
+                      }),
                   hint: 'Your current admin password',
                   icon: Icons.lock_outline,
                   password: true),
@@ -398,6 +426,10 @@ class _AdminChangePasswordState
               _fieldLabel('New password'),
               AppField(
                   controller: _new,
+                  onChanged: (_) => setState(() {
+                        _error = null;
+                        _success = null;
+                      }),
                   hint: '8 to 15 characters, letters, numbers, or both',
                   icon: Icons.lock_outline,
                   password: true),
@@ -405,6 +437,10 @@ class _AdminChangePasswordState
               _fieldLabel('Confirm new password'),
               AppField(
                   controller: _confirm,
+                  onChanged: (_) => setState(() {
+                        _error = null;
+                        _success = null;
+                      }),
                   hint: 'Enter the new password again',
                   icon: Icons.lock_outline,
                   password: true),

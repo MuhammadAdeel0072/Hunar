@@ -15,7 +15,8 @@ import '../../core/widgets/pull_to_refresh.dart';
 /// fails or the backend is not configured.
 
 Future<bool> _setUserStatus(
-    BuildContext context, String uid, String status, String name) async {
+    BuildContext context, String uid, String status, String name,
+    {void Function()? onConfirmed}) async {
   final suspending = status == 'suspended';
   final reason = await promptReason(context,
       title: suspending ? 'Suspend $name?' : 'Restore $name?',
@@ -23,6 +24,11 @@ Future<bool> _setUserStatus(
       required: suspending);
   if (reason == null || !context.mounted) return false;
   if (!await ensureStepUp(context) || !context.mounted) return false;
+  // Only now may the caller flip the card optimistically: flipping
+  // before the reason/step-up prompts showed the account as already
+  // suspended/restored while the Admin was still deciding (and
+  // after a cancel, until the override was rolled back).
+  onConfirmed?.call();
   return adminCall(context, 'adminSetUserStatus',
       {'uid': uid, 'status': status, 'reason': reason},
       doneMessage: suspending ? 'Account suspended.' : 'Account restored.');
@@ -103,9 +109,14 @@ class _AdminUsersState extends State<AdminUsersScreen> {
                     icon: const Icon(Icons.lock_open_outlined, size: 18),
                     label: const Text('Restore'),
                     onPressed: () async {
-                      setState(() => _statusOverride['${m['id']}'] = 'active');
                       final ok = await _setUserStatus(
-                          context, '${m['id']}', 'active', name);
+                          context, '${m['id']}', 'active', name,
+                          onConfirmed: () {
+                        if (mounted) {
+                          setState(
+                              () => _statusOverride['${m['id']}'] = 'active');
+                        }
+                      });
                       if (!ok && mounted) {
                         setState(() => _statusOverride.remove('${m['id']}'));
                       }
@@ -116,10 +127,14 @@ class _AdminUsersState extends State<AdminUsersScreen> {
                     style: TextButton.styleFrom(
                         foregroundColor: AppColors.dangerText),
                     onPressed: () async {
-                      setState(
-                          () => _statusOverride['${m['id']}'] = 'suspended');
                       final ok = await _setUserStatus(
-                          context, '${m['id']}', 'suspended', name);
+                          context, '${m['id']}', 'suspended', name,
+                          onConfirmed: () {
+                        if (mounted) {
+                          setState(() =>
+                              _statusOverride['${m['id']}'] = 'suspended');
+                        }
+                      });
                       if (!ok && mounted) {
                         setState(() => _statusOverride.remove('${m['id']}'));
                       }
@@ -220,7 +235,8 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
   ];
 
   bool _matches(Map<String, dynamic> m) {
-    if (_filter != 'all' && m['status'] != _filter) return false;
+    final status = _statusOverride['${m['id']}'] ?? m['status'];
+    if (_filter != 'all' && status != _filter) return false;
     if (_q.isEmpty) return true;
     return '${m['displayName']} ${m['mainTrade']} ${m['areaLabel']}'
         .toLowerCase()
@@ -276,9 +292,13 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
                   icon: const Icon(Icons.lock_open_outlined, size: 18),
                   label: const Text('Restore'),
                   onPressed: () async {
-                    setState(() => _statusOverride['${m['id']}'] = 'approved');
                     final ok = await _setUserStatus(
-                        context, '${m['id']}', 'active', name);
+                        context, '${m['id']}', 'active', name, onConfirmed: () {
+                      if (mounted) {
+                        setState(
+                            () => _statusOverride['${m['id']}'] = 'approved');
+                      }
+                    });
                     if (!ok && mounted) {
                       setState(() => _statusOverride.remove('${m['id']}'));
                     }
@@ -290,9 +310,14 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
                   style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger),
                   onPressed: () async {
-                    setState(() => _statusOverride['${m['id']}'] = 'suspended');
                     final ok = await _setUserStatus(
-                        context, '${m['id']}', 'suspended', name);
+                        context, '${m['id']}', 'suspended', name,
+                        onConfirmed: () {
+                      if (mounted) {
+                        setState(
+                            () => _statusOverride['${m['id']}'] = 'suspended');
+                      }
+                    });
                     if (!ok && mounted) {
                       setState(() => _statusOverride.remove('${m['id']}'));
                     }

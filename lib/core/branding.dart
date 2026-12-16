@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -6,20 +7,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'profile_photo.dart' show decodePhotoData;
 import 'theme/app_colors.dart';
 
 /// App branding: logo (v5.1.7) and in-app name (v5.1.9).
 ///
 /// The SuperAdmin can set any in-app logo and app name from the
-/// private Admin build (Admin > More > App logo / Branding). The
-/// image is uploaded to Firebase Storage
-/// (`branding/logo_<timestamp>.jpg`) and its URL, plus the app
-/// name, are written to Firestore `appConfig/branding`
-/// (`{logoUrl, appName, updatedAt, updatedBy}`, public read,
-/// SuperAdmin write). Every install streams that document, so the
-/// in-app logo and name update for all users immediately. The
-/// home-screen launcher icon and label are part of the installed
-/// package and only change with a new app release.
+/// private Admin build (Admin > More > App logo / Branding).
+/// Firebase Storage needs the Blaze plan, so on the free Spark
+/// pilot the logo travels inside Firestore itself: the picked
+/// image is compressed to a capped (150 KB) base64 JPEG data URI
+/// (`logoData`, same cap/validation as profile photos) and written
+/// with the app name to `appConfig/branding`
+/// (`{logoData, logoUrl, appName, updatedAt, updatedBy}`, public
+/// read, SuperAdmin write). `logoUrl` is the legacy Storage field:
+/// still honoured on read when no valid `logoData` is set, and
+/// cleared on every save/reset. Every install streams that
+/// document, so the in-app logo and name update for all users
+/// immediately. The home-screen launcher icon and label are part
+/// of the installed package and only change with a new app release.
 ///
 /// There is no on-device/demo branding substitution: a logo or name
 /// that cannot be written to Firestore is NOT saved locally and NOT
@@ -43,7 +49,7 @@ const String kDefaultAppName = 'Hunar';
 const int kMinAppNameLength = 2;
 const int kMaxAppNameLength = 40;
 
-/// Firestore document that carries the live logo URL and app name.
+/// Firestore document that carries the live logo and app name.
 const String kBrandingCollection = 'appConfig';
 const String kBrandingDoc = 'branding';
 
@@ -78,14 +84,25 @@ String? appNameError(String raw) => normalizeAppName(raw) == null
 /// The resolved logo and app name for the whole app.
 class BrandingConfig {
   const BrandingConfig._({
+    this.logoData,
+    this.logoBytes,
     this.logoUrl,
     this.appName = kDefaultAppName,
     this.appNameSource = BrandingNameSource.defaultName,
   });
 
-  /// Remote logo URL from `appConfig/branding`, when set.
-  final String? logoUrl;
+  /// Capped base64 JPEG data URI from `appConfig/branding`
+  /// (`logoData`), when set and valid. This is the Spark-safe logo:
+  /// no Firebase Storage involved.
+  final String? logoData;
 
+  /// [logoData] decoded once at resolution time (null when unset
+  /// or invalid), so [imageProvider] never re-decodes on rebuild.
+  final Uint8List? logoBytes;
+
+  /// Legacy remote logo URL from `appConfig/branding`, when set.
+  /// Only used when there is no valid [logoData].
+  final String? logoUrl;
 
   /// Resolved in-app name: remote `appName` > [kDefaultAppName].
   /// Never empty.
@@ -103,11 +120,18 @@ class BrandingConfig {
   /// name outside the length limits counts as "not set".
   factory BrandingConfig.resolve({
     String? remoteUrl,
+    String? remoteLogoData,
     Object? remoteAppName,
   }) {
     final url = (remoteUrl ?? '').trim();
+    // logoData wins over the legacy logoUrl; an invalid/oversized
+    // data URI counts as "not set" so a bad value can never break
+    // the logo everywhere (falls through to logoUrl, then default).
+    final bytes = decodePhotoData(remoteLogoData?.trim());
     final remoteName = normalizeAppName(remoteAppName);
     return BrandingConfig._(
+      logoData: bytes == null ? null : remoteLogoData!.trim(),
+      logoBytes: bytes,
       logoUrl: url.isEmpty ? null : url,
       appName: remoteName ?? kDefaultAppName,
       appNameSource: remoteName != null
@@ -123,6 +147,8 @@ class BrandingConfig {
       BrandingConfig.resolve(
         remoteUrl:
             data?['logoUrl'] is String ? data!['logoUrl'] as String : null,
+        remoteLogoData:
+            data?['logoData'] is String ? data!['logoData'] as String : null,
         remoteAppName: data?['appName'],
       );
 
@@ -135,7 +161,7 @@ class BrandingConfig {
         BrandingNameSource.defaultName => 'Default app name',
       };
 
-  BrandingLogoSource get source => logoUrl != null
+  BrandingLogoSource get source => (logoBytes != null || logoUrl != null)
       ? BrandingLogoSource.remote
       : BrandingLogoSource.defaultAsset;
 
@@ -148,10 +174,13 @@ class BrandingConfig {
         BrandingLogoSource.defaultAsset => 'Default app logo',
       };
 
-  ImageProvider get imageProvider => switch (source) {
-        BrandingLogoSource.remote => NetworkImage(logoUrl!),
-        BrandingLogoSource.defaultAsset => const AssetImage(kDefaultLogoAsset),
-      };
+  /// Spark `logoData` (decoded bytes) ahead of the legacy
+  /// Storage `logoUrl`, ahead of the bundled default asset.
+  ImageProvider get imageProvider => logoBytes != null
+      ? MemoryImage(logoBytes!)
+      : logoUrl != null
+          ? NetworkImage(logoUrl!)
+          : const AssetImage(kDefaultLogoAsset);
 }
 
 /// Legacy on-device branding cleanup. Branding is live-or-default
@@ -180,7 +209,6 @@ enum BrandingNameSaveOutcome {
   /// anywhere and [BrandingNameSaveResult.error] says why (when the
   /// failure came from the writer). The admin must retry.
   failed,
-
 
   /// Rejected by validation; nothing was saved anywhere.
   invalid,

@@ -372,7 +372,11 @@ class _RealProfileActions extends ConsumerWidget {
       );
 }
 
-Widget _offerCard({
+/// Offer/booking list card: price sits in the top-right corner
+/// and the status label in the opposite (bottom-left) corner, so
+/// the two never crowd each other; long names/prices ellipsize
+/// instead of overflowing.
+Widget bookingOfferCard({
   required String workerName,
   required int price,
   String? message,
@@ -391,16 +395,22 @@ Widget _offerCard({
           crossAxisAlignment:
               large ? CrossAxisAlignment.start : CrossAxisAlignment.end,
           children: [
-            Text(pkr(price), style: AppType.price),
+            Text(pkr(price),
+                style: AppType.price, maxLines: 1, softWrap: false),
             if (lowest) ...[
               const SizedBox(height: AppSpace.xs),
-              const StatusBadge(
-                  label: 'Lowest price',
-                  icon: Icons.south,
-                  tone: AppTone.success),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: const StatusBadge(
+                    label: 'Lowest price',
+                    icon: Icons.south,
+                    tone: AppTone.success),
+              ),
             ],
           ]);
       return Card(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child:
@@ -420,15 +430,20 @@ Widget _offerCard({
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Text(workerName, style: AppType.bodyStrong),
+                    Text(workerName,
+                        style: AppType.bodyStrong,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
                     if (etaMinutes != null)
                       Text('Can arrive in about $etaMinutes minutes',
-                          style: AppType.caption),
+                          style: AppType.caption,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis),
                     if (large) priceBlock,
                   ])),
               if (!large) ...[
                 const SizedBox(width: AppSpace.sm),
-                priceBlock,
+                Flexible(child: priceBlock),
               ],
             ]),
             if (message != null && message.isNotEmpty)
@@ -443,7 +458,18 @@ Widget _offerCard({
                     tone: AppTone.warning),
               ),
             const SizedBox(height: 10),
+            // Status label in the bottom-left corner, opposite the
+            // price (top-right); response/ETA text stays top-left.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: StatusBadge(
+                    label: statusLabel(status), tone: statusTone(status)),
+              ),
+            ),
             if (status == 'pending' || status == 'countered') ...[
+              const SizedBox(height: 10),
               ActionRow(children: [
                 if (onCounter != null)
                   OutlinedButton(
@@ -474,8 +500,7 @@ Widget _offerCard({
                     ]),
                   ),
                 ),
-            ] else
-              StatusBadge(label: statusLabel(status), tone: statusTone(status)),
+            ],
           ]),
         ),
       );
@@ -735,7 +760,7 @@ class _OffersState extends State<OffersScreen> {
                   }
                   final d = docs[i];
                   final o = d.data();
-                  return _offerCard(
+                  return bookingOfferCard(
                     workerName: o['workerName'] as String? ?? 'Worker',
                     price: ((o['price'] as num?) ?? 0).toInt(),
                     message: o['message'] as String?,

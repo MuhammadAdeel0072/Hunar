@@ -282,6 +282,42 @@ Future<Map<String, dynamic>> adminCallable(
 /// deploy without Blaze, so approval/fee/booking actions must not
 /// depend on them). Each mirrors its callable's gates; the rules
 /// enforce the module claim and the state transition.
+/// Decision outcomes an Admin may record on a dispute (mirrors the
+/// `disputes` update rule in firestore.rules).
+const adminDisputeOutcomes = {
+  'customer_upheld',
+  'professional_upheld',
+  'no_action',
+};
+
+/// Plain validation error for a dispute decision, or null when the
+/// decision may be recorded. The reason is required (the parties see
+/// it) and capped at the notification-body limit so the decision
+/// notice can always carry it.
+String? adminDisputeDecisionError(String outcome, String reason) {
+  if (!adminDisputeOutcomes.contains(outcome)) {
+    return 'Choose a decision outcome.';
+  }
+  final trimmed = reason.trim();
+  if (trimmed.isEmpty) return 'A decision reason is required.';
+  if (trimmed.length > 1000) {
+    return 'Decision reason must be 1000 characters or less.';
+  }
+  return null;
+}
+
+/// Audit amount (paisa) for a fee payment whose `amount` is in
+/// rupees, or null when the stored amount cannot be audited exactly
+/// (missing, non-positive, or a fraction of a paisa). The rules bind
+/// the audit amount to `amount * 100`, so guessing here would make
+/// every verify/reject fail with a bare permission error.
+int? feePaymentAuditAmountPaisa(Object? amount) {
+  if (amount is! num || amount <= 0) return null;
+  final paisa = amount * 100;
+  if (paisa != paisa.roundToDouble()) return null;
+  return paisa.toInt();
+}
+
 const adminDirectActions = {
   'approveWorker',
   'requestWorkerInfo',
@@ -292,6 +328,7 @@ const adminDirectActions = {
   'adminBookingAction',
   'adminModerateReview',
   'adminSendAnnouncement',
+  'adminDecideDispute',
 };
 
 /// Runs [fn] as a direct Firestore write. Returns a result map like
@@ -313,6 +350,15 @@ Future<Map<String, dynamic>> adminDirectAction(
     final v = data[key];
     if (v is String && v.isNotEmpty) return v;
     throw AdminCallException('invalid-argument', 'Missing $key.');
+  }
+
+  /// A reason the affected user will read: whitespace-only counts as
+  /// missing, and the stored value is trimmed.
+  String needReason([String key = 'reason']) {
+    final v = data[key];
+    if (v is String && v.trim().isNotEmpty) return v.trim();
+    throw AdminCallException(
+        'invalid-argument', 'A reason is required for this action.');
   }
 
   try {
@@ -361,6 +407,15 @@ Future<Map<String, dynamic>> adminDirectAction(
         var feeCharged = false;
         try {
           await db.runTransaction((tx) async {
+            // Re-check inside the transaction: a second Admin (or a
+            // double tap that slipped past the UI guard) must get a
+            // clear already-decided error, not a bare permission
+            // denial from the create-only audit document.
+            final current = (await tx.get(ref)).data();
+            if (current == null || !workerApprovable(current)) {
+              throw AdminCallException('failed-precondition',
+                  'Worker is no longer awaiting approval (status: ${current?['status'] ?? 'unknown'}). Refresh and try again.');
+            }
             final ledgerRef = db
                 .collection('walletTransactions')
                 .doc(registrationFeeLedgerId(workerId));
@@ -424,8 +479,22 @@ Future<Map<String, dynamic>> adminDirectAction(
           if (e.code != 'permission-denied' || !charge) rethrow;
           // Published rules do not yet allow a negative wallet /
           // registration_fee ledger type. Approve honestly without
-          // the charge and say so; never fake the ledger entry.
-          await ref.update(fields);
+          // the charge and say so; never fake the ledger entry. The
+          // approval audit document must ride in the same batch:
+          // the workers rule requires it via getAfter, so a bare
+          // worker update here could never succeed.
+          final fallback = db.batch();
+          fallback.update(ref, fields);
+          fallback
+              .set(db.collection('auditLog').doc('approveWorker_$workerId'), {
+            'action': 'approveWorker',
+            'actorId': me,
+            'workerId': workerId,
+            'amountPaisa': 0,
+            'reference': workerId,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+          await fallback.commit();
           return {
             'ok': true,
             'feeOverride': fields['feeOverride'],
@@ -452,7 +521,12 @@ Future<Map<String, dynamic>> adminDirectAction(
                 'the first top-up).',
         };
       case 'requestWorkerInfo':
-        final ref = db.collection('workers').doc(need('workerId'));
+        final workerId = need('workerId');
+        if (workerId == me) {
+          throw AdminCallException('failed-precondition',
+              'You cannot request information on your own worker profile.');
+        }
+        final ref = db.collection('workers').doc(workerId);
         final w = (await ref.get()).data();
         if (w == null) {
           throw AdminCallException('not-found', 'Worker not found.');
@@ -461,143 +535,178 @@ Future<Map<String, dynamic>> adminDirectAction(
           throw AdminCallException('failed-precondition',
               'Information can only be requested while the application is awaiting review.');
         }
-        final userDoc =
-            await db.collection('users').doc(need('workerId')).get();
+        final userDoc = await db.collection('users').doc(workerId).get();
         final missing = missingWorkerFieldsFromDocs(w, userDoc.data());
+        final givenReason = (data['reason'] as String?)?.trim();
         final detail = missing.isEmpty
-            ? (data['reason'] as String? ??
-                'Please review and update your profile information.')
+            ? (givenReason == null || givenReason.isEmpty
+                ? 'Please review and update your profile information.'
+                : givenReason)
             : 'Missing information: ${missing.join('; ')}.';
         // Reuses the published-rules reject transition (status +
         // rejectReason) so the worker sees it on their profile and
-        // can edit + resubmit; no rules change needed. A clear
-        // notification lists exactly what is missing.
-        final batch = db.batch();
-        batch.update(ref, {
-          'status': 'rejected',
-          'rejectReason': detail,
-          'updatedAt': FieldValue.serverTimestamp(),
+        // can edit + resubmit; no rules change needed. Status is
+        // re-checked in the transaction so a worker approved a
+        // moment ago is never flipped back to rejected. The
+        // notification is sent afterwards, best-effort: putting it
+        // in the same batch made the whole action fail whenever
+        // the notification rules refused it (e.g. a suspended or
+        // missing users document).
+        await db.runTransaction((tx) async {
+          final current = (await tx.get(ref)).data();
+          if (current == null ||
+              !['under_review', 'pending', 'draft']
+                  .contains(current['status'])) {
+            throw AdminCallException('failed-precondition',
+                'Worker is no longer awaiting review (status: ${current?['status'] ?? 'unknown'}). Refresh and try again.');
+          }
+          tx.update(ref, {
+            'status': 'rejected',
+            'rejectReason': detail,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
         });
-        batch.set(
-            db.collection('notifications').doc(),
-            notificationDocShape(
-              userId: need('workerId'),
-              senderId: me,
-              type: 'verification_update',
-              title: 'Profile information needed',
-              body: '$detail Open Worker Profile, add the missing '
-                  'information, then resubmit for review.',
-              createdAt: FieldValue.serverTimestamp(),
-            ));
-        await batch.commit();
+        await sendNotification(
+          userId: workerId,
+          type: 'verification_update',
+          title: 'Profile information needed',
+          body: '$detail Open Worker Profile, add the missing '
+              'information, then resubmit for review.',
+        );
         return {'ok': true, 'missing': missing};
       case 'rejectWorker':
-        if (need('workerId') == me) {
+        final workerId = need('workerId');
+        final reason = needReason();
+        if (workerId == me) {
           throw AdminCallException('failed-precondition',
               'You cannot reject your own worker profile.');
         }
-        final ref = db.collection('workers').doc(need('workerId'));
-        final w = (await ref.get()).data();
-        if (w == null) {
-          throw AdminCallException('not-found', 'Worker not found.');
-        }
-        if (!['under_review', 'pending', 'draft'].contains(w['status'])) {
-          throw AdminCallException('failed-precondition',
-              'Worker cannot be rejected from status: ${w['status'] ?? 'unknown'}.');
-        }
-        await ref.update({
-          'status': 'rejected',
-          'rejectReason': need('reason'),
-          'updatedAt': FieldValue.serverTimestamp(),
+        final ref = db.collection('workers').doc(workerId);
+        await db.runTransaction((tx) async {
+          final w = (await tx.get(ref)).data();
+          if (w == null) {
+            throw AdminCallException('not-found', 'Worker not found.');
+          }
+          if (!['under_review', 'pending', 'draft'].contains(w['status'])) {
+            throw AdminCallException('failed-precondition',
+                'Worker cannot be rejected from status: ${w['status'] ?? 'unknown'}. Refresh and try again.');
+          }
+          tx.update(ref, {
+            'status': 'rejected',
+            'rejectReason': reason,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
         });
         await sendNotification(
-          userId: need('workerId'),
+          userId: workerId,
           type: 'verification_update',
           title: 'Worker application not approved',
-          body: need('reason'),
+          body: reason,
         );
         return {'ok': true};
       case 'verifyPayment':
       case 'rejectPayment':
-        final ref = db.collection('feePayments').doc(need('paymentId'));
-        final p = (await ref.get()).data();
-        if (p == null) {
-          throw AdminCallException('not-found', 'Payment not found.');
-        }
-        if (p['status'] != 'pending') {
-          throw AdminCallException('failed-precondition',
-              'Payment already ${p['status'] ?? 'processed'}.');
-        }
-        if ('${p['workerId']}' == me) {
-          throw AdminCallException('failed-precondition',
-              'You cannot verify or reject your own fee payment.');
-        }
-        final workerRef = db.collection('workers').doc('${p['workerId']}');
-        final w = (await workerRef.get()).data();
-        if (w == null) {
-          throw AdminCallException('not-found', 'Worker not found.');
-        }
-        final batch = db.batch();
-        if (fn == 'verifyPayment') {
-          batch.update(ref, {
-            'status': 'verified',
-            'reviewerId': me,
-            'reviewedAt': FieldValue.serverTimestamp(),
-          });
-          // Rules only allow the worker fee transition from
-          // 'pending'; when the worker doc was never marked pending
-          // the payment itself still verifies (no restriction).
-          if (w['feeStatus'] == 'pending') {
-            batch.update(workerRef, {
-              'feeStatus': 'verified',
-              'status': ['draft', 'pending', 'rejected'].contains(w['status'])
-                  ? 'under_review'
-                  : w['status'],
-              'updatedAt': FieldValue.serverTimestamp(),
-            });
+        final paymentId = need('paymentId');
+        final reason = fn == 'rejectPayment' ? needReason() : null;
+        final ref = db.collection('feePayments').doc(paymentId);
+        // One transaction re-checking payment + worker, so a second
+        // Admin deciding the same payment gets a clear
+        // already-decided error instead of a bare permission denial,
+        // and the audit amount is validated before anything writes.
+        String? decidedWorkerId;
+        await db.runTransaction((tx) async {
+          final p = (await tx.get(ref)).data();
+          if (p == null) {
+            throw AdminCallException('not-found', 'Payment not found.');
           }
-        } else {
-          batch.update(ref, {
-            'status': 'rejected',
-            'reason': need('reason'),
-            'reviewerId': me,
-            'reviewedAt': FieldValue.serverTimestamp(),
-          });
-          if (w['feeStatus'] == 'pending') {
-            batch.update(workerRef, {
-              'feeStatus': 'rejected',
-              'status': w['status'],
-              'updatedAt': FieldValue.serverTimestamp(),
-            });
+          if (p['status'] != 'pending') {
+            throw AdminCallException('failed-precondition',
+                'Payment already ${p['status'] ?? 'processed'}.');
           }
-        }
-        batch.set(
-            db.collection('notifications').doc(),
-            notificationDocShape(
-              userId: '${p['workerId']}',
-              senderId: me,
-              type: 'wallet_update',
-              title: fn == 'verifyPayment'
-                  ? 'Registration fee payment verified'
-                  : 'Registration fee payment rejected',
-              body: fn == 'verifyPayment'
-                  ? 'Your fee payment has been verified.'
-                  : (data['reason'] as String? ??
-                      'Your fee payment was rejected.'),
-              createdAt: FieldValue.serverTimestamp(),
-            ));
-        batch.set(
-            db.collection('auditLog').doc(
-                '${fn == 'verifyPayment' ? 'fee_verify' : 'fee_reject'}_${need('paymentId')}'),
-            {
-              'action': fn,
-              'actorId': me,
-              'workerId': '${p['workerId']}',
-              'amountPaisa': (((p['amount'] as num?) ?? 0) * 100).toInt(),
-              'reference': need('paymentId'),
-              'createdAt': FieldValue.serverTimestamp(),
+          final workerId = p['workerId'];
+          if (workerId is! String || workerId.isEmpty) {
+            throw AdminCallException('failed-precondition',
+                'This payment has no valid worker, so it cannot be decided.');
+          }
+          if (workerId == me) {
+            throw AdminCallException('failed-precondition',
+                'You cannot verify or reject your own fee payment.');
+          }
+          final amountPaisa = feePaymentAuditAmountPaisa(p['amount']);
+          if (amountPaisa == null) {
+            throw AdminCallException('failed-precondition',
+                'This payment has no valid amount, so it cannot be decided.');
+          }
+          final workerRef = db.collection('workers').doc(workerId);
+          final w = (await tx.get(workerRef)).data();
+          if (w == null) {
+            throw AdminCallException('not-found', 'Worker not found.');
+          }
+          decidedWorkerId = workerId;
+          if (fn == 'verifyPayment') {
+            tx.update(ref, {
+              'status': 'verified',
+              'reviewerId': me,
+              'reviewedAt': FieldValue.serverTimestamp(),
             });
-        await batch.commit();
+            // Mark the fee verified in the same transaction from
+            // any not-yet-verified state: 'pending' is the existing
+            // path, and 'unpaid'/'rejected' (worker never marked
+            // pending) is bound by the rules to this very payment
+            // via feeVerifiedRef, so the worker doc can no longer
+            // stay 'unpaid' behind a verified payment.
+            if (w['feeStatus'] != 'verified') {
+              tx.update(workerRef, {
+                'feeStatus': 'verified',
+                'feeVerifiedRef': paymentId,
+                'status': ['draft', 'pending', 'rejected'].contains(w['status'])
+                    ? 'under_review'
+                    : w['status'],
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+            }
+          } else {
+            tx.update(ref, {
+              'status': 'rejected',
+              'reason': reason,
+              'reviewerId': me,
+              'reviewedAt': FieldValue.serverTimestamp(),
+            });
+            if (w['feeStatus'] == 'pending') {
+              tx.update(workerRef, {
+                'feeStatus': 'rejected',
+                'status': w['status'],
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+            }
+          }
+          // Audit in the SAME transaction (rules require it via
+          // getAfter, amount bound to the payment amount).
+          tx.set(
+              db.collection('auditLog').doc(
+                  '${fn == 'verifyPayment' ? 'fee_verify' : 'fee_reject'}_$paymentId'),
+              {
+                'action': fn,
+                'actorId': me,
+                'workerId': workerId,
+                'amountPaisa': amountPaisa,
+                'reference': paymentId,
+                'createdAt': FieldValue.serverTimestamp(),
+              });
+        });
+        // Best-effort after the decision commits: a notification the
+        // rules refuse (suspended/missing users doc) must never roll
+        // back or block the payment decision itself.
+        await sendNotification(
+          userId: decidedWorkerId ?? '',
+          type: 'wallet_update',
+          title: fn == 'verifyPayment'
+              ? 'Registration fee payment verified'
+              : 'Registration fee payment rejected',
+          body: fn == 'verifyPayment'
+              ? 'Your fee payment has been verified.'
+              : (reason ?? 'Your fee payment was rejected.'),
+        );
         return {'ok': true};
       case 'adminSetUserStatus':
         final uid = need('uid');
@@ -610,14 +719,26 @@ Future<Map<String, dynamic>> adminDirectAction(
           throw AdminCallException(
               'failed-precondition', 'You cannot suspend your own account.');
         }
-        final batch = db.batch();
-        batch.update(db.collection('users').doc(uid), {
-          'status': status,
-          'statusReason': data['reason'] as String? ?? '',
-          'statusUpdatedAt': FieldValue.serverTimestamp(),
-        });
+        if (status == 'suspended') needReason();
+        // A legacy worker may have no users document (or vice versa):
+        // updating a missing document fails the whole batch, so only
+        // documents that exist are written, and neither existing is a
+        // clear not-found instead of a bare failure.
+        final userRef = db.collection('users').doc(uid);
         final workerRef = db.collection('workers').doc(uid);
+        final userDoc = await userRef.get();
         final w = (await workerRef.get()).data();
+        if (!userDoc.exists && w == null) {
+          throw AdminCallException('not-found', 'Account not found.');
+        }
+        final batch = db.batch();
+        if (userDoc.exists) {
+          batch.update(userRef, {
+            'status': status,
+            'statusReason': (data['reason'] as String? ?? '').trim(),
+            'statusUpdatedAt': FieldValue.serverTimestamp(),
+          });
+        }
         if (w != null) {
           if (status == 'suspended' && w['status'] == 'approved') {
             batch.update(workerRef, {
@@ -823,8 +944,18 @@ Future<Map<String, dynamic>> adminDirectAction(
               .limit(500);
         }
         final snap = await q.get();
+        // Match announcementRecipients (admin_ops.dart, which the
+        // announcement screen uses): suspended AND deleted
+        // accounts are excluded — rules refuse a notification to
+        // either, and one such recipient in a batch denies the
+        // whole fan-out. (This direct action is currently unused
+        // by the UI; keep it correct anyway. It cannot call
+        // announcementRecipients without a circular import.)
         final recipients = snap.docs
-            .where((d) => d.data()['status'] != 'suspended' && d.id != me)
+            .where((d) =>
+                d.data()['status'] != 'suspended' &&
+                d.data()['status'] != 'deleted' &&
+                d.id != me)
             .map((d) => d.id)
             .toList();
         final announcementRef = db.collection('announcements').doc();
@@ -860,6 +991,71 @@ Future<Map<String, dynamic>> adminDirectAction(
           'announcementId': announcementRef.id,
           'note': 'In-app notifications sent.',
         };
+      case 'adminDecideDispute':
+        // Dispute decision logic (the queue UI is in
+        // admin_ops2.dart). Records outcome + reason + maker + time
+        // atomically with the audit and history entries the rules
+        // bind via getAfter; no refund/commission reversal is
+        // performed (owner decision). Notifications go afterwards,
+        // best-effort, so a refused notification can never roll
+        // back the decision.
+        final disputeId = need('disputeId');
+        final outcome = need('outcome');
+        final reason = (data['reason'] as String?) ?? '';
+        final validationError = adminDisputeDecisionError(outcome, reason);
+        if (validationError != null) {
+          throw AdminCallException('invalid-argument', validationError);
+        }
+        final ref = db.collection('disputes').doc(disputeId);
+        Map<String, dynamic>? decided;
+        await db.runTransaction((tx) async {
+          final d = (await tx.get(ref)).data();
+          if (d == null) {
+            throw AdminCallException('not-found', 'Dispute not found.');
+          }
+          if (me == d['workerId'] || me == d['customerId']) {
+            throw AdminCallException('failed-precondition',
+                'You cannot decide a dispute on your own booking.');
+          }
+          if (d['status'] != 'open') {
+            throw AdminCallException('failed-precondition',
+                'This dispute was already decided. Refresh and try again.');
+          }
+          decided = d;
+          tx.update(ref, {
+            'status': 'decided',
+            'decision': outcome,
+            'decisionReason': reason.trim(),
+            'decidedBy': me,
+            'decidedAt': FieldValue.serverTimestamp(),
+          });
+          tx.set(db.collection('auditLog').doc('dispute_decision_$disputeId'), {
+            'action': 'dispute_decision',
+            'actorId': me,
+            'workerId': '${d['workerId'] ?? ''}',
+            'amountPaisa': 0,
+            'reference': disputeId,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+          tx.set(ref.collection('history').doc('decision'), {
+            'action': 'decision',
+            'decision': outcome,
+            'reason': reason.trim(),
+            'actorId': me,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        });
+        for (final uid in [decided?['customerId'], decided?['workerId']]) {
+          await sendNotification(
+            userId: '${uid ?? ''}',
+            type: 'dispute_update',
+            title: 'Dispute decision recorded',
+            body: reason.trim(),
+            bookingId: '${decided?['bookingId'] ?? ''}',
+            dedupeEvent: 'decision',
+          );
+        }
+        return {'ok': true, 'decision': outcome};
       default:
         throw AdminCallException(
             'not-found', 'This action is not available in the current setup.');
@@ -1047,33 +1243,43 @@ Future<String?> promptReason(BuildContext context,
     String hint = 'Enter a reason (the user will see this)',
     bool required = true}) async {
   final c = TextEditingController();
+  String? error;
   final ok = await showDialog<bool>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: c,
-        autofocus: true,
-        maxLines: 3,
-        decoration: InputDecoration(labelText: 'Reason', hintText: hint),
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLines: 3,
+          decoration: InputDecoration(
+              labelText: 'Reason', hintText: hint, errorText: error),
+          onChanged: (_) {
+            if (error != null) setDialogState(() => error = null);
+          },
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () {
+                // Keep the dialog open with a clear error instead of
+                // closing and silently doing nothing.
+                if (required && c.text.trim().isEmpty) {
+                  setDialogState(() => error = 'A reason is required.');
+                  return;
+                }
+                Navigator.pop(dialogContext, true);
+              },
+              child: const Text('Confirm')),
+        ],
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel')),
-        FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm')),
-      ],
     ),
   );
   if (ok != true) return null;
-  final reason = c.text.trim();
-  if (required && reason.isEmpty) {
-    if (context.mounted) adminSnack(context, 'A reason is required.');
-    return null;
-  }
-  return reason;
+  return c.text.trim();
 }
 
 Future<bool> confirmAdminAction(BuildContext context,
@@ -1868,6 +2074,8 @@ class AdminStatusChip extends StatelessWidget {
       decoration:
           BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
       child: Text(statusLabel(status),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style:
               TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
     );

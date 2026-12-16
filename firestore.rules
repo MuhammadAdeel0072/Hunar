@@ -50,6 +50,14 @@ service cloud.firestore {
         : m == 'workers' ? 'approvals'
         : m == 'dashboard' ? 'analytics'
         : m == 'analytics' ? 'dashboard'
+        // Support & moderation are one menu area in the Admin app
+        // (adminCan aliases announcements<->support; reviews/reports/
+        // reported chats are shown under support), so the rules must
+        // accept the same spellings or a support sub-admin passes the
+        // menu/gate and is then refused by every query/write.
+        : m == 'announcements' ? 'support'
+        : m == 'moderation' ? 'support'
+        : m == 'reports' ? 'support'
         : m;
     }
     function hasModule(m) {
@@ -57,7 +65,12 @@ service cloud.firestore {
         && 'adminModules' in request.auth.token
         && request.auth.token.adminModules is list
         && (m in request.auth.token.adminModules
-            || moduleAlias(m) in request.auth.token.adminModules));
+            || moduleAlias(m) in request.auth.token.adminModules
+            // support is the umbrella claim for the moderation area.
+            || (m in ['support', 'moderation', 'reports']
+                && ('support' in request.auth.token.adminModules
+                    || 'moderation' in request.auth.token.adminModules
+                    || 'reports' in request.auth.token.adminModules))));
     }
     function isApprovedWorker() {
       return signedIn()
@@ -197,6 +210,49 @@ service cloud.firestore {
     function photoDataOk(d) {
       return photoValueOk(d.get('photoData', ''));
     }
+    // Registration-fee verification binding: a worker whose
+    // feeStatus is 'unpaid'/'rejected' (never marked 'pending')
+    // may move to 'verified' ONLY in the same transaction that
+    // (a) verifies their pending feePayments/{ref} (payments
+    // admin, audit bound), or (b) approves their pending bank
+    // top-up walletFundingRequests/{ref} whose credit actually
+    // covers the negative fee balance (wallet + ledger + audit
+    // bound, exactly as the wallet rules require). Rules cannot
+    // query a collection, so the client names the payment in
+    // workers/{uid}.feeVerifiedRef; without that same-transaction
+    // proof a payments admin cannot mark an unpaid/rejected fee
+    // verified out of thin air. The 'pending' -> 'verified' path
+    // keeps its existing rule (the worker submitted proof first).
+    function feeVerifiedBound(uid, ref) {
+      return ref is string && ref.size() >= 1 && ref.size() <= 200
+        && ((exists(/databases/$(db)/documents/feePayments/$(ref))
+              && get(/databases/$(db)/documents/feePayments/$(ref)).data.get('workerId', '') == uid
+              && get(/databases/$(db)/documents/feePayments/$(ref)).data.get('status', '') == 'pending'
+              && get(/databases/$(db)/documents/feePayments/$(ref)).data.get('amount', 0) is number
+              && get(/databases/$(db)/documents/feePayments/$(ref)).data.get('amount', 0) > 0
+              && getAfter(/databases/$(db)/documents/feePayments/$(ref)).data.get('status', '') == 'verified'
+              && getAfter(/databases/$(db)/documents/feePayments/$(ref)).data.get('reviewerId', '') == request.auth.uid
+              && auditAfterOk('fee_verify_' + ref, 'verifyPayment', uid,
+                   get(/databases/$(db)/documents/feePayments/$(ref)).data.amount * 100, ref))
+            || (exists(/databases/$(db)/documents/walletFundingRequests/$(ref))
+              && get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('workerId', '') == uid
+              && get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('status', '') == 'pending'
+              && get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('method', '') == 'bank_transfer'
+              && get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('amountPaisa', 0) is int
+              && get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('amountPaisa', 0) > 0
+              && walletBeforeAvail(uid) < 0
+              && walletBeforeAvail(uid)
+                   + get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.amountPaisa >= 0
+              && getAfter(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('status', '') == 'approved'
+              && getAfter(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('reviewerId', '') == request.auth.uid
+              && walletAfterOk(uid, 'bank_topup', ref,
+                   get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.amountPaisa, 0)
+              && ledgerAfterOk(ref + '_credit', 'bank_topup', uid,
+                   get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.amountPaisa,
+                   get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.get('reference', ''))
+              && auditAfterOk('wallet_topup_' + ref, 'wallet_topup_approve', uid,
+                   get(/databases/$(db)/documents/walletFundingRequests/$(ref)).data.amountPaisa, ref)));
+    }
     // Phase 3 multi-category profile (FR-PROF-002 / FR-CAT-004):
     // `categories` is optional while drafting (legacy documents
     // carry only `mainTrade`), but when present it must be a list
@@ -334,7 +390,8 @@ service cloud.firestore {
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'ratingSum',
                       'lastReviewId', 'lastReviewBookingId', 'verifiedId',
                       'feeStatus', 'feeRequired', 'approvedAt', 'rejectReason', 'createdAt',
-                      'feeOverride', 'feeStatusAtApproval', 'approvedBy'])
+                      'feeOverride', 'feeStatusAtApproval', 'approvedBy',
+                      'feeVerifiedRef'])
         && (request.resource.data.get('available', false) == false
             || resource.data.status == 'approved');
       // The only status moves a worker may make themselves: submit a
@@ -350,7 +407,8 @@ service cloud.firestore {
         && workerCategoriesOk(request.resource.data)
         && unchanged(['ratingAvg', 'reviewCount', 'ratingSum',
                       'lastReviewId', 'lastReviewBookingId', 'verifiedId',
-                      'feeStatus', 'feeRequired', 'approvedAt', 'createdAt'])
+                      'feeStatus', 'feeRequired', 'approvedAt', 'createdAt',
+                      'feeVerifiedRef'])
         && ((resource.data.status in ['draft', 'rejected']
               && request.resource.data.status == 'under_review'
               && contactVerified()
@@ -366,7 +424,8 @@ service cloud.firestore {
         && workerCategoriesOk(request.resource.data)
         && unchanged(['status', 'ratingAvg', 'reviewCount', 'ratingSum',
                       'lastReviewId', 'lastReviewBookingId', 'verifiedId',
-                      'feeRequired', 'approvedAt', 'rejectReason', 'createdAt'])
+                      'feeRequired', 'approvedAt', 'rejectReason', 'createdAt',
+                      'feeVerifiedRef'])
         && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
         && request.resource.data.get('feeStatus', '') == 'pending';
       // Admin approval without Cloud Functions (Spark plan: Functions
@@ -400,19 +459,31 @@ service cloud.firestore {
       // Admin fee verification (payments module): feeStatus moves,
       // and a verified fee queues a draft/rejected profile for
       // approval review — never demoting an approved worker. This
-      // mirrors verifyPayment/rejectPayment exactly.
+      // mirrors verifyPayment/rejectPayment exactly. From
+      // 'pending' the worker submitted proof first (existing
+      // path); from 'unpaid'/'rejected' the move to 'verified' is
+      // allowed only bound to the same-transaction verified fee
+      // payment / fee-covering wallet credit named in
+      // feeVerifiedRef (feeVerifiedBound above), so it can never
+      // be marked verified without the money actually landing.
       allow update: if hasModule('payments')
         && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['feeStatus', 'status', 'updatedAt'])
+             .hasOnly(['feeStatus', 'status', 'updatedAt', 'feeVerifiedRef'])
         && ((request.resource.data.get('feeStatus', '') == 'verified'
-              && resource.data.get('feeStatus', '') == 'pending'
+              && (resource.data.get('feeStatus', '') == 'pending'
+                  || (resource.data.get('feeStatus', 'unpaid')
+                        in ['unpaid', 'rejected']
+                      && feeVerifiedBound(uid,
+                           request.resource.data.get('feeVerifiedRef', ''))))
               && (request.resource.data.status == resource.data.status
                   || (resource.data.status in ['draft', 'pending', 'rejected']
                       && request.resource.data.status == 'under_review')))
             || (request.resource.data.get('feeStatus', '') == 'rejected'
               && resource.data.get('feeStatus', '') == 'pending'
-              && request.resource.data.status == resource.data.status));
+              && request.resource.data.status == resource.data.status
+              && !request.resource.data.diff(resource.data).affectedKeys()
+                   .hasAny(['feeVerifiedRef'])));
       // Admin suspend/reactivate a worker (approvals module): an
       // approved worker leaves public search at once; reactivating
       // restores approval but not availability (worker switches it
@@ -539,19 +610,24 @@ service cloud.firestore {
       allow delete: if false;
     }
     // App branding (v5.1.7 logo, v5.1.9 app name):
-    // appConfig/branding {logoUrl, appName, updatedAt, updatedBy}.
-    // The logo URL and app name are public (welcome/login show them
-    // signed-out, and the image itself is a public Storage file), so
-    // reads are open. Only the SuperAdmin claim may change them —
-    // the same gate as the Admin > App logo / Branding screen. Reset
-    // writes logoUrl == '' / appName == '' (never a delete), so the
-    // doc shape stays validated on every write. A non-empty appName
-    // must be 2-40 characters, matching the app-side validation.
+    // appConfig/branding {logoData, logoUrl, appName, updatedAt,
+    // updatedBy}. The logo and app name are public (welcome/login
+    // show them signed-out), so reads are open. Only the SuperAdmin
+    // claim may change them — the same gate as the Admin > App
+    // logo / Branding screen. Storage needs Blaze, so on Spark the
+    // logo is `logoData`: a capped base64 JPEG data URI validated
+    // exactly like a profile photo (photoValueOk, 150 KB cap);
+    // `logoUrl` is the legacy Storage field, cleared on save/reset.
+    // Reset writes logoData == '' / logoUrl == '' / appName == ''
+    // (never a delete), so the doc shape stays validated on every
+    // write. A non-empty appName must be 2-40 characters, matching
+    // the app-side validation.
     match /appConfig/branding {
       allow read: if true;
       allow create, update: if isSuper()
         && request.resource.data.keys()
-             .hasOnly(['logoUrl', 'appName', 'updatedAt', 'updatedBy'])
+             .hasOnly(['logoData', 'logoUrl', 'appName', 'updatedAt', 'updatedBy'])
+        && photoValueOk(request.resource.data.get('logoData', ''))
         && request.resource.data.get('logoUrl', '') is string
         && request.resource.data.get('logoUrl', '').size() <= 2048
         && request.resource.data.get('appName', '') is string
@@ -1463,6 +1539,15 @@ service cloud.firestore {
                       == resource.data.get('lastMessage', '')
                     || request.resource.data.get('lastMessage', '')
                          == 'This message was deleted')));
+      // Support admin may clear ONLY the reported flag after review,
+      // so a handled chat leaves the reported-chats queue. Without
+      // this the flag was one-way for everyone and the queue could
+      // never be emptied. No other chat field is admin-writable.
+      allow update: if hasModule('support')
+        && resource.data.get('reported', false) == true
+        && request.resource.data.get('reported', true) == false
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['reported']);
       allow delete: if false;
       match /messages/{mid} {
         function parentChat() {
@@ -1806,7 +1891,15 @@ service cloud.firestore {
             && request.time
                  >= nReq().createdAt + duration.value(15, 'm'));
       }
-      allow create: if contactVerified()
+      // An admin claim is stronger proof than a verified e-mail: the
+      // SuperAdmin account is provisioned in the Firebase console,
+      // where e-mail starts unverified, and requiring contactVerified()
+      // here denied every announcement fan-out (the announcement doc
+      // itself only needs the module) with a bare permission-denied.
+      // typeBindingOk() still gates admin types by module and
+      // participant types by a real relationship, so this grants an
+      // admin nothing beyond those bindings.
+      allow create: if (contactVerified() || isAdmin())
         && (notSuspended() || isAdmin())
         && request.resource.data.keys().hasOnly([
              'userId', 'senderId', 'type', 'title', 'body', 'requestId',

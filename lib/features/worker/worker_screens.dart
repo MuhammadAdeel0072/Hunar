@@ -1758,6 +1758,59 @@ class _MetaLine extends StatelessWidget {
         );
 }
 
+/// Worker My jobs / Order history list card: price in the
+/// top-right corner and the status badge in the opposite
+/// (bottom-left) corner, matching the customer booking cards;
+/// long category/customer text ellipsizes instead of overflowing.
+Widget workerJobCard({
+  required Map<String, dynamic> booking,
+  required String dateLabel,
+  required VoidCallback onTap,
+}) =>
+    Card(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpace.lg),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.receipt_long_outlined,
+                  size: 20, color: AppColors.primary),
+              const SizedBox(width: AppSpace.sm),
+              Expanded(
+                  child: Text(booking['category'] as String? ?? 'Job',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.bodyStrong)),
+              const SizedBox(width: AppSpace.sm),
+              Flexible(
+                  child: Text(pkr((booking['agreedPrice'] as num?) ?? 0),
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.right,
+                      style: AppType.price)),
+            ]),
+            const SizedBox(height: AppSpace.sm),
+            _MetaLine(Icons.person_outline,
+                '${booking['customerName'] ?? 'Customer'}'),
+            _MetaLine(Icons.schedule_outlined, dateLabel),
+            _MetaLine(Icons.place_outlined, '${booking['areaLabel'] ?? ''}'),
+            const SizedBox(height: AppSpace.sm),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: StatusBadge(
+                    label: statusLabel(booking['status']),
+                    tone: statusTone(booking['status'])),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+
 /// SCR-116/117 My jobs (bookings where I am the worker).
 /// Order history = finished jobs only.
 bool isHistoryStatus(Object? status) => const {
@@ -1880,46 +1933,10 @@ class _WorkerJobsState extends State<WorkerJobsScreen> {
                             : when(b['scheduledAt']).isNotEmpty
                                 ? when(b['scheduledAt'])
                                 : when(b['createdAt']);
-                        return Card(
-                          child: InkWell(
-                            onTap: () => context.push('/booking/${docs[i].id}'),
-                            child: Padding(
-                              padding: const EdgeInsets.all(AppSpace.lg),
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Icon(
-                                              Icons.receipt_long_outlined,
-                                              size: 20,
-                                              color: AppColors.primary),
-                                          const SizedBox(width: AppSpace.sm),
-                                          Expanded(
-                                              child: Text(
-                                                  b['category'] as String? ??
-                                                      'Job',
-                                                  style: AppType.bodyStrong)),
-                                          Text(
-                                              pkr((b['agreedPrice'] as num?) ??
-                                                  0),
-                                              style: AppType.price),
-                                        ]),
-                                    const SizedBox(height: AppSpace.sm),
-                                    StatusBadge(
-                                        label: statusLabel(b['status']),
-                                        tone: statusTone(b['status'])),
-                                    const SizedBox(height: AppSpace.sm),
-                                    _MetaLine(Icons.person_outline,
-                                        '${b['customerName'] ?? 'Customer'}'),
-                                    _MetaLine(Icons.schedule_outlined, date),
-                                    _MetaLine(Icons.place_outlined,
-                                        '${b['areaLabel'] ?? ''}'),
-                                  ]),
-                            ),
-                          ),
+                        return workerJobCard(
+                          booking: b,
+                          dateLabel: date,
+                          onTap: () => context.push('/booking/${docs[i].id}'),
                         );
                       },
                     ));
