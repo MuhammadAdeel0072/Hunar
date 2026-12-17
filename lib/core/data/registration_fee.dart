@@ -15,8 +15,15 @@ String registrationFeeLedgerId(String workerId) => 'regfee_$workerId';
 /// Fee in paisa from settings/fees.registrationFee (PKR, default
 /// 500, matching the existing fee settings screen).
 int registrationFeePaisa(Map<String, dynamic>? settings) {
-  final raw = (settings?['registrationFee'] as num?) ?? 500;
-  final pkr = raw.toInt();
+  // Tolerate a legacy float/string setting instead of throwing a
+  // cast error that surfaces as a bare payment failure.
+  final raw = settings?['registrationFee'];
+  final num value = raw is num
+      ? raw
+      : raw is String
+          ? (num.tryParse(raw.trim()) ?? 500)
+          : 500;
+  final pkr = value.toInt();
   return (pkr < 0 ? 0 : pkr) * 100;
 }
 

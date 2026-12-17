@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'journey_logic.dart' show notificationDocShape;
 import 'registration_fee.dart';
@@ -15,20 +16,26 @@ class RegistrationFeePaymentResult {
 }
 
 /// Deducts the one-time registration fee directly from the worker's
-/// existing wallet balance (Rs.3000 -> Rs.2500 for a Rs.500 fee),
-/// marks the fee Paid and writes the worker's own notification in
-/// the same transaction. No top-up request and no Admin approval or
+/// existing wallet balance (Rs.3000 -> Rs.2500 for a Rs.500 fee) and
+/// marks the fee Paid. No top-up request and no Admin approval or
 /// Admin notification: the balance was already Admin-approved when
-/// it was topped up. Deterministic ledger/notification ids make a
-/// double deduction impossible.
+/// it was topped up. Deterministic ledger id makes a double
+/// deduction impossible.
+///
+/// The worker's own notification is written AFTER the money
+/// transaction commits, best-effort: its `registration_fee_paid`
+/// type needs the newest published rules, and bundling it into the
+/// money transaction made the whole payment fail with
+/// permission-denied whenever those rules were not published yet
+/// (the wallet/ledger/Paid bindings predate the notification type).
 Future<RegistrationFeePaymentResult> payRegistrationFeeThroughWallet(
     FirebaseFirestore db, String uid) async {
-  return db.runTransaction<RegistrationFeePaymentResult>((tx) async {
+  final result =
+      await db.runTransaction<RegistrationFeePaymentResult>((tx) async {
     final workerRef = db.collection('workers').doc(uid);
     final walletRef = db.collection('wallets').doc(uid);
     final ledgerRef =
         db.collection('walletTransactions').doc(registrationFeeLedgerId(uid));
-    final notifRef = db.collection('notifications').doc('regfee_paid_$uid');
     final worker = (await tx.get(workerRef)).data() ?? {};
     final wallet = await tx.get(walletRef);
     final settings =
@@ -77,21 +84,51 @@ Future<RegistrationFeePaymentResult> payRegistrationFeeThroughWallet(
       'feePaidAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     });
-    tx.set(
-        notifRef,
-        notificationDocShape(
+    return RegistrationFeePaymentResult('paid',
+        feePaisa: feePaisa, balanceAfterPaisa: after);
+  });
+  if (result.paid) {
+    // Best-effort only: a missing notification (e.g. the newest
+    // rules are not published yet) must never undo or fail a fee
+    // that has already been deducted and marked Paid.
+    try {
+      final notifRef = db.collection('notifications').doc('regfee_paid_$uid');
+      if (!(await notifRef.get()).exists) {
+        await notifRef.set(notificationDocShape(
           userId: uid,
           senderId: uid,
           type: 'registration_fee_paid',
           title: 'Registration fee paid',
           body:
-              'Rs. ${feePaisa ~/ 100} registration fee was deducted from your wallet. '
-              'Your wallet balance is now Rs. ${(after / 100).toStringAsFixed(2)}.',
+              'Rs. ${result.feePaisa ~/ 100} registration fee was deducted from your wallet. '
+              'Your wallet balance is now Rs. ${((result.balanceAfterPaisa ?? 0) / 100).toStringAsFixed(2)}.',
           createdAt: FieldValue.serverTimestamp(),
         ));
-    return RegistrationFeePaymentResult('paid',
-        feePaisa: feePaisa, balanceAfterPaisa: after);
-  });
+      }
+    } catch (e) {
+      debugPrint('registration fee notification skipped: $e');
+    }
+  }
+  return result;
+}
+
+/// Clear worker-facing reason when paying throws, instead of a
+/// bare "try again" that hides a rules/publish problem.
+String registrationFeePaymentErrorMessage(Object e) {
+  if (e is FirebaseException) {
+    debugPrint('registration fee payment failed: ${e.code} ${e.message ?? ''}');
+    return switch (e.code) {
+      'permission-denied' =>
+        'Payment was blocked by server rules. Publish the latest Firestore rules, then try again.',
+      'unavailable' ||
+      'deadline-exceeded' =>
+        'Network problem. Check your connection and try again.',
+      'unauthenticated' => 'Session expired. Log in again, then pay.',
+      _ => 'Could not pay registration fee (${e.code}). Try again.',
+    };
+  }
+  debugPrint('registration fee payment failed: $e');
+  return 'Could not pay registration fee. Try again.';
 }
 
 /// Worker-facing message for a payment result.

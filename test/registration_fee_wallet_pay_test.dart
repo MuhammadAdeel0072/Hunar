@@ -47,6 +47,16 @@ void main() {
     expect(service, contains('runTransaction'));
     expect(service, contains('registration_fee_paid'));
     expect(service, contains('regfee_paid_'));
+    // Notification is best-effort AFTER the money transaction: bundling
+    // it in denied the whole payment when the newest rules (with the
+    // registration_fee_paid type) were not published yet.
+    expect(service, isNot(contains('tx.set(\n        notifRef')));
+    expect(service, contains('notification skipped'));
+    expect(service, contains('registrationFeePaymentErrorMessage'));
+    expect(service, contains('Publish the latest Firestore rules'));
+    expect(registrationFeePaisa({'registrationFee': 500.0}), 50000);
+    expect(registrationFeePaisa({'registrationFee': '500'}), 50000);
+    expect(registrationFeePaisa(null), 50000);
     expect(wallet, contains('payRegistrationFeeThroughWallet'));
     final worker =
         File('lib/features/worker/worker_screens.dart').readAsStringSync();

@@ -122,9 +122,12 @@ service cloud.firestore {
     }
     // Registration fee from settings/fees (PKR, default 500).
     function feeSettingPaisa() {
-      return (exists(/databases/$(db)/documents/settings/fees)
+      // int() so a legacy float setting (500.0) still yields an int
+      // paisa amount; a float here made feeSettingOk() false and
+      // denied every wallet fee payment.
+      return int((exists(/databases/$(db)/documents/settings/fees)
         ? get(/databases/$(db)/documents/settings/fees).data.get('registrationFee', 500)
-        : 500) * 100;
+        : 500) * 100);
     }
     function feeSettingOk() {
       return feeSettingPaisa() is int
