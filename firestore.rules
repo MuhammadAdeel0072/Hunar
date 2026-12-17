@@ -122,25 +122,32 @@ service cloud.firestore {
     }
     // Registration fee from settings/fees (PKR, default 500).
     function feeSettingPaisa() {
-      // int() so a legacy float setting (500.0) still yields an int
-      // paisa amount; a float here made feeSettingOk() false and
-      // denied every wallet fee payment.
-      return int((exists(/databases/$(db)/documents/settings/fees)
-        ? get(/databases/$(db)/documents/settings/fees).data.get('registrationFee', 500)
-        : 500) * 100);
+      // Type-safe: a legacy float (500.0) or string ('500') setting
+      // must never error here -- an erroring feeSettingPaisa()
+      // denied every wallet fee payment with permission-denied.
+      // Non-number values fall back to the Rs.500 default, matching
+      // registrationFeePaisa() in the client.
+      return exists(/databases/$(db)/documents/settings/fees)
+          && get(/databases/$(db)/documents/settings/fees).data.get('registrationFee', 500) is number
+        ? int(get(/databases/$(db)/documents/settings/fees).data.get('registrationFee', 500) * 100)
+        : 50000;
     }
     function feeSettingOk() {
-      return feeSettingPaisa() is int
-        && feeSettingPaisa() > 0 && feeSettingPaisa() <= 10000000;
+      return feeSettingPaisa() > 0 && feeSettingPaisa() <= 10000000;
     }
     function walletBeforeAvail(uid) {
+      // int() so a legacy float balance truncates exactly like the
+      // client's WalletBalances.from().toInt(); a raw float here
+      // made the exact-delta binding mismatch and deny the write.
       return exists(/databases/$(db)/documents/wallets/$(uid))
-        ? get(/databases/$(db)/documents/wallets/$(uid)).data.get('availablePaisa', 0)
+          && get(/databases/$(db)/documents/wallets/$(uid)).data.get('availablePaisa', 0) is number
+        ? int(get(/databases/$(db)/documents/wallets/$(uid)).data.get('availablePaisa', 0))
         : 0;
     }
     function walletBeforeReserved(uid) {
       return exists(/databases/$(db)/documents/wallets/$(uid))
-        ? get(/databases/$(db)/documents/wallets/$(uid)).data.get('reservedPaisa', 0)
+          && get(/databases/$(db)/documents/wallets/$(uid)).data.get('reservedPaisa', 0) is number
+        ? int(get(/databases/$(db)/documents/wallets/$(uid)).data.get('reservedPaisa', 0))
         : 0;
     }
     // The wallet document after this write must be exactly the
@@ -449,16 +456,20 @@ service cloud.firestore {
         && request.resource.data.get('feeVerifiedRef', '') == 'wallet'
         && request.resource.data.get('feePaidAt', null) == request.time
         && request.resource.data.get('updatedAt', null) == request.time
-        && feeSettingOk()
-        && ((walletBeforeAvail(uid) >= feeSettingPaisa()
+        && ((existsAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid))
+              && getAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.get('amountPaisa', 0) > 0
+              && walletBeforeAvail(uid)
+                   >= getAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.amountPaisa
               && walletAfterOk(uid, 'registration_fee', 'registration_fee',
-                   -feeSettingPaisa(), 0)
+                   -getAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.amountPaisa, 0)
               && ledgerAfterOk('regfee_' + uid, 'registration_fee', uid,
-                   feeSettingPaisa(), 'registration_fee'))
+                   getAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.amountPaisa,
+                   'registration_fee'))
+            // Legacy already-charged: the deterministic ledger can
+            // only exist via a bound charge, so existence + a
+            // restored non-negative balance is proof enough; a
+            // legacy ledger shape must not trap the worker unpaid.
             || (exists(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid))
-              && get(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.get('workerId', '') == uid
-              && get(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.get('type', '') == 'registration_fee'
-              && get(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.get('amountPaisa', 0) > 0
               && walletBeforeAvail(uid) >= 0));
       // Admin approval without Cloud Functions (Spark plan: Functions
       // cannot deploy, so approval must not depend on them). Same
@@ -2106,10 +2117,14 @@ service cloud.firestore {
           && request.resource.data.keys().size() <= 10;
       }
       function availBefore() {
-        return resource == null ? 0 : resource.data.get('availablePaisa', 0);
+        return resource == null
+            || !(resource.data.get('availablePaisa', 0) is number)
+          ? 0 : int(resource.data.get('availablePaisa', 0));
       }
       function reservedBefore() {
-        return resource == null ? 0 : resource.data.get('reservedPaisa', 0);
+        return resource == null
+            || !(resource.data.get('reservedPaisa', 0) is number)
+          ? 0 : int(resource.data.get('reservedPaisa', 0));
       }
       // Commission reserve on worker acceptance (-Rs.250 floor).
       allow create, update: if walletShapeOk()
@@ -2226,16 +2241,15 @@ service cloud.firestore {
         && id == request.auth.uid && contactVerified() && notSuspended()
         && request.resource.data.get('lastOp', '') == 'registration_fee'
         && request.resource.data.get('lastOpRef', '') == 'registration_fee'
-        && feeSettingOk()
-        && availBefore() >= feeSettingPaisa()
+        && availBefore() > request.resource.data.availablePaisa
         && get(/databases/$(db)/documents/workers/$(id)).data.get('feeRequired', true) != false
         && get(/databases/$(db)/documents/workers/$(id)).data.get('feeStatus', 'unpaid') != 'verified'
         && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('feeStatus', '') == 'verified'
         && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('feeVerifiedRef', '') == 'wallet'
-        && request.resource.data.availablePaisa == availBefore() - feeSettingPaisa()
         && request.resource.data.reservedPaisa == reservedBefore()
         && ledgerAfterOk('regfee_' + id, 'registration_fee', id,
-             feeSettingPaisa(), 'registration_fee');
+             availBefore() - request.resource.data.availablePaisa,
+             'registration_fee');
       allow delete: if false;
     }
     match /walletTransactions/{id} {
@@ -2402,7 +2416,7 @@ service cloud.firestore {
         && feeSettingOk()
         && request.resource.data.amountPaisa == feeSettingPaisa()
         && walletBeforeAvail(request.resource.data.workerId)
-             >= feeSettingPaisa()
+             >= request.resource.data.amountPaisa
         && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeRequired', true) != false
         && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeStatus', 'unpaid') != 'verified'
         && getAfter(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeStatus', '') == 'verified'
