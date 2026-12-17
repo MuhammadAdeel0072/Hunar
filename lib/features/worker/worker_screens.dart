@@ -254,11 +254,18 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                                     tone:
                                         statusTone(m['feeStatus'] ?? 'unpaid')),
                               ]),
-                          if (status == 'approved' && fee.needsOverride) ...[
+                          if (fee.needsOverride) ...[
                             const SizedBox(height: AppSpace.sm),
-                            Text(
-                                'Approved before fee verification — the fee is still ${fee.label.toLowerCase()}.',
-                                style: AppType.caption),
+                            Row(children: [
+                              Expanded(
+                                  child: Text(
+                                      'Registration fee is ${fee.label.toLowerCase()}. Pay it through your wallet when ready.',
+                                      style: AppType.caption)),
+                              TextButton(
+                                  onPressed: () =>
+                                      context.push('/worker/wallet'),
+                                  child: const Text('Pay through wallet')),
+                            ]),
                           ],
                           const SizedBox(height: AppSpace.lg),
                           Card(
@@ -1236,7 +1243,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         Text(
             _feeStatus == 'verified'
                 ? 'Paid. One-time only.'
-                : 'One-time only, paid through your wallet.',
+                : 'Status: Unpaid. One-time only, paid through your wallet.',
             style:
                 const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
         if (_feeStatus != 'verified') ...[
