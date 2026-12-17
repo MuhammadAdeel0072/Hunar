@@ -366,13 +366,14 @@ class _HomeHeader extends StatelessWidget {
 
 /// Service shortcuts: four per row on phones, more on wide screens, and
 /// taller cells when the device text size is larger.
-class _HomeCategories extends StatelessWidget {
+class _HomeCategories extends ConsumerWidget {
   const _HomeCategories({required this.names, required this.onSelected});
   final List<String> names;
   final ValueChanged<String> onSelected;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final icons = ref.watch(categoryIconsProvider).valueOrNull ?? const {};
     final scaler = MediaQuery.textScalerOf(context);
     final labelHeight = scaler.scale(12) * 1.25 * 2;
     return GridView.builder(
@@ -398,7 +399,9 @@ class _HomeCategories extends StatelessWidget {
                 height: 52,
                 decoration: BoxDecoration(
                     color: AppColors.tint, borderRadius: AppRadius.lgAll),
-                child: Icon(categoryIcon(names[i]), color: AppColors.primary),
+                child: Icon(
+                    categoryIconFor(names[i], icons[names[i].toLowerCase()]),
+                    color: AppColors.primary),
               ),
               const SizedBox(height: 6),
               Text(names[i],

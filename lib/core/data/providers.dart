@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import '../location/free_map.dart';
 import '../models/models.dart';
+import 'category_icons.dart';
 import 'request_options.dart';
 import 'support_contact.dart';
 
@@ -346,6 +347,30 @@ final categorySubOptionsProvider =
       out[name] = data.containsKey('subOptions')
           ? sanitizeSubOptions(data['subOptions'])
           : null;
+    }
+    return out;
+  });
+});
+
+/// Live Admin-chosen category icons (name lower-cased -> stored icon
+/// key). Empty/missing means keyword fallback via [categoryIconFor].
+final categoryIconsProvider = StreamProvider<Map<String, String>>((ref) {
+  if (!firebaseReady) return Stream.value(const {});
+  return FirebaseFirestore.instance
+      .collection('categories')
+      .where('active', isEqualTo: true)
+      .limit(200)
+      .snapshots()
+      .map((s) {
+    final out = <String, String>{};
+    for (final d in s.docs) {
+      final data = d.data();
+      final name = ((data['name'] as String?) ?? '').trim().toLowerCase();
+      final icon = data['icon'];
+      if (name.isEmpty || out.containsKey(name)) continue;
+      if (icon is String && isValidCategoryIconKey(icon) && icon.isNotEmpty) {
+        out[name] = icon;
+      }
     }
     return out;
   });

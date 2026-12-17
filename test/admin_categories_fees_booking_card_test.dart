@@ -3,8 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hunar_near_me/core/data/worker_report.dart'
-    show buildSimplePdf;
+import 'package:hunar_near_me/core/data/worker_report.dart' show buildSimplePdf;
 import 'package:hunar_near_me/features/admin/admin_screens.dart';
 import 'package:hunar_near_me/features/journey/journey_screens.dart'
     show bookingOfferCard;
@@ -27,9 +26,7 @@ void main() {
               isNew: false,
               initialName: 'Plumber',
               initialPricing: 'negotiable',
-              initialOptions: [
-                for (var i = 1; i <= 20; i++) 'Option text $i'
-              ],
+              initialOptions: [for (var i = 1; i <= 20; i++) 'Option text $i'],
             ),
           ),
         ),
@@ -40,24 +37,18 @@ void main() {
       final save = find.widgetWithText(FilledButton, 'Save');
       expect(save, findsOneWidget);
       expect(tester.getRect(save).bottom, lessThanOrEqualTo(740 - 300 + 1));
-      // Last option is reachable by scrolling and editable.
-      final lastField = find.widgetWithText(TextField, 'Option text 20');
-      await tester.scrollUntilVisible(lastField, 120,
-          scrollable: find.byType(Scrollable).first);
-      await tester.pumpAndSettle();
-      await tester.tap(lastField);
-      await tester.enterText(lastField, 'Bathroom fitting');
-      await tester.pumpAndSettle();
-      expect(find.text('Bathroom fitting'), findsOneWidget);
+      // Options are chips, not 20 fields: exactly one option input.
+      expect(find.byType(InputChip), findsNWidgets(20));
+      expect(find.text('Option text 20'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Add an option'), findsOneWidget);
       expect(tester.takeException(), isNull);
       // Cap: Add option disabled at 20.
-      final add = tester.widget<TextButton>(
-          find.widgetWithText(TextButton, 'Add option (max 20)'));
+      final add = tester.widget<OutlinedButton>(
+          find.widgetWithText(OutlinedButton, 'Add option (max 20)'));
       expect(add.onPressed, isNull);
     });
 
-    testWidgets('reorder keeps each option text with its row',
-        (tester) async {
+    testWidgets('chips plus single add field appends option', (tester) async {
       tester.view.physicalSize = const Size(360, 740);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -72,11 +63,16 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Move down').first);
+      // Chips removable; single field + Add button appends a chip.
+      expect(find.byType(InputChip), findsNWidgets(3));
+      final field = find.widgetWithText(TextField, 'Add an option');
+      await tester.scrollUntilVisible(field, 120,
+          scrollable: find.byType(Scrollable).first);
+      await tester.enterText(field, 'Bathroom fitting');
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Add option'));
       await tester.pumpAndSettle();
-      final leakY = tester.getTopLeft(find.text('Leak repair')).dy;
-      final tapY = tester.getTopLeft(find.text('Tap fitting')).dy;
-      expect(tapY, lessThan(leakY));
+      expect(find.byType(InputChip), findsNWidgets(4));
+      expect(find.text('Bathroom fitting'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -87,7 +83,8 @@ void main() {
       expect(src, contains('viewInsets.bottom'));
       expect(src, contains('Scrollable.ensureVisible'));
       expect(src, contains('ScrollViewKeyboardDismissBehavior.manual'));
-      expect(src, contains('ObjectKey(_options[i])'));
+      expect(src, contains('InputChip'));
+      expect(src, contains("'Add an option'"));
     });
   });
 
@@ -147,8 +144,7 @@ void main() {
         home: Scaffold(body: AdminCollectedFeesBody(rows: [])),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('No collected registration fees yet.'),
-          findsOneWidget);
+      expect(find.text('No collected registration fees yet.'), findsOneWidget);
     });
 
     test('dashboard fees card opens history, not pending queue', () {

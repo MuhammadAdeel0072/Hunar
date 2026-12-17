@@ -2146,6 +2146,7 @@ class AllCategoriesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final categories = ref.watch(categoriesProvider);
+    final icons = ref.watch(categoryIconsProvider).valueOrNull ?? const {};
     return Scaffold(
       appBar: AppBar(
           leading: const AppBackButton(fallback: '/home'),
@@ -2184,8 +2185,11 @@ class AllCategoriesScreen extends ConsumerWidget {
                             child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(categoryIcon(name),
-                                      size: 32, color: AppColors.primary),
+                                  Icon(
+                                      categoryIconFor(
+                                          name, icons[name.toLowerCase()]),
+                                      size: 32,
+                                      color: AppColors.primary),
                                   const SizedBox(height: AppSpace.sm),
                                   Flexible(
                                     child: Text(name,

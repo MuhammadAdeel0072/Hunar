@@ -568,6 +568,8 @@ service cloud.firestore {
         && (!('subOptions' in request.resource.data)
             || (request.resource.data.subOptions is list
                 && request.resource.data.subOptions.size() <= 20))
+        && (!('icon' in request.resource.data)
+            || request.resource.data.icon in ['', 'electric', 'plumbing', 'paint', 'ac', 'car', 'carpenter', 'cleaning', 'tailor', 'cook', 'garden', 'mason', 'welder', 'tile', 'roof', 'pest', 'laundry', 'moving', 'salon', 'cctv', 'solar', 'battery', 'water', 'window', 'lock', 'appliance', 'tools', 'home', 'security'])
         && request.resource.data.keys().size() <= 12;
       allow delete: if false; // soft-disable via active=false (FR-SENS-03)
     }

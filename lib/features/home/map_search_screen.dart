@@ -474,7 +474,13 @@ class _MapSearchState extends ConsumerState<MapSearchScreen> {
                           in (ref.watch(categoriesProvider).valueOrNull ??
                                   const <String>[])
                               .take(12))
-                        (name, categoryIcon(name)),
+                        (
+                          name,
+                          categoryIconFor(
+                              name,
+                              (ref.watch(categoryIconsProvider).valueOrNull ??
+                                  const {})[name.toLowerCase()])
+                        ),
                       ('More', Icons.more_horiz),
                     ])
                       Padding(

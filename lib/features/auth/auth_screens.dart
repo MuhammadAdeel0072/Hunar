@@ -14,6 +14,7 @@ import '../../core/data/providers.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/install_banner.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/app_config.dart';
 import '../../core/build_flags.dart';
@@ -35,6 +36,9 @@ class WelcomeScreen extends StatelessWidget {
         body: SafeArea(
           child: SingleChildScrollView(
             child: Column(children: [
+              // Dismissible Install message (web only, cross to hide).
+              // Not a button below Admin login.
+              const InstallBanner(),
               Container(
                 margin: const EdgeInsets.all(16),
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
@@ -180,8 +184,13 @@ class _ChooseServiceState extends ConsumerState<ChooseServiceScreen> {
                 Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Stack(children: [
                 category.asset.isEmpty
-                    ? Icon(categoryIcon(category.name),
-                        size: 60, color: AppColors.primary)
+                    ? Icon(
+                        categoryIconFor(
+                            category.name,
+                            (ref.watch(categoryIconsProvider).valueOrNull ??
+                                const {})[category.name.toLowerCase()]),
+                        size: 60,
+                        color: AppColors.primary)
                     : Image.asset(category.asset, width: 60, height: 60),
                 if (selected)
                   const Positioned(
@@ -356,8 +365,8 @@ class _SignupState extends State<SignupScreen> {
   Future<void> _next(WidgetRef ref) async {
     if (!_form.currentState!.validate()) return;
     if (_worker && _trades.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Choose at least one profession.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Choose at least one profession.')));
       return;
     }
     setState(() => _loading = true);
@@ -395,7 +404,8 @@ class _SignupState extends State<SignupScreen> {
                   email: data.email,
                   errorCode: e.message,
                   next: _dest,
-                  signupData: data, fromAuth: true));
+                  signupData: data,
+                  fromAuth: true));
           return;
         }
         if (e.code == 'email-already-in-use') {
@@ -609,9 +619,8 @@ class _SignupState extends State<SignupScreen> {
                         // Live admin-managed list; pick one or more
                         // (first pick is the main profession).
                         ProfessionPicker(
-                          options:
-                              ref.watch(categoriesProvider).valueOrNull ??
-                                  const <String>[],
+                          options: ref.watch(categoriesProvider).valueOrNull ??
+                              const <String>[],
                           selected: _trades,
                           onChanged: (v) => setState(() => _trades = v),
                         ),
@@ -793,7 +802,11 @@ class _OtpState extends ConsumerState<OtpScreen> {
 /// existing account with the same e-mail.
 class LoginArgs {
   const LoginArgs(
-      {this.email = '', this.addRole, this.phone, this.trade, this.trades = const []});
+      {this.email = '',
+      this.addRole,
+      this.phone,
+      this.trade,
+      this.trades = const []});
   final String email;
   final String? addRole; // customer | worker
   final String? phone;

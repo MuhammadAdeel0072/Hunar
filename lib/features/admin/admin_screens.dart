@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/data/category_icons.dart';
 import '../../core/data/request_options.dart';
 import '../../core/data/worker_report.dart' show buildSimplePdf;
 import '../../core/download/download.dart' show saveExportFile;
@@ -1460,15 +1461,13 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
 
 // ------------------------------------------------------------ categories
 
-/// Category editor sheet (name, pricing mode, "What do you need?"
-/// options). A scrollable bottom sheet instead of an AlertDialog:
-/// the old dialog had no viewInsets padding, so with many options
-/// the keyboard covered the field being edited, and its unkeyed
-/// option fields lost focus/state when rows moved. Here the sheet
-/// pads by the keyboard inset, keeps Cancel/Save pinned above the
-/// keyboard, scrolls the focused field into view, and keys every
-/// option row to its controller. Pops with
-/// (name, pricingMode, subOptions), or null when cancelled.
+/// Category editor sheet: name, pricing mode, runtime icon picker and
+/// "What do you need?" options. Professional single-field options UI:
+/// ONE input + an "Add option" (+) button below it; added options show
+/// as removable chips — never a stack of option fields. Scrollable
+/// bottom sheet, keyboard-inset padded, Cancel/Save pinned above the
+/// keyboard. Pops with (name, pricingMode, subOptions, iconKey),
+/// iconKey '' = automatic keyword icon; null when cancelled.
 class AdminCategoryEditorSheet extends StatefulWidget {
   const AdminCategoryEditorSheet({
     super.key,
@@ -1476,11 +1475,13 @@ class AdminCategoryEditorSheet extends StatefulWidget {
     required this.initialName,
     required this.initialPricing,
     required this.initialOptions,
+    this.initialIcon = '',
   });
   final bool isNew;
   final String initialName;
   final String initialPricing;
   final List<String> initialOptions;
+  final String initialIcon;
 
   @override
   State<AdminCategoryEditorSheet> createState() =>
@@ -1490,14 +1491,13 @@ class AdminCategoryEditorSheet extends StatefulWidget {
 class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
   late final TextEditingController _name =
       TextEditingController(text: widget.initialName);
+  final _newOption = TextEditingController();
   late String _pricing = widget.initialPricing;
-  late final List<TextEditingController> _options = [
-    for (final o in widget.initialOptions) TextEditingController(text: o)
-  ];
+  late String _icon =
+      isValidCategoryIconKey(widget.initialIcon) ? widget.initialIcon : '';
+  late final List<String> _options = [...widget.initialOptions];
   final _nameFocus = FocusNode();
-  late final List<FocusNode> _optionFocus = [
-    for (var i = 0; i < widget.initialOptions.length; i++) FocusNode()
-  ];
+  final _optionFocus = FocusNode();
   final _scroll = ScrollController();
   String? _error;
 
@@ -1505,27 +1505,19 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
   void initState() {
     super.initState();
     _nameFocus.addListener(() => _reveal(_nameFocus));
-    for (final node in _optionFocus) {
-      node.addListener(() => _reveal(node));
-    }
+    _optionFocus.addListener(() => _reveal(_optionFocus));
   }
 
   @override
   void dispose() {
     _name.dispose();
+    _newOption.dispose();
     _nameFocus.dispose();
-    for (final c in _options) {
-      c.dispose();
-    }
-    for (final n in _optionFocus) {
-      n.dispose();
-    }
+    _optionFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  /// Keep the focused field visible above the keyboard: reveal now
-  /// and again once the keyboard animation has settled.
   void _reveal(FocusNode node) {
     if (!node.hasFocus) return;
     void show() {
@@ -1543,43 +1535,26 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
   }
 
   void _addOption() {
-    if (_options.length >= 20) return;
-    final node = FocusNode();
+    final value = _newOption.text.trim();
+    if (_options.length >= 20) {
+      setState(() => _error = 'Maximum 20 options.');
+      return;
+    }
+    if (value.length < 2) {
+      setState(() => _error = 'Type an option of at least 2 characters.');
+      _optionFocus.requestFocus();
+      return;
+    }
+    if (_options.any((o) => o.toLowerCase() == value.toLowerCase())) {
+      setState(() => _error = 'This option is already added.');
+      return;
+    }
     setState(() {
-      _options.add(TextEditingController());
-      _optionFocus.add(node);
+      _options.add(value);
+      _newOption.clear();
       _error = null;
     });
-    node.addListener(() => _reveal(node));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) node.requestFocus();
-    });
-  }
-
-  void _removeOption(int i) {
-    final ctrl = _options[i];
-    final node = _optionFocus[i];
-    setState(() {
-      _options.removeAt(i);
-      _optionFocus.removeAt(i);
-      _error = null;
-    });
-    // Dispose after the row leaves the tree, not during the build.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ctrl.dispose();
-      node.dispose();
-    });
-  }
-
-  void _moveOption(int i, int delta) {
-    final j = i + delta;
-    if (j < 0 || j >= _options.length) return;
-    setState(() {
-      final ctrl = _options.removeAt(i);
-      _options.insert(j, ctrl);
-      final node = _optionFocus.removeAt(i);
-      _optionFocus.insert(j, node);
-    });
+    _optionFocus.requestFocus();
   }
 
   void _save() {
@@ -1588,67 +1563,58 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
       _nameFocus.requestFocus();
       return;
     }
-    final raw = _options.map((c) => c.text.trim()).toList();
-    if (raw.any((v) => v.isNotEmpty && v.length < 2)) {
-      setState(() => _error = 'Each option must be at least 2 characters.');
-      return;
+    // Unsaved text in the single field counts as an option too, so
+    // Admin never loses a typed option by tapping Save directly.
+    final pending = _newOption.text.trim();
+    final all = [..._options];
+    if (pending.length >= 2 &&
+        !all.any((o) => o.toLowerCase() == pending.toLowerCase()) &&
+        all.length < 20) {
+      all.add(pending);
     }
     Navigator.pop(context, (
       _name.text.trim(),
       _pricing,
-      sanitizeSubOptions(raw),
+      sanitizeSubOptions(all),
+      _icon,
     ));
   }
 
-  Widget _optionRow(int i) {
-    Widget iconBtn(IconData icon, String tip, VoidCallback? onPressed) =>
-        IconButton(
-          icon: Icon(icon, size: 18),
-          tooltip: tip,
-          visualDensity: VisualDensity.compact,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-          onPressed: onPressed,
-        );
-    return Padding(
-      // Keyed to the controller so focus/text survive reorder/remove.
-      key: ObjectKey(_options[i]),
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(children: [
-        SizedBox(
-            width: 24,
-            child: Text('${i + 1}.',
-                style: const TextStyle(color: AppColors.textSecondary))),
-        Expanded(
-          child: TextField(
-            controller: _options[i],
-            focusNode: _optionFocus[i],
-            maxLength: 60,
-            textInputAction: i == _options.length - 1
-                ? TextInputAction.done
-                : TextInputAction.next,
-            onSubmitted: (_) {
-              if (i + 1 < _optionFocus.length) {
-                _optionFocus[i + 1].requestFocus();
-              } else {
-                _optionFocus[i].unfocus();
-              }
-            },
-            decoration: InputDecoration(
-              labelText: 'Option ${i + 1}',
-              counterText: '',
-              isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            ),
+  Widget _iconTile(String key, String label, IconData icon) {
+    final selected = _icon == key;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label icon',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => setState(() => _icon = key),
+        child: Container(
+          width: 64,
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.tint : Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+                color: selected ? AppColors.primary : AppColors.border,
+                width: selected ? 2 : 1),
           ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon,
+                size: 24,
+                color: selected
+                    ? AppColors.primaryPressed
+                    : AppColors.textSecondary),
+            const SizedBox(height: 4),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+          ]),
         ),
-        iconBtn(Icons.arrow_upward, 'Move up',
-            i == 0 ? null : () => _moveOption(i, -1)),
-        iconBtn(Icons.arrow_downward, 'Move down',
-            i == _options.length - 1 ? null : () => _moveOption(i, 1)),
-        iconBtn(Icons.delete_outline, 'Remove option', () => _removeOption(i)),
-      ]),
+      ),
     );
   }
 
@@ -1657,8 +1623,6 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
     final mq = MediaQuery.of(context);
     final keyboard = mq.viewInsets.bottom;
     return AnimatedPadding(
-      // Keyboard inset: the whole sheet (incl. pinned actions) sits
-      // above the keyboard instead of behind it.
       padding: EdgeInsets.only(bottom: keyboard),
       duration: const Duration(milliseconds: 120),
       curve: Curves.easeOut,
@@ -1694,8 +1658,6 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
           Flexible(
             child: SingleChildScrollView(
               controller: _scroll,
-              // Manual dismiss only: scrolling/tapping the list must
-              // not hide the keyboard mid-edit.
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Column(
@@ -1724,6 +1686,19 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
                           setState(() => _pricing = v ?? _pricing),
                     ),
                     const SizedBox(height: 16),
+                    const Text('Category icon',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    const Text(
+                        'Shown to customers and workers. Auto picks by name.',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary)),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      _iconTile('', 'Auto', Icons.auto_awesome_outlined),
+                      for (final c in categoryIconChoices)
+                        _iconTile(c.key, c.label, c.icon),
+                    ]),
+                    const SizedBox(height: 16),
                     const Text('What do you need? options',
                         style: TextStyle(fontWeight: FontWeight.w700)),
                     const Text(
@@ -1731,20 +1706,50 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
                         style: TextStyle(
                             fontSize: 12, color: AppColors.textSecondary)),
                     const SizedBox(height: 8),
-                    for (var i = 0; i < _options.length; i++) _optionRow(i),
+                    if (_options.isNotEmpty) ...[
+                      Wrap(spacing: 8, runSpacing: 8, children: [
+                        for (var i = 0; i < _options.length; i++)
+                          InputChip(
+                            label: Text(_options[i]),
+                            deleteIcon: const Icon(Icons.close, size: 16),
+                            onDeleted: () => setState(() {
+                              _options.removeAt(i);
+                              _error = null;
+                            }),
+                          ),
+                      ]),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: _newOption,
+                      focusNode: _optionFocus,
+                      maxLength: 60,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _addOption(),
+                      decoration: const InputDecoration(
+                        labelText: 'Add an option',
+                        hintText: 'e.g. Door / lock fitting',
+                        counterText: '',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.add),
+                        label: Text(_options.length >= 20
+                            ? 'Add option (max 20)'
+                            : 'Add option'),
+                        onPressed: _options.length >= 20 ? null : _addOption,
+                      ),
+                    ),
                     if (_error != null)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.only(top: 8),
                         child: Text(_error!,
                             style: const TextStyle(color: Colors.red)),
                       ),
-                    TextButton.icon(
-                      icon: const Icon(Icons.add),
-                      label: Text(_options.length >= 20
-                          ? 'Add option (max 20)'
-                          : 'Add option'),
-                      onPressed: _options.length >= 20 ? null : _addOption,
-                    ),
                   ]),
             ),
           ),
@@ -1796,7 +1801,8 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
         : existing.containsKey('subOptions')
             ? sanitizeSubOptions(existing['subOptions'])
             : requestOptionsForCategory(adminStr(existing, 'name'));
-    final result = await showModalBottomSheet<(String, String, List<String>)>(
+    final result =
+        await showModalBottomSheet<(String, String, List<String>, String)>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -1807,10 +1813,11 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
         initialName: adminStr(existing, 'name'),
         initialPricing: pricing,
         initialOptions: initialOptions,
+        initialIcon: adminStr(existing, 'icon'),
       ),
     );
     if (result == null || !mounted) return;
-    final (name, pricingMode, subOptions) = result;
+    final (name, pricingMode, subOptions, icon) = result;
     if (!adminBackendReady) {
       adminSnack(context,
           'Admin backend is not configured, so the category was not saved.');
@@ -1825,6 +1832,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
           'active': true,
           'pricingMode': pricingMode,
           'subOptions': subOptions,
+          'icon': icon,
           'sortOrder': 999,
           'createdAt': FieldValue.serverTimestamp(),
         });
@@ -1833,6 +1841,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
           'name': name,
           'pricingMode': pricingMode,
           'subOptions': subOptions,
+          'icon': icon,
         });
       }
       await auditAdmin('category_change');
@@ -1915,6 +1924,13 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(children: [
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, right: 4),
+                  child: Icon(
+                      categoryIconFor(adminStr(visible[i], 'name'),
+                          adminStr(visible[i], 'icon')),
+                      color: AppColors.primary),
+                ),
                 Column(mainAxisSize: MainAxisSize.min, children: [
                   IconButton(
                       icon: const Icon(Icons.arrow_upward, size: 18),
