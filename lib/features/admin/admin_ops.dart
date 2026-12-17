@@ -322,18 +322,30 @@ Widget adminBookingCard({
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
                 fontSize: 12.5, color: AppColors.textSecondary)),
+        const SizedBox(height: 12),
+        const Divider(height: 1),
         const SizedBox(height: 10),
+        // Footer bar: status pinned left, Details pill pinned right.
         Row(children: [
           Flexible(child: AdminStatusChip(status)),
           const SizedBox(width: 8),
           const Spacer(),
-          TextButton(
-              style: actionStyle(last: true),
-              onPressed: onDetails,
-              child: const Text('Details')),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999)),
+              textStyle:
+                  const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            ),
+            onPressed: onDetails,
+            child: const Text('Details'),
+          ),
         ]),
         if (hasExtraActions) ...[
-          const SizedBox(height: 2),
+          const SizedBox(height: 4),
           SizedBox(
               width: double.infinity,
               child: Wrap(alignment: WrapAlignment.end, children: [
