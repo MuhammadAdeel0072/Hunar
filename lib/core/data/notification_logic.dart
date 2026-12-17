@@ -9,8 +9,11 @@ const notificationCategories = ['offers', 'chat', 'bookings'];
 /// (mandatory-category policy OD-NOTIF-02 still pending, so only
 /// the three existing user toggles are enforced).
 String? notificationCategory(String type) => switch (type) {
-      'new_offer' || 'offer_countered' || 'offer_accepted' ||
-      'offer_declined' || 'offer_withdrawn' =>
+      'new_offer' ||
+      'offer_countered' ||
+      'offer_accepted' ||
+      'offer_declined' ||
+      'offer_withdrawn' =>
         'offers',
       'chat_message' => 'chat',
       'booking_update' || 'new_request' => 'bookings',
@@ -47,6 +50,10 @@ int unreadNotificationCount(
 /// ownership themselves, so forged ids land on denied/empty views.
 String notificationDeepLink(Map<String, dynamic> n) {
   final type = n['type'] as String? ?? '';
+  if (type == 'announcement') {
+    final id = n['announcementId'] as String? ?? '';
+    return '/announcement/${id.isEmpty ? 'detail' : id}';
+  }
   if (type == 'new_request') return '/worker/requests';
   // Worker-facing offer updates belong in My bids; the request
   // offers screen lists every worker's offers for the customer.
@@ -63,7 +70,11 @@ String notificationDeepLink(Map<String, dynamic> n) {
   }
   if (type == 'support_update') return '/support';
   if (type == 'wallet_update') return '/worker/wallet';
-  return '/notifications';
+  // No subject screen (verification/dispute without a booking,
+  // unknown types): open the notification detail page. Returning
+  // '/notifications' here pushed a duplicate notifications page,
+  // so Back needed repeated clicks.
+  return '/notification-detail';
 }
 
 /// Stable device-token document id (FNV-1a hash; token itself is
@@ -114,4 +125,11 @@ bool shouldShowNotificationBanner({
     'verification_update',
     'announcement',
   }.contains(notification['type']);
+}
+
+/// True when tapping should open the detail page (title + full
+/// content) instead of a subject screen.
+bool notificationOpensDetail(Map<String, dynamic> n) {
+  final route = notificationDeepLink(n);
+  return route.startsWith('/announcement/') || route == '/notification-detail';
 }

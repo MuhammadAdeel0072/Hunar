@@ -52,6 +52,8 @@ const _protectedPrefixes = [
   '/worker',
   '/booking/',
   '/notifications',
+  '/announcement/',
+  '/notification-detail',
   '/request/',
 ];
 
@@ -270,6 +272,19 @@ List<RouteBase> _baseRoutes() => [
       GoRoute(
           path: '/notifications',
           builder: (_, __) => const NotificationsScreen()),
+      GoRoute(
+          path: '/announcement/:id',
+          builder: (_, s) => NotificationDetailScreen(
+              announcementId: s.pathParameters['id'],
+              extra: s.extra is Map
+                  ? Map<String, dynamic>.from(s.extra as Map)
+                  : null)),
+      GoRoute(
+          path: '/notification-detail',
+          builder: (_, s) => NotificationDetailScreen(
+              extra: s.extra is Map
+                  ? Map<String, dynamic>.from(s.extra as Map)
+                  : null)),
       GoRoute(
           path: '/worker-profile/:id',
           builder: (_, s) =>

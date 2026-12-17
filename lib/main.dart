@@ -51,7 +51,11 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
           .timeout(const Duration(seconds: 15));
       await activateAppCheck();
       AppConfig.firebaseReady = true;
-      FcmService.instance.onOpen = (route, _) => appRouter.push(route);
+      FcmService.instance.onOpen = (route, m) => appRouter.push(route, extra: {
+            'title': m.data['title'] ?? m.notification?.title,
+            'body': m.data['body'] ?? m.notification?.body,
+            'type': m.data['type'],
+          });
       await FcmService.instance.init();
       // The splash already read the on-device branding; re-read it
       // now so the live logo/app name stream starts.
@@ -102,7 +106,7 @@ class HunarApp extends ConsumerWidget {
         routerConfig: appRouter,
         builder: (context, child) => PresenceHost(
           child: NotificationBannerHost(
-            onOpen: (route) => appRouter.push(route),
+            onOpen: (route, extra) => appRouter.push(route, extra: extra),
             child: WideScreenFrame(child: child ?? const SizedBox.shrink()),
           ),
         ),
