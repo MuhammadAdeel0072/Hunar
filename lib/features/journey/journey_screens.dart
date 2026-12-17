@@ -1,13 +1,15 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
 import '../../core/data/category_icons.dart';
 import '../../core/data/booking_logic.dart';
 import '../../core/data/dispute_logic.dart';
-import '../../core/data/journey_logic.dart' show bookingDocShape, statusLabel;
+import '../../core/data/journey_logic.dart'
+    show bookingAddressOf, bookingAddressVisible, bookingDocShape, statusLabel;
 import '../../core/data/notification_logic.dart';
 import '../../core/data/notifications.dart';
 import '../profile/local_profile.dart';
@@ -1152,6 +1154,8 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     VoidCallback? onDispute,
     Map<String, String> details = const {},
     bool busy = false,
+    String address = '',
+    String landmark = '',
   }) {
     const fmt = _dateTimeLabel;
 
@@ -1290,6 +1294,34 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 infoRow(Icons.info_outline, 'Status', statusLabel(status)),
             ]),
           )),
+          if (address.isNotEmpty) ...[
+            const SizedBox(height: AppSpace.md),
+            Card(
+                child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(children: [
+                Expanded(
+                    child: infoRow(
+                        Icons.place_outlined,
+                        isCustomer ? 'Service address' : 'Customer address',
+                        landmark.isEmpty
+                            ? address
+                            : '$address\nLandmark: $landmark')),
+                IconButton(
+                  key: const Key('copy-address'),
+                  tooltip: 'Copy address',
+                  icon: const Icon(Icons.content_copy_outlined),
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(
+                        text: landmark.isEmpty
+                            ? address
+                            : '$address (Landmark: $landmark)'));
+                    if (mounted) _snack(context, 'Address copied.');
+                  },
+                ),
+              ]),
+            )),
+          ],
           const SizedBox(height: 18),
           if (awaitingWorker) ...[
             ActionRow(children: [
@@ -1518,128 +1550,147 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                   DateTime? ts(Object? v) => v is Timestamp ? v.toDate() : null;
                   _scheduledAt = ts(m['scheduledAt']);
                   _completedAt = ts(m['completedAt']);
-                  return _bookingBody(
-                    category: m['category'] as String? ?? 'Booking',
-                    workerName: m['workerName'] as String? ?? 'Worker',
-                    price: ((m['agreedPrice'] as num?) ?? 0).toInt(),
-                    status: status,
-                    isCustomer: isCustomer,
-                    setStatus: (st) => _setStatus(st),
-                    busy: _busy,
-                    scheduledAt: _scheduledAt,
-                    proposedScheduledAt: ts(m['proposedScheduledAt']),
-                    proposedByMe: m['proposedBy'] == _uid,
-                    completedAt: _completedAt,
-                    details: {
-                      'Order ID': widget.bookingId,
-                      'Service': '${m['category'] ?? '-'}',
-                      'Customer': '${m['customerName'] ?? 'Customer'}',
-                      'Professional': '${m['workerName'] ?? 'Worker'}',
-                      'Status': statusLabel(status),
-                      'Agreed price': pkr(((m['agreedPrice'] as num?) ?? 0)),
-                      if (m['commissionPaisa'] != null)
-                        'Commission':
-                            'Rs. ${(((m['commissionPaisa'] as num) / 100)).toStringAsFixed(2)}',
-                      if (m['description'] != null &&
-                          '${m['description']}'.isNotEmpty)
-                        'Description': '${m['description']}',
-                      if (m['areaLabel'] != null) 'Area': '${m['areaLabel']}',
-                      if (m['address'] != null && '${m['address']}'.isNotEmpty)
-                        'Address': '${m['address']}',
-                      if (_scheduledAt != null)
-                        'Scheduled': _dateTimeLabel(_scheduledAt!),
-                      if (ts(m['createdAt']) != null)
-                        'Booked on': _dateTimeLabel(ts(m['createdAt'])!),
-                      if (_completedAt != null)
-                        'Completed': _dateTimeLabel(_completedAt!),
-                      if (ts(m['cancelledAt']) != null)
-                        'Cancelled': _dateTimeLabel(ts(m['cancelledAt'])!),
-                    },
-                    onProposeReschedule: _proposeReschedule,
-                    onAcceptReschedule: () => _updateBooking({
-                      'scheduledAt': m['proposedScheduledAt'],
-                      'proposedScheduledAt': null,
-                      'proposedBy': null,
-                    }, 'Schedule updated.'),
-                    onRejectReschedule: () => _updateBooking({
-                      'proposedScheduledAt': null,
-                      'proposedBy': null,
-                    }, 'Original schedule kept.'),
-                    onDispute: () async {
-                      final ctrl = TextEditingController();
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (_) => AlertDialog(
-                          title: const Text('Raise dispute'),
-                          content: TextField(
-                              controller: ctrl,
-                              decoration:
-                                  const InputDecoration(labelText: 'Reason')),
-                          actions: [
-                            TextButton(
-                                onPressed: () => Navigator.pop(context, false),
-                                child: const Text('Cancel')),
-                            FilledButton(
-                                onPressed: () => Navigator.pop(context, true),
-                                child: const Text('Submit dispute')),
-                          ],
-                        ),
-                      );
-                      if (ok == true && validDisputeReason(ctrl.text)) {
-                        try {
-                          final batch = _db.batch();
-                          batch.update(
-                              _db.collection('bookings').doc(widget.bookingId),
-                              {
-                                'status': 'disputed',
-                                // Freeze: deducted commission stays
-                                // deducted; no wallet move is
-                                // possible from disputed in rules.
-                                'commissionState': 'deducted_frozen',
-                                'disputedAt': FieldValue.serverTimestamp(),
-                                'disputeReason': ctrl.text.trim(),
-                                'statusUpdatedAt': FieldValue.serverTimestamp(),
-                              });
-                          batch.set(
-                              _db
-                                  .collection('disputes')
-                                  .doc(disputeDocId(widget.bookingId)),
-                              {
-                                'bookingId': widget.bookingId,
-                                'customerId': _uid,
-                                'workerId': m['workerId'],
-                                'reason': ctrl.text.trim(),
-                                'status': 'open',
-                                'commissionState': 'deducted_frozen',
-                                'createdAt': FieldValue.serverTimestamp(),
-                              });
-                          await batch.commit();
-                          await sendNotification(
-                            userId: '${m['workerId'] ?? ''}',
-                            type: 'booking_update',
-                            title: 'Dispute raised on your booking',
-                            body: _category,
-                            bookingId: widget.bookingId,
-                            dedupeEvent: 'disputed',
-                          );
-                          if (mounted)
-                            _snack(
-                                context, 'Dispute submitted for admin review.');
-                        } catch (e) {
-                          logLoadError('dispute', e);
-                          if (mounted)
-                            _snack(context,
-                                'Could not submit dispute (window may have closed).');
+                  Widget render(Map<String, dynamic>? req) {
+                    final addr = bookingAddressVisible(status)
+                        ? bookingAddressOf(booking: m, request: req)
+                        : (address: '', area: '', landmark: '');
+                    return _bookingBody(
+                      address: addr.address,
+                      landmark: addr.landmark,
+                      category: m['category'] as String? ?? 'Booking',
+                      workerName: m['workerName'] as String? ?? 'Worker',
+                      price: ((m['agreedPrice'] as num?) ?? 0).toInt(),
+                      status: status,
+                      isCustomer: isCustomer,
+                      setStatus: (st) => _setStatus(st),
+                      busy: _busy,
+                      scheduledAt: _scheduledAt,
+                      proposedScheduledAt: ts(m['proposedScheduledAt']),
+                      proposedByMe: m['proposedBy'] == _uid,
+                      completedAt: _completedAt,
+                      details: {
+                        'Order ID': widget.bookingId,
+                        'Service': '${m['category'] ?? '-'}',
+                        'Customer': '${m['customerName'] ?? 'Customer'}',
+                        'Professional': '${m['workerName'] ?? 'Worker'}',
+                        'Status': statusLabel(status),
+                        'Agreed price': pkr(((m['agreedPrice'] as num?) ?? 0)),
+                        if (m['commissionPaisa'] != null)
+                          'Commission':
+                              'Rs. ${(((m['commissionPaisa'] as num) / 100)).toStringAsFixed(2)}',
+                        if (m['description'] != null &&
+                            '${m['description']}'.isNotEmpty)
+                          'Description': '${m['description']}',
+                        if (_scheduledAt != null)
+                          'Scheduled': _dateTimeLabel(_scheduledAt!),
+                        if (ts(m['createdAt']) != null)
+                          'Booked on': _dateTimeLabel(ts(m['createdAt'])!),
+                        if (_completedAt != null)
+                          'Completed': _dateTimeLabel(_completedAt!),
+                        if (ts(m['cancelledAt']) != null)
+                          'Cancelled': _dateTimeLabel(ts(m['cancelledAt'])!),
+                      },
+                      onProposeReschedule: _proposeReschedule,
+                      onAcceptReschedule: () => _updateBooking({
+                        'scheduledAt': m['proposedScheduledAt'],
+                        'proposedScheduledAt': null,
+                        'proposedBy': null,
+                      }, 'Schedule updated.'),
+                      onRejectReschedule: () => _updateBooking({
+                        'proposedScheduledAt': null,
+                        'proposedBy': null,
+                      }, 'Original schedule kept.'),
+                      onDispute: () async {
+                        final ctrl = TextEditingController();
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (_) => AlertDialog(
+                            title: const Text('Raise dispute'),
+                            content: TextField(
+                                controller: ctrl,
+                                decoration:
+                                    const InputDecoration(labelText: 'Reason')),
+                            actions: [
+                              TextButton(
+                                  onPressed: () =>
+                                      Navigator.pop(context, false),
+                                  child: const Text('Cancel')),
+                              FilledButton(
+                                  onPressed: () => Navigator.pop(context, true),
+                                  child: const Text('Submit dispute')),
+                            ],
+                          ),
+                        );
+                        if (ok == true && validDisputeReason(ctrl.text)) {
+                          try {
+                            final batch = _db.batch();
+                            batch.update(
+                                _db
+                                    .collection('bookings')
+                                    .doc(widget.bookingId),
+                                {
+                                  'status': 'disputed',
+                                  // Freeze: deducted commission stays
+                                  // deducted; no wallet move is
+                                  // possible from disputed in rules.
+                                  'commissionState': 'deducted_frozen',
+                                  'disputedAt': FieldValue.serverTimestamp(),
+                                  'disputeReason': ctrl.text.trim(),
+                                  'statusUpdatedAt':
+                                      FieldValue.serverTimestamp(),
+                                });
+                            batch.set(
+                                _db
+                                    .collection('disputes')
+                                    .doc(disputeDocId(widget.bookingId)),
+                                {
+                                  'bookingId': widget.bookingId,
+                                  'customerId': _uid,
+                                  'workerId': m['workerId'],
+                                  'reason': ctrl.text.trim(),
+                                  'status': 'open',
+                                  'commissionState': 'deducted_frozen',
+                                  'createdAt': FieldValue.serverTimestamp(),
+                                });
+                            await batch.commit();
+                            await sendNotification(
+                              userId: '${m['workerId'] ?? ''}',
+                              type: 'booking_update',
+                              title: 'Dispute raised on your booking',
+                              body: _category,
+                              bookingId: widget.bookingId,
+                              dedupeEvent: 'disputed',
+                            );
+                            if (mounted)
+                              _snack(context,
+                                  'Dispute submitted for admin review.');
+                          } catch (e) {
+                            logLoadError('dispute', e);
+                            if (mounted)
+                              _snack(context,
+                                  'Could not submit dispute (window may have closed).');
+                          }
                         }
-                      }
-                    },
-                    // Chat ends when the service completes.
-                    onChat:
-                        otherUid == null || chatClosedForBookingStatus(status)
-                            ? null
-                            : () => openChat(context, otherUid,
-                                otherName: m['workerName'] as String? ?? '',
-                                bookingId: widget.bookingId),
+                      },
+                      // Chat ends when the service completes.
+                      onChat:
+                          otherUid == null || chatClosedForBookingStatus(status)
+                              ? null
+                              : () => openChat(context, otherUid,
+                                  otherName: m['workerName'] as String? ?? '',
+                                  bookingId: widget.bookingId),
+                    );
+                  }
+
+                  final reqId = m['requestId'] as String? ?? '';
+                  if (!bookingAddressVisible(status) || reqId.isEmpty) {
+                    return render(null);
+                  }
+                  // Address was never copied onto the booking; the
+                  // assigned worker + customer can read the request.
+                  return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                    stream: _db.collection('requests').doc(reqId).snapshots(),
+                    builder: (_, rs) => render(rs.data?.data()),
                   );
                 },
               ),

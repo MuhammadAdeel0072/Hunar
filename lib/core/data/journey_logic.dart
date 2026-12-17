@@ -376,6 +376,37 @@ Map<String, dynamic> bookingDocShape({
       'createdAt': createdAt,
     };
 
+/// Exact customer address is shown only once BOTH sides accepted:
+/// customer selected the worker (booking created) AND worker accepted
+/// (status moved past awaiting_acceptance). Declined/cancelled never.
+bool bookingAddressVisible(Object? status) => const {
+      'booked',
+      'on_the_way',
+      'in_progress',
+      'done_by_worker',
+      'completed',
+      'disputed',
+    }.contains(status);
+
+/// Address lives on the request's location map (booking docs never
+/// copied it); legacy booking fields win when present.
+({String address, String area, String landmark}) bookingAddressOf({
+  Map<String, dynamic>? booking,
+  Map<String, dynamic>? request,
+}) {
+  String pick(Object? v) => v is String ? v.trim() : '';
+  final loc = request?['location'];
+  final locMap = loc is Map ? loc.cast<String, dynamic>() : const {};
+  var address = pick(booking?['address']);
+  if (address.isEmpty) address = pick(locMap['address']);
+  var area = pick(booking?['areaLabel']);
+  if (area.isEmpty) area = pick(locMap['areaLabel']);
+  var landmark = pick(booking?['landmark']);
+  if (landmark.isEmpty) landmark = pick(locMap['landmark']);
+  if (address.isEmpty) address = area;
+  return (address: address, area: area, landmark: landmark);
+}
+
 const notificationTypes = [
   'new_request',
   'new_offer',
