@@ -104,6 +104,7 @@ String? appRedirect({
     '/signup',
     '/forgot-password',
     '/choose-service',
+    '/welcome',
   ];
   if (signedIn &&
       !emailVerified &&
@@ -215,6 +216,10 @@ List<RouteBase> _baseRoutes() => [
       // role home (or verify/complete-profile/Admin login);
       // Welcome is only for signed-out users.
       GoRoute(path: '/', builder: (_, __) => const SessionRestoreScreen()),
+      // Direct Welcome/authentication screen (Admin logout and
+      // Admin-login back arrow land here without session restore
+      // bouncing a cached Admin session to Admin login).
+      GoRoute(path: '/welcome', builder: (_, __) => const WelcomeScreen()),
       GoRoute(
           path: '/choose-service',
           builder: (_, __) => const ChooseServiceScreen()),

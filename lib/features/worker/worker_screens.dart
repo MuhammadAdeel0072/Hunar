@@ -67,6 +67,59 @@ bool requestOpenForWorker({
           request['targetWorkerId'] == workerId);
 }
 
+/// Exact completed-earnings total for a worker.
+///
+/// The sum aggregate needs a composite index including the summed
+/// field (workerId + status + agreedPrice); where that index is
+/// not deployed Firestore rejects the aggregate with
+/// FAILED_PRECONDITION, which showed as "Earnings could not be
+/// loaded". Fall back to an exact paginated document sum over the
+/// worker's own bookings (single-field workerId index, completed
+/// filtered client-side) so earnings always load.
+({num total, int jobs}) foldCompletedEarnings(
+    Iterable<Map<String, dynamic>> bookings) {
+  num total = 0;
+  var jobs = 0;
+  for (final b in bookings) {
+    if (b['status'] != 'completed') continue;
+    jobs++;
+    final price = b['agreedPrice'];
+    if (price is num) total += price;
+  }
+  return (total: total, jobs: jobs);
+}
+
+Future<({num total, int jobs})> loadWorkerEarnings(
+    FirebaseFirestore db, String workerId) async {
+  try {
+    final snap = await db
+        .collection('bookings')
+        .where('workerId', isEqualTo: workerId)
+        .where('status', isEqualTo: 'completed')
+        .aggregate(sum('agreedPrice'), count())
+        .get();
+    return (total: snap.getSum('agreedPrice') ?? 0, jobs: snap.count ?? 0);
+  } catch (e) {
+    logLoadError('earnings aggregate', e);
+    final all = <Map<String, dynamic>>[];
+    Query<Map<String, dynamic>> page = db
+        .collection('bookings')
+        .where('workerId', isEqualTo: workerId)
+        .limit(500);
+    while (true) {
+      final snap = await page.get();
+      all.addAll(snap.docs.map((d) => d.data()));
+      if (snap.docs.length < 500) break;
+      page = db
+          .collection('bookings')
+          .where('workerId', isEqualTo: workerId)
+          .startAfterDocument(snap.docs.last)
+          .limit(500);
+    }
+    return foldCompletedEarnings(all);
+  }
+}
+
 /// SCR-112 Worker dashboard: availability, application/fee status, earnings.
 class WorkerDashboardScreen extends StatefulWidget {
   const WorkerDashboardScreen({super.key});
@@ -226,17 +279,12 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                           const SizedBox(height: AppSpace.md),
                           _DashboardWork(workerId: me, worker: m),
                           const SizedBox(height: AppSpace.md),
-                          // Earnings via server aggregate (Stage 4):
-                          // exact sum+count without streaming every
-                          // completed booking document.
-                          FutureBuilder<AggregateQuerySnapshot>(
+                          // Earnings: server aggregate with exact
+                          // paginated fallback (missing composite
+                          // index must not break the card).
+                          FutureBuilder<({num total, int jobs})>(
                             key: ValueKey('earnings-$_retry'),
-                            future: _db
-                                .collection('bookings')
-                                .where('workerId', isEqualTo: me)
-                                .where('status', isEqualTo: 'completed')
-                                .aggregate(sum('agreedPrice'), count())
-                                .get(),
+                            future: loadWorkerEarnings(_db, me),
                             builder: (context, bs) {
                               if (bs.hasError) {
                                 logLoadError('earnings', bs.error!);
@@ -263,8 +311,8 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                                   title: Text('Loading earnings…'),
                                 ));
                               }
-                              final total = bs.data!.getSum('agreedPrice') ?? 0;
-                              final jobs = bs.data!.count ?? 0;
+                              final total = bs.data!.total;
+                              final jobs = bs.data!.jobs;
                               return Card(
                                   child: ListTile(
                                 leading: const Icon(Icons.payments_outlined,

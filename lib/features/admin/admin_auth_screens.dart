@@ -231,7 +231,7 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-            leading: const AppBackButton(fallback: '/admin-login'),
+            leading: const AppBackButton(fallback: '/welcome'),
             title: const Text('Hunar Admin')),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
@@ -295,7 +295,7 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
                       })),
               const SizedBox(height: 10),
               TextButton(
-                  onPressed: () => context.go('/'),
+                  onPressed: () => context.go('/welcome'),
                   child: const Text('Back to app')),
             ],
           ]),

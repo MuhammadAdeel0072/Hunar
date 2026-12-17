@@ -4,11 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:go_router/go_router.dart';
 import 'package:pinput/pinput.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../../core/apk_download.dart';
 import '../../core/data/categories.dart';
 import '../../core/data/category_icons.dart';
 import '../../core/data/journey_logic.dart' show profileNeedsRepair;
@@ -123,15 +120,6 @@ class WelcomeScreen extends StatelessWidget {
                         icon: const Icon(Icons.admin_panel_settings_outlined,
                             size: 18),
                         label: const Text('Admin login')),
-                  ],
-                  // Web only: download the Android APK (latest release).
-                  if (kIsWeb) ...[
-                    const SizedBox(height: 12),
-                    OutlineButtonX(
-                        label: 'Install Hunar',
-                        icon: Icons.download_outlined,
-                        onPressed: () => launchUrl(Uri.parse(ApkDownload.url),
-                            mode: LaunchMode.externalApplication)),
                   ],
                   if (!AppConfig.firebaseReady) ...[
                     const SizedBox(height: 12),
