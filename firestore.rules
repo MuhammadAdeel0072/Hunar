@@ -428,6 +428,35 @@ service cloud.firestore {
                       'feeVerifiedRef'])
         && resource.data.get('feeStatus', 'unpaid') in ['unpaid', 'rejected']
         && request.resource.data.get('feeStatus', '') == 'pending';
+      // Worker pays the one-time registration fee through wallet:
+      // no Admin fee approval. Paid only in the same transaction
+      // that deducts exactly the settings fee + creates the
+      // deterministic ledger, OR (legacy already-charged workers)
+      // the ledger already exists and top-ups restored balance
+      // >= 0, so nothing is deducted twice. Fee never gates
+      // approval/availability; only status/available fields are
+      // untouched here.
+      allow update: if signedIn() && request.auth.uid == uid
+        && contactVerified() && notSuspended()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['feeStatus', 'feeVerifiedRef', 'feePaidAt', 'updatedAt'])
+        && resource.data.get('feeRequired', true) != false
+        && resource.data.get('feeStatus', 'unpaid') != 'verified'
+        && request.resource.data.get('feeStatus', '') == 'verified'
+        && request.resource.data.get('feeVerifiedRef', '') == 'wallet'
+        && request.resource.data.get('feePaidAt', null) == request.time
+        && request.resource.data.get('updatedAt', null) == request.time
+        && feeSettingOk()
+        && ((walletBeforeAvail(uid) >= feeSettingPaisa()
+              && walletAfterOk(uid, 'registration_fee', 'registration_fee',
+                   -feeSettingPaisa(), 0)
+              && ledgerAfterOk('regfee_' + uid, 'registration_fee', uid,
+                   feeSettingPaisa(), 'registration_fee'))
+            || (exists(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid))
+              && get(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.get('workerId', '') == uid
+              && get(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.get('type', '') == 'registration_fee'
+              && get(/databases/$(db)/documents/walletTransactions/$('regfee_' + uid)).data.get('amountPaisa', 0) > 0
+              && walletBeforeAvail(uid) >= 0));
       // Admin approval without Cloud Functions (Spark plan: Functions
       // cannot deploy, so approval must not depend on them). Same
       // gates the approveWorker/rejectWorker functions enforce:
@@ -2173,28 +2202,24 @@ service cloud.firestore {
              'wallet_topup_approve', id,
              get(/databases/$(db)/documents/walletFundingRequests/$(request.resource.data.lastOpRef)).data.amountPaisa,
              request.resource.data.lastOpRef);
-      // Registration-fee debit at worker approval: amount exactly
-      // the settings fee, never own wallet, audit required.
+      // Registration-fee debit: worker pays through own wallet,
+      // exactly the settings fee, balance must cover it, Paid
+      // status + ledger in the same transaction. No Admin fee
+      // approval; approval/availability are separate.
       allow create, update: if walletShapeOk()
-        && (hasModule('approvals') || hasModule('payments'))
-        && request.auth.uid != id
+        && id == request.auth.uid && contactVerified() && notSuspended()
         && request.resource.data.get('lastOp', '') == 'registration_fee'
         && request.resource.data.get('lastOpRef', '') == 'registration_fee'
         && feeSettingOk()
-        && get(/databases/$(db)/documents/workers/$(id)).data.status
-             in ['under_review', 'pending']
+        && availBefore() >= feeSettingPaisa()
         && get(/databases/$(db)/documents/workers/$(id)).data.get('feeRequired', true) != false
         && get(/databases/$(db)/documents/workers/$(id)).data.get('feeStatus', 'unpaid') != 'verified'
-        && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('status', '') == 'approved'
-        && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('approvedBy', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('feeStatus', '') == 'verified'
+        && getAfter(/databases/$(db)/documents/workers/$(id)).data.get('feeVerifiedRef', '') == 'wallet'
         && request.resource.data.availablePaisa == availBefore() - feeSettingPaisa()
         && request.resource.data.reservedPaisa == reservedBefore()
         && ledgerAfterOk('regfee_' + id, 'registration_fee', id,
-             feeSettingPaisa(), 'registration_fee')
-        && auditAfterOk('regfee_' + id, 'registration_fee_charge', id,
-             feeSettingPaisa(), 'registration_fee')
-        && auditAfterOk('approveWorker_' + id, 'approveWorker', id,
-             feeSettingPaisa(), id);
+             feeSettingPaisa(), 'registration_fee');
       allow delete: if false;
     }
     match /walletTransactions/{id} {
@@ -2351,29 +2376,23 @@ service cloud.firestore {
         && auditAfterOk('wallet_topup_' + request.resource.data.fundingRequestId,
              'wallet_topup_approve', request.resource.data.workerId,
              request.resource.data.amountPaisa, request.resource.data.fundingRequestId);
-      allow create: if (hasModule('approvals') || hasModule('payments'))
+      allow create: if contactVerified() && notSuspended()
         && request.resource.data.type == 'registration_fee'
         && ledgerShapeOk(['workerId', 'type', 'amountPaisa', 'currency',
              'status', 'reference', 'actorId', 'createdAt'])
-        && request.auth.uid != request.resource.data.workerId
+        && request.auth.uid == request.resource.data.workerId
         && id == 'regfee_' + request.resource.data.workerId
         && request.resource.data.reference == 'registration_fee'
         && feeSettingOk()
         && request.resource.data.amountPaisa == feeSettingPaisa()
-        && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.status
-             in ['under_review', 'pending']
+        && walletBeforeAvail(request.resource.data.workerId)
+             >= feeSettingPaisa()
         && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeRequired', true) != false
         && get(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeStatus', 'unpaid') != 'verified'
-        && getAfter(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('status', '') == 'approved'
-        && getAfter(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('approvedBy', '') == request.auth.uid
+        && getAfter(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeStatus', '') == 'verified'
+        && getAfter(/databases/$(db)/documents/workers/$(request.resource.data.workerId)).data.get('feeVerifiedRef', '') == 'wallet'
         && walletAfterOk(request.resource.data.workerId, 'registration_fee',
-             'registration_fee', -request.resource.data.amountPaisa, 0)
-        && auditAfterOk('regfee_' + request.resource.data.workerId,
-             'registration_fee_charge', request.resource.data.workerId,
-             request.resource.data.amountPaisa, 'registration_fee')
-        && auditAfterOk('approveWorker_' + request.resource.data.workerId,
-             'approveWorker', request.resource.data.workerId,
-             request.resource.data.amountPaisa, request.resource.data.workerId);
+             'registration_fee', -request.resource.data.amountPaisa, 0);
       allow update, delete: if false;
     }
     match /walletFundingRequests/{id} {

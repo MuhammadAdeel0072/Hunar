@@ -1,9 +1,11 @@
-/// Registration-fee ledger flow (owner decision 2026-12-15):
-/// a worker is approved first; the registration fee is then charged
-/// to the worker wallet ledger so the available balance goes
-/// negative by the fee. The worker's first deposit/top-up covers
-/// the negative amount and only the remainder shows as spendable
-/// balance. Money is integer paisa.
+/// Registration-fee flow (owner decision 2026-12-17): the one-time
+/// fee stays Unpaid until the worker taps Pay through wallet; then
+/// exactly the fee is deducted from the wallet balance and status
+/// becomes Paid, with no Admin approval for the fee itself. Admin
+/// approval of the worker alone gates Available for work. Legacy
+/// workers charged negative at approval are never charged twice:
+/// once top-ups bring the balance back to >= 0 they only mark Paid.
+/// Money is integer paisa.
 library;
 
 /// Deterministic ledger id: charging twice is impossible because
@@ -65,3 +67,20 @@ TopUpResult applyTopUp(
 /// Outstanding registration fee still owed, from the balance.
 int outstandingFeePaisa(int availablePaisa) =>
     availablePaisa < 0 ? -availablePaisa : 0;
+
+/// Whether Pay through wallet can run now.
+bool canPayRegistrationFee(Map<String, dynamic> worker,
+    {required int feePaisa,
+    required int availablePaisa,
+    required bool alreadyCharged}) {
+  if (!shouldChargeRegistrationFee(worker, feePaisa: feePaisa)) return false;
+  return alreadyCharged ? availablePaisa >= 0 : availablePaisa >= feePaisa;
+}
+
+/// Balance after a manual fee payment (2000 -> 1500 for Rs.500).
+/// Legacy already-charged workers deduct nothing again.
+int availableAfterManualRegistrationFee(
+        {required int availablePaisa,
+        required int feePaisa,
+        required bool alreadyCharged}) =>
+    alreadyCharged ? availablePaisa : availablePaisa - feePaisa;

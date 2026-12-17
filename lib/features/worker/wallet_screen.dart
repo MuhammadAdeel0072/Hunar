@@ -4,7 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
-import '../../core/data/journey_logic.dart' show statusLabel;
+import '../../core/data/journey_logic.dart' show feeStatusInfo, statusLabel;
+import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
@@ -105,6 +106,78 @@ class _WalletState extends State<WalletScreen> {
     }
   }
 
+  Future<void> _payRegistrationFee() async {
+    final uid = _uid;
+    if (uid == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await _db.runTransaction<String>((tx) async {
+        final workerRef = _db.collection('workers').doc(uid);
+        final walletRef = _db.collection('wallets').doc(uid);
+        final ledgerRef = _db
+            .collection('walletTransactions')
+            .doc(registrationFeeLedgerId(uid));
+        final worker = (await tx.get(workerRef)).data() ?? {};
+        final wallet = await tx.get(walletRef);
+        final settings =
+            (await tx.get(_db.collection('settings').doc('fees'))).data();
+        final alreadyCharged = (await tx.get(ledgerRef)).exists;
+        final feePaisa = registrationFeePaisa(settings);
+        final b = WalletBalances.from(wallet.data());
+        if ('${worker['feeStatus'] ?? 'unpaid'}' == 'verified' ||
+            worker['feeRequired'] == false) {
+          return 'already-paid';
+        }
+        if (!canPayRegistrationFee(worker,
+            feePaisa: feePaisa,
+            availablePaisa: b.availablePaisa,
+            alreadyCharged: alreadyCharged)) {
+          return 'insufficient';
+        }
+        if (!alreadyCharged) {
+          tx.set(walletRef, {
+            'workerId': uid,
+            'availablePaisa': availableAfterManualRegistrationFee(
+                availablePaisa: b.availablePaisa,
+                feePaisa: feePaisa,
+                alreadyCharged: false),
+            'reservedPaisa': b.reservedPaisa,
+            'currency': 'PKR',
+            'lastOp': 'registration_fee',
+            'lastOpRef': 'registration_fee',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          tx.set(ledgerRef, {
+            'workerId': uid,
+            'type': 'registration_fee',
+            'amountPaisa': feePaisa,
+            'currency': 'PKR',
+            'status': 'completed',
+            'reference': 'registration_fee',
+            'actorId': uid,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+        tx.update(workerRef, {
+          'feeStatus': 'verified',
+          'feeVerifiedRef': 'wallet',
+          'feePaidAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return 'paid';
+      });
+      _snack(switch (result) {
+        'paid' => 'Registration fee paid through wallet.',
+        'already-paid' => 'Registration fee is already paid.',
+        _ => 'Wallet balance is not enough. Top up first, then pay.',
+      });
+    } catch (e) {
+      _snack('Could not pay registration fee. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final uid = _uid;
@@ -177,14 +250,79 @@ class _WalletState extends State<WalletScreen> {
                         );
                       },
                     ),
+                    const SizedBox(height: 16),
+                    StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                      stream: _db.collection('workers').doc(uid).snapshots(),
+                      builder: (_, ws) =>
+                          StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                        stream:
+                            _db.collection('settings').doc('fees').snapshots(),
+                        builder: (_, ss) => StreamBuilder<
+                            DocumentSnapshot<Map<String, dynamic>>>(
+                          stream:
+                              _db.collection('wallets').doc(uid).snapshots(),
+                          builder: (_, bs) => StreamBuilder<
+                              DocumentSnapshot<Map<String, dynamic>>>(
+                            stream: _db
+                                .collection('walletTransactions')
+                                .doc(registrationFeeLedgerId(uid))
+                                .snapshots(),
+                            builder: (_, ls) {
+                              final worker = ws.data?.data() ?? {};
+                              final fee = feeStatusInfo(worker);
+                              final feePaisa =
+                                  registrationFeePaisa(ss.data?.data());
+                              final balance =
+                                  WalletBalances.from(bs.data?.data())
+                                      .availablePaisa;
+                              final alreadyCharged = ls.data?.exists ?? false;
+                              final canPay = canPayRegistrationFee(worker,
+                                  feePaisa: feePaisa,
+                                  availablePaisa: balance,
+                                  alreadyCharged: alreadyCharged);
+                              return Card(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Text(
+                                            'Registration fee (one-time): Rs. ${feePaisa ~/ 100}',
+                                            style: AppType.bodyStrong),
+                                        const SizedBox(height: 6),
+                                        Text('Status: ${fee.label}',
+                                            style: AppType.caption),
+                                        if (!fee.isSettled) ...[
+                                          const SizedBox(height: 12),
+                                          PrimaryButton(
+                                              label: 'Pay through wallet',
+                                              loading: _busy,
+                                              onPressed: canPay
+                                                  ? _payRegistrationFee
+                                                  : null),
+                                          if (!canPay) ...[
+                                            const SizedBox(height: 6),
+                                            const Text(
+                                                'Top up your wallet first; the fee is deducted from your balance.',
+                                                style: AppType.caption),
+                                          ],
+                                        ],
+                                      ]),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 20),
                     const Text('Top up wallet',
                         style: TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     const Text(
-                        'Registration fee (one-time) and commission are paid from here. '
-                        'Send payment, submit reference — Admin approves, balance updates.',
+                        'Top up here. Admin approves the top-up, then you can pay the registration fee through wallet yourself.',
                         style: TextStyle(
                             color: AppColors.textSecondary, height: 1.35)),
                     const SizedBox(height: 16),

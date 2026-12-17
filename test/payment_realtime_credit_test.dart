@@ -48,14 +48,15 @@ void main() {
   test('registration fee via wallet only, short guidance', () {
     final worker =
         File('lib/features/worker/worker_screens.dart').readAsStringSync();
-    expect(worker, contains('One-time only, paid through your wallet.'));
+    expect(worker,
+        contains('Status: Unpaid. One-time only, paid through your wallet.'));
     expect(worker, isNot(contains('Send fee payment for verification')));
   });
 
   test('realtime: dashboard, requests, contact use snapshots', () {
     final screens =
         File('lib/features/admin/admin_screens.dart').readAsStringSync();
-    expect(screens, contains('Realtime: any change'));
+    expect(screens, contains('.snapshots()'));
     final worker =
         File('lib/features/worker/worker_screens.dart').readAsStringSync();
     expect(worker, contains("collection('workers').doc(me).snapshots()"));
@@ -66,6 +67,6 @@ void main() {
   test('rules allow owner reserve to -250, no self-credit', () {
     final rules = File('firestore.rules').readAsStringSync();
     expect(rules, contains('availablePaisa >= -25000'));
-    expect(rules, contains('<= 0'));
+    expect(rules, contains('availBefore() >= feeSettingPaisa()'));
   });
 }

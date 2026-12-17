@@ -21,7 +21,6 @@ import '../../core/data/journey_logic.dart'
 import '../../core/data/notification_logic.dart' show notificationBadgeLabel;
 import '../../core/data/notifications.dart' show sendNotification;
 import '../../core/data/providers.dart';
-import '../../core/data/registration_fee.dart';
 import '../../core/data/wallet_logic.dart' show WalletBalances, ledgerDocId;
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
@@ -395,98 +394,19 @@ Future<Map<String, dynamic>> adminDirectAction(
             approvedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(),
             approvedBy: me);
-        // Registration-fee flow: approve first, then charge the fee
-        // to the worker wallet ledger so the balance goes negative
-        // by the fee; the first top-up covers it and only the
-        // remainder is spendable. Deterministic ledger id +
-        // transaction check make the charge exactly-once.
+        // Registration fee is NOT charged at approval and never
+        // gates Available for work. It stays Unpaid until the
+        // worker pays through wallet (manual deduction, no Admin
+        // fee approval). Approval only gates availability.
         final workerId = need('workerId');
-        final settings = await db.collection('settings').doc('fees').get();
-        final feePaisa = registrationFeePaisa(settings.data());
-        final charge = shouldChargeRegistrationFee(w, feePaisa: feePaisa);
-        var feeCharged = false;
-        try {
-          await db.runTransaction((tx) async {
-            // Re-check inside the transaction: a second Admin (or a
-            // double tap that slipped past the UI guard) must get a
-            // clear already-decided error, not a bare permission
-            // denial from the create-only audit document.
-            final current = (await tx.get(ref)).data();
-            if (current == null || !workerApprovable(current)) {
-              throw AdminCallException('failed-precondition',
-                  'Worker is no longer awaiting approval (status: ${current?['status'] ?? 'unknown'}). Refresh and try again.');
-            }
-            final ledgerRef = db
-                .collection('walletTransactions')
-                .doc(registrationFeeLedgerId(workerId));
-            final walletRef = db.collection('wallets').doc(workerId);
-            var alreadyCharged = false;
-            var available = 0;
-            var reserved = 0;
-            if (charge) {
-              alreadyCharged = (await tx.get(ledgerRef)).exists;
-              final wallet = await tx.get(walletRef);
-              available =
-                  ((wallet.data()?['availablePaisa'] as num?) ?? 0).toInt();
-              reserved =
-                  ((wallet.data()?['reservedPaisa'] as num?) ?? 0).toInt();
-            }
-            tx.update(ref, fields);
-            // Approval audit in the same transaction (rules require
-            // it via getAfter); amount is the fee charged, or 0.
-            tx.set(db.collection('auditLog').doc('approveWorker_$workerId'), {
-              'action': 'approveWorker',
-              'actorId': me,
-              'workerId': workerId,
-              'amountPaisa': (charge && !alreadyCharged) ? feePaisa : 0,
-              'reference': workerId,
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-            if (charge && !alreadyCharged) {
-              tx.set(walletRef, {
-                'workerId': workerId,
-                'availablePaisa': availableAfterRegistrationFee(
-                    availablePaisa: available, feePaisa: feePaisa),
-                'reservedPaisa': reserved,
-                'currency': 'PKR',
-                'lastOp': 'registration_fee',
-                'lastOpRef': 'registration_fee',
-                'updatedAt': FieldValue.serverTimestamp(),
-              });
-              tx.set(ledgerRef, {
-                'workerId': workerId,
-                'type': 'registration_fee',
-                'amountPaisa': feePaisa,
-                'currency': 'PKR',
-                'status': 'completed',
-                'reference': 'registration_fee',
-                'actorId': me,
-                'createdAt': FieldValue.serverTimestamp(),
-              });
-              // In-transaction audit (rules require it via getAfter).
-              tx.set(db.collection('auditLog').doc('regfee_$workerId'), {
-                'action': 'registration_fee_charge',
-                'actorId': me,
-                'workerId': workerId,
-                'amountPaisa': feePaisa,
-                'reference': 'registration_fee',
-                'createdAt': FieldValue.serverTimestamp(),
-              });
-              feeCharged = true;
-            }
-          });
-        } on FirebaseException catch (e) {
-          if (e.code != 'permission-denied' || !charge) rethrow;
-          // Published rules do not yet allow a negative wallet /
-          // registration_fee ledger type. Approve honestly without
-          // the charge and say so; never fake the ledger entry. The
-          // approval audit document must ride in the same batch:
-          // the workers rule requires it via getAfter, so a bare
-          // worker update here could never succeed.
-          final fallback = db.batch();
-          fallback.update(ref, fields);
-          fallback
-              .set(db.collection('auditLog').doc('approveWorker_$workerId'), {
+        await db.runTransaction((tx) async {
+          final current = (await tx.get(ref)).data();
+          if (current == null || !workerApprovable(current)) {
+            throw AdminCallException('failed-precondition',
+                'Worker is no longer awaiting approval (status: ${current?['status'] ?? 'unknown'}). Refresh and try again.');
+          }
+          tx.update(ref, fields);
+          tx.set(db.collection('auditLog').doc('approveWorker_$workerId'), {
             'action': 'approveWorker',
             'actorId': me,
             'workerId': workerId,
@@ -494,31 +414,17 @@ Future<Map<String, dynamic>> adminDirectAction(
             'reference': workerId,
             'createdAt': FieldValue.serverTimestamp(),
           });
-          await fallback.commit();
-          return {
-            'ok': true,
-            'feeOverride': fields['feeOverride'],
-            'feeStatusAtApproval': fields['feeStatusAtApproval'],
-            'note': 'Registration fee ledger pending: publish the '
-                'updated Firestore rules, then the fee can be charged.',
-          };
-        }
+        });
         await sendNotification(
           userId: workerId,
           type: 'verification_update',
           title: 'Worker application approved',
-          body: feeCharged
-              ? 'You can now receive requests. Registration fee charged to your wallet.'
-              : 'You can now receive requests.',
+          body: 'You can now turn on Available for work.',
         );
         return {
           'ok': true,
           'feeOverride': fields['feeOverride'],
           'feeStatusAtApproval': fields['feeStatusAtApproval'],
-          if (feeCharged)
-            'note': 'Registration fee Rs. ${feePaisa ~/ 100} charged '
-                'to the worker wallet (balance is negative until '
-                'the first top-up).',
         };
       case 'requestWorkerInfo':
         final workerId = need('workerId');
