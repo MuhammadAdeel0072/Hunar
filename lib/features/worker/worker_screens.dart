@@ -14,6 +14,7 @@ import '../../core/data/journey_logic.dart'
         workerCategorySpellingDiffers,
         workerOffersCategory;
 import '../../core/data/notifications.dart';
+import '../../core/data/registration_fee_payment.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/data/providers.dart'
     show adminClaimsProvider, categoriesProvider, firebaseReady;
@@ -131,6 +132,21 @@ class WorkerDashboardScreen extends StatefulWidget {
 
 class _WorkerDashboardState extends State<WorkerDashboardScreen> {
   int _retry = 0;
+  bool _payingFee = false;
+  Future<void> _payFee(String uid) async {
+    if (_payingFee) return;
+    setState(() => _payingFee = true);
+    try {
+      final r = await payRegistrationFeeThroughWallet(_db, uid);
+      if (mounted) _snack(context, registrationFeePaymentMessage(r));
+    } catch (_) {
+      if (mounted)
+        _snack(context, 'Could not pay registration fee. Try again.');
+    } finally {
+      if (mounted) setState(() => _payingFee = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = _uid;
@@ -262,9 +278,11 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                                       'Registration fee is ${fee.label.toLowerCase()}. Pay it through your wallet when ready.',
                                       style: AppType.caption)),
                               TextButton(
-                                  onPressed: () =>
-                                      context.push('/worker/wallet'),
-                                  child: const Text('Pay through wallet')),
+                                  onPressed:
+                                      _payingFee ? null : () => _payFee(me),
+                                  child: Text(_payingFee
+                                      ? 'Paying...'
+                                      : 'Pay through wallet')),
                             ]),
                           ],
                           const SizedBox(height: AppSpace.lg),
@@ -1249,9 +1267,32 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         if (_feeStatus != 'verified') ...[
           const SizedBox(height: 10),
           OutlineButtonX(
-              label: 'Pay through wallet',
+              label: _busy ? 'Paying...' : 'Pay through wallet',
               icon: Icons.account_balance_wallet_outlined,
-              onPressed: () => context.push('/worker/wallet')),
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      final uid = _uid;
+                      if (uid == null) return;
+                      setState(() => _busy = true);
+                      try {
+                        final r =
+                            await payRegistrationFeeThroughWallet(_db, uid);
+                        if (mounted) {
+                          _snack(context, registrationFeePaymentMessage(r));
+                          if (r.paid) {
+                            setState(() => _feeStatus = 'verified');
+                          }
+                        }
+                      } catch (_) {
+                        if (mounted) {
+                          _snack(context,
+                              'Could not pay registration fee. Try again.');
+                        }
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    }),
         ],
         const SizedBox(height: 24),
         // Log out is always the very last item on the profile.
@@ -1809,7 +1850,6 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
   }
 }
 
-
 /// Customer exact address + copy, shown to the worker BEFORE accepting
 /// (new request / my bid) per owner rule; booking detail shows it too.
 Widget customerAddressLine(
@@ -2326,22 +2366,26 @@ class _MyBidsState extends State<MyBidsScreen> {
                                                 destructive: true)) {
                                               await d.reference.update(
                                                   {'status': 'withdrawn'});
-                                              final req = await FirebaseFirestore
-                                                  .instance
-                                                  .collection('requests')
-                                                  .doc('${o['requestId']}')
-                                                  .get();
+                                              final req =
+                                                  await FirebaseFirestore
+                                                      .instance
+                                                      .collection('requests')
+                                                      .doc('${o['requestId']}')
+                                                      .get();
                                               await sendNotification(
-                                                userId: req.data()?['customerId']
-                                                        as String? ??
-                                                    '',
+                                                userId:
+                                                    req.data()?['customerId']
+                                                            as String? ??
+                                                        '',
                                                 type: 'offer_withdrawn',
-                                                title: 'Worker withdrew their offer',
+                                                title:
+                                                    'Worker withdrew their offer',
                                                 body: '${o['category'] ?? ''}',
                                                 requestId: '${o['requestId']}',
                                               );
                                               if (context.mounted) {
-                                                _snack(context, 'Bid withdrawn.');
+                                                _snack(
+                                                    context, 'Bid withdrawn.');
                                               }
                                             }
                                           },

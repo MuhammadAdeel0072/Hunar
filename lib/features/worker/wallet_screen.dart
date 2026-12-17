@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/data/journey_logic.dart' show feeStatusInfo, statusLabel;
 import '../../core/data/registration_fee.dart';
+import '../../core/data/registration_fee_payment.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/widgets/widgets.dart';
 import '../../core/widgets/actor_nav.dart';
@@ -111,66 +112,8 @@ class _WalletState extends State<WalletScreen> {
     if (uid == null || _busy) return;
     setState(() => _busy = true);
     try {
-      final result = await _db.runTransaction<String>((tx) async {
-        final workerRef = _db.collection('workers').doc(uid);
-        final walletRef = _db.collection('wallets').doc(uid);
-        final ledgerRef = _db
-            .collection('walletTransactions')
-            .doc(registrationFeeLedgerId(uid));
-        final worker = (await tx.get(workerRef)).data() ?? {};
-        final wallet = await tx.get(walletRef);
-        final settings =
-            (await tx.get(_db.collection('settings').doc('fees'))).data();
-        final alreadyCharged = (await tx.get(ledgerRef)).exists;
-        final feePaisa = registrationFeePaisa(settings);
-        final b = WalletBalances.from(wallet.data());
-        if ('${worker['feeStatus'] ?? 'unpaid'}' == 'verified' ||
-            worker['feeRequired'] == false) {
-          return 'already-paid';
-        }
-        if (!canPayRegistrationFee(worker,
-            feePaisa: feePaisa,
-            availablePaisa: b.availablePaisa,
-            alreadyCharged: alreadyCharged)) {
-          return 'insufficient';
-        }
-        if (!alreadyCharged) {
-          tx.set(walletRef, {
-            'workerId': uid,
-            'availablePaisa': availableAfterManualRegistrationFee(
-                availablePaisa: b.availablePaisa,
-                feePaisa: feePaisa,
-                alreadyCharged: false),
-            'reservedPaisa': b.reservedPaisa,
-            'currency': 'PKR',
-            'lastOp': 'registration_fee',
-            'lastOpRef': 'registration_fee',
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
-          tx.set(ledgerRef, {
-            'workerId': uid,
-            'type': 'registration_fee',
-            'amountPaisa': feePaisa,
-            'currency': 'PKR',
-            'status': 'completed',
-            'reference': 'registration_fee',
-            'actorId': uid,
-            'createdAt': FieldValue.serverTimestamp(),
-          });
-        }
-        tx.update(workerRef, {
-          'feeStatus': 'verified',
-          'feeVerifiedRef': 'wallet',
-          'feePaidAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-        return 'paid';
-      });
-      _snack(switch (result) {
-        'paid' => 'Registration fee paid through wallet.',
-        'already-paid' => 'Registration fee is already paid.',
-        _ => 'Wallet balance is not enough. Top up first, then pay.',
-      });
+      final result = await payRegistrationFeeThroughWallet(_db, uid);
+      _snack(registrationFeePaymentMessage(result));
     } catch (e) {
       _snack('Could not pay registration fee. Try again.');
     } finally {
@@ -298,13 +241,13 @@ class _WalletState extends State<WalletScreen> {
                                           PrimaryButton(
                                               label: 'Pay through wallet',
                                               loading: _busy,
-                                              onPressed: canPay
-                                                  ? _payRegistrationFee
-                                                  : null),
+                                              onPressed: _busy
+                                                  ? null
+                                                  : _payRegistrationFee),
                                           if (!canPay) ...[
                                             const SizedBox(height: 6),
                                             const Text(
-                                                'Top up your wallet first; the fee is deducted from your balance.',
+                                                'Balance is below the fee. Top up first, then tap Pay through wallet and it will deduct from your balance.',
                                                 style: AppType.caption),
                                           ],
                                         ],

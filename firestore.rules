@@ -1920,7 +1920,19 @@ service cloud.firestore {
             && nReq().get('offerCount', 0) == 0
             && nReq().get('createdAt', request.time) is timestamp
             && request.time
-                 >= nReq().createdAt + duration.value(15, 'm'));
+                 >= nReq().createdAt + duration.value(15, 'm'))
+          // Self notification only, written atomically with the
+          // wallet deduction: fee must be Paid after and the
+          // deterministic regfee ledger must exist after. No Admin
+          // approval/notification for paying from approved balance.
+          || (request.resource.data.type == 'registration_fee_paid'
+            && request.resource.data.userId == request.auth.uid
+            && id == 'regfee_paid_' + request.auth.uid
+            && request.resource.data.title == 'Registration fee paid'
+            && getAfter(/databases/$(db)/documents/workers/$(request.auth.uid)).data.get('feeStatus', '') == 'verified'
+            && existsAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + request.auth.uid))
+            && getAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + request.auth.uid)).data.get('workerId', '') == request.auth.uid
+            && getAfter(/databases/$(db)/documents/walletTransactions/$('regfee_' + request.auth.uid)).data.get('type', '') == 'registration_fee');
       }
       // An admin claim is stronger proof than a verified e-mail: the
       // SuperAdmin account is provisioned in the Firebase console,
@@ -1941,13 +1953,14 @@ service cloud.firestore {
         && exists(/databases/$(db)/documents/users/$(request.resource.data.userId))
         && accountActive(request.resource.data.userId)
         && (request.resource.data.get('userId', '') != request.auth.uid
-            || request.resource.data.get('type', '') == 'request_no_offers')
+            || request.resource.data.get('type', '') in ['request_no_offers', 'registration_fee_paid'])
         && request.resource.data.get('type', '') in [
              'new_request', 'new_offer', 'offer_countered',
              'offer_accepted', 'offer_declined', 'offer_withdrawn',
              'booking_update', 'announcement',
              'chat_message', 'dispute_update', 'wallet_update',
-             'support_update', 'verification_update', 'request_no_offers']
+             'support_update', 'verification_update', 'request_no_offers',
+             'registration_fee_paid']
         && request.resource.data.get('title', '') is string
         && request.resource.data.get('title', '').size() > 0
         && request.resource.data.get('title', '').size() <= 120

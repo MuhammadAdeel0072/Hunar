@@ -423,6 +423,7 @@ const notificationTypes = [
   'support_update',
   'verification_update',
   'request_no_offers',
+  'registration_fee_paid',
 ];
 
 /// In-app notification written by the other party (no Cloud

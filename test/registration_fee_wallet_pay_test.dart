@@ -37,12 +37,26 @@ void main() {
       () {
     expect(
         availableAfterManualRegistrationFee(
-            availablePaisa: 200000, feePaisa: 50000, alreadyCharged: false),
-        150000);
+            availablePaisa: 300000, feePaisa: 50000, alreadyCharged: false),
+        250000);
     final wallet =
         File('lib/features/worker/wallet_screen.dart').readAsStringSync();
     expect(wallet, contains('Pay through wallet'));
-    expect(wallet, contains('runTransaction'));
+    final service =
+        File('lib/core/data/registration_fee_payment.dart').readAsStringSync();
+    expect(service, contains('runTransaction'));
+    expect(service, contains('registration_fee_paid'));
+    expect(service, contains('regfee_paid_'));
+    expect(wallet, contains('payRegistrationFeeThroughWallet'));
+    final worker =
+        File('lib/features/worker/worker_screens.dart').readAsStringSync();
+    // Dashboard/profile deduct directly, never navigate to top-up.
+    expect('payRegistrationFeeThroughWallet'.allMatches(worker).length,
+        greaterThanOrEqualTo(2));
+    expect(worker, isNot(contains("child: const Text('Pay through wallet')")));
+    final rules2 = File('firestore.rules').readAsStringSync();
+    expect(rules2, contains("type == 'registration_fee_paid'"));
+    expect(rules2, contains("id == 'regfee_paid_' + request.auth.uid"));
     final rules = File('firestore.rules').readAsStringSync();
     expect(rules, contains('Worker pays the one-time registration fee'));
     expect(rules, contains('availBefore() >= feeSettingPaisa()'));
