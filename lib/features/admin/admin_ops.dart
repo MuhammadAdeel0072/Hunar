@@ -52,22 +52,79 @@ void _detailSheet(
   );
 }
 
+/// Consistent, left-aligned filter tabs shared by Admin bookings,
+/// requests and announcements. Every tab has the same height and
+/// padding, the selected tab is a solid green pill with white bold
+/// text, and the row scrolls horizontally instead of overflowing or
+/// wrapping unevenly on narrow screens.
+class AdminFilterTabs extends StatelessWidget {
+  const AdminFilterTabs({
+    super.key,
+    required this.filters,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<(String, String)> filters;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 44,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          itemCount: filters.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final (value, label) = filters[index];
+            final isSelected = selected == value;
+            return Semantics(
+              button: true,
+              selected: isSelected,
+              label: label,
+              child: Material(
+                color: isSelected ? AppColors.primary : Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  side: BorderSide(
+                    color:
+                        isSelected ? AppColors.primary : AppColors.borderStrong,
+                  ),
+                ),
+                child: InkWell(
+                  onTap: () => onSelected(value),
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 72),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            isSelected ? FontWeight.w800 : FontWeight.w600,
+                        color:
+                            isSelected ? Colors.white : AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+}
+
 Widget _filterChips(List<(String, String)> filters, String selected,
         ValueChanged<String> onSelected) =>
-    SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(children: [
-        for (final (value, label) in filters)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(label),
-              selected: selected == value,
-              onSelected: (_) => onSelected(value),
-            ),
-          ),
-      ]),
-    );
+    AdminFilterTabs(
+        filters: filters, selected: selected, onSelected: onSelected);
 
 // ------------------------------------------------------------ requests
 
@@ -136,7 +193,8 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
 
   Widget _header() => Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Column(children: [
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           AdminSearchField(
               hint: 'Search by category or description',
               onChanged: (v) => setState(() => _q = v)),
@@ -361,14 +419,16 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Column(children: [
-                AdminSearchField(
-                    hint: 'Search by category or worker',
-                    onChanged: (v) => setState(() => _q = v)),
-                const SizedBox(height: 10),
-                _filterChips(
-                    _filters, _filter, (v) => setState(() => _filter = v)),
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AdminSearchField(
+                        hint: 'Search by category or worker',
+                        onChanged: (v) => setState(() => _q = v)),
+                    const SizedBox(height: 10),
+                    _filterChips(
+                        _filters, _filter, (v) => setState(() => _filter = v)),
+                  ]),
             ),
             if (rows.isEmpty)
               const Padding(
