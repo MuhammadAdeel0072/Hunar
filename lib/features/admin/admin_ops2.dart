@@ -1272,6 +1272,44 @@ class _AdminAnalyticsState extends State<AdminAnalyticsScreen> {
 }
 
 // ------------------------------------------------------------ disputes (Phase 8)
+/// Display name for one dispute party. Never returns a raw uid: the
+/// dispute doc itself only stores customerId/workerId, so the name is
+/// resolved from (in order) a name stamped on the dispute, the booking
+/// (workerName is stamped at booking creation), then the party's
+/// profile documents (`users.name`/`displayName`, `workers.displayName`).
+/// Falls back to the plain role label when nothing resolves.
+String disputePartyName({
+  required Map<String, dynamic> dispute,
+  Map<String, dynamic>? booking,
+  Map<String, dynamic>? userProfile,
+  Map<String, dynamic>? workerProfile,
+  required bool isCustomer,
+}) {
+  final uid = '${dispute[isCustomer ? 'customerId' : 'workerId'] ?? ''}';
+  final candidates = <Object?>[
+    dispute[isCustomer ? 'customerName' : 'workerName'],
+    booking?[isCustomer ? 'customerName' : 'workerName'],
+    userProfile?['name'],
+    userProfile?['displayName'],
+    workerProfile?['displayName'],
+    workerProfile?['name'],
+  ];
+  for (final c in candidates) {
+    final name = '${c ?? ''}'.trim();
+    if (name.isNotEmpty && name != uid && name != 'null') return name;
+  }
+  return isCustomer ? 'Customer' : 'Worker';
+}
+
+/// Card heading for a dispute: the booked category when known, never
+/// the booking/dispute id.
+String disputeCardTitle(Map<String, dynamic>? booking) {
+  final category = '${booking?['category'] ?? ''}'.trim();
+  return category.isEmpty || category == 'null'
+      ? 'Dispute'
+      : '$category dispute';
+}
+
 /// Admin dispute queue: decision records outcome/reason/maker/time and an
 /// audit history entry. No refund/reversal is performed (owner decision).
 class AdminDisputesScreen extends StatefulWidget {
@@ -1284,6 +1322,68 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
   int _retry = 0;
   String _filter = 'open';
   final Set<String> _busy = {};
+
+  /// Resolved party names per dispute id, cached so stream rebuilds
+  /// do not refetch booking/profile documents.
+  final Map<String, Future<({String customer, String worker, String title})>>
+      _namesCache = {};
+
+  Future<Map<String, dynamic>?> _docOrNull(String path) async {
+    try {
+      final parts = path.split('/');
+      return (await FirebaseFirestore.instance
+              .collection(parts[0])
+              .doc(parts[1])
+              .get())
+          .data();
+    } catch (_) {
+      // Missing/deleted profile or a rules refusal must never break
+      // the queue; the role-label fallback covers it.
+      return null;
+    }
+  }
+
+  Future<({String customer, String worker, String title})> _resolveNames(
+      QueryDocumentSnapshot<Map<String, dynamic>> d) {
+    return _namesCache.putIfAbsent(d.id, () async {
+      final m = d.data();
+      final bookingId = '${m['bookingId'] ?? ''}';
+      final customerId = '${m['customerId'] ?? ''}';
+      final workerId = '${m['workerId'] ?? ''}';
+      final results = await Future.wait([
+        if (bookingId.isNotEmpty)
+          _docOrNull('bookings/$bookingId')
+        else
+          Future.value(null),
+        if (customerId.isNotEmpty)
+          _docOrNull('users/$customerId')
+        else
+          Future.value(null),
+        if (workerId.isNotEmpty)
+          _docOrNull('users/$workerId')
+        else
+          Future.value(null),
+        if (workerId.isNotEmpty)
+          _docOrNull('workers/$workerId')
+        else
+          Future.value(null),
+      ]);
+      return (
+        customer: disputePartyName(
+            dispute: m,
+            booking: results[0],
+            userProfile: results[1],
+            isCustomer: true),
+        worker: disputePartyName(
+            dispute: m,
+            booking: results[0],
+            userProfile: results[2],
+            workerProfile: results[3],
+            isCustomer: false),
+        title: disputeCardTitle(results[0]),
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) => AdminGate(
@@ -1354,53 +1454,81 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                                 Padding(
                                   padding: const EdgeInsets.only(
                                       bottom: AppSpace.md),
-                                  child: Card(
-                                    child: Padding(
-                                      padding:
-                                          const EdgeInsets.all(AppSpace.lg),
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(children: [
-                                              Expanded(
-                                                  child: Text(
-                                                      'Booking ${d.data()['bookingId']}',
-                                                      style:
-                                                          AppType.bodyStrong)),
-                                              const SizedBox(
-                                                  width: AppSpace.sm),
-                                              AdminStatusChip(
-                                                  '${d.data()['status']}'),
-                                            ]),
-                                            const SizedBox(height: AppSpace.sm),
-                                            Text('${d.data()['reason']}',
-                                                style: AppType.body),
-                                            const SizedBox(height: AppSpace.xs),
-                                            Text(
-                                                'Customer: ${d.data()['customerId'] ?? '-'}'
-                                                '\nWorker: ${d.data()['workerId'] ?? '-'}'
-                                                '${fmtAdminDate(d.data()['createdAt']).isEmpty ? '' : '\nOpened: ${fmtAdminDate(d.data()['createdAt'])}'}'
-                                                '\nCommission: ${statusLabel(d.data()['commissionState'] ?? 'deducted_frozen')}'
-                                                '${d.data()['decision'] != null ? '\nDecision: ${statusLabel(d.data()['decision'])} — ${d.data()['decisionReason']}' : ''}',
-                                                style: AppType.caption),
-                                            if (d.data()['status'] ==
-                                                'open') ...[
-                                              const SizedBox(
-                                                  height: AppSpace.md),
-                                              SizedBox(
-                                                width: double.infinity,
-                                                child: FilledButton(
-                                                    onPressed:
-                                                        _busy.contains(d.id)
+                                  child: FutureBuilder<
+                                      ({
+                                        String customer,
+                                        String worker,
+                                        String title
+                                      })>(
+                                    future: _resolveNames(d),
+                                    builder: (context, namesSnap) {
+                                      // Names resolve from the booking /
+                                      // profiles; raw ids are never shown.
+                                      final names = namesSnap.data ??
+                                          (
+                                            customer: disputePartyName(
+                                                dispute: d.data(),
+                                                isCustomer: true),
+                                            worker: disputePartyName(
+                                                dispute: d.data(),
+                                                isCustomer: false),
+                                            title: 'Dispute',
+                                          );
+                                      return Card(
+                                        child: Padding(
+                                          padding:
+                                              const EdgeInsets.all(AppSpace.lg),
+                                          child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Row(children: [
+                                                  Expanded(
+                                                      child: Text(names.title,
+                                                          style: AppType
+                                                              .bodyStrong)),
+                                                  const SizedBox(
+                                                      width: AppSpace.sm),
+                                                  AdminStatusChip(
+                                                      '${d.data()['status']}'),
+                                                ]),
+                                                const SizedBox(
+                                                    height: AppSpace.sm),
+                                                Text('${d.data()['reason']}',
+                                                    style: AppType.body),
+                                                const SizedBox(
+                                                    height: AppSpace.xs),
+                                                Text(
+                                                    'Customer: ${names.customer}'
+                                                    '\nWorker: ${names.worker}'
+                                                    '${fmtAdminDate(d.data()['createdAt']).isEmpty ? '' : '\nOpened: ${fmtAdminDate(d.data()['createdAt'])}'}'
+                                                    '\nCommission: ${statusLabel(d.data()['commissionState'] ?? 'deducted_frozen')}'
+                                                    '${d.data()['decision'] != null ? '\nDecision: ${statusLabel(d.data()['decision'])} — ${d.data()['decisionReason']}' : ''}',
+                                                    style: AppType.caption),
+                                                if (d.data()['status'] ==
+                                                    'open') ...[
+                                                  const SizedBox(
+                                                      height: AppSpace.md),
+                                                  SizedBox(
+                                                    width: double.infinity,
+                                                    child: FilledButton(
+                                                        onPressed: _busy
+                                                                .contains(d.id)
                                                             ? null
-                                                            : () => _decide(d),
-                                                    child: const Text(
-                                                        'Review and decide')),
-                                              ),
-                                            ],
-                                          ]),
-                                    ),
+                                                            : () => _decide(d,
+                                                                customerName:
+                                                                    names
+                                                                        .customer,
+                                                                workerName: names
+                                                                    .worker),
+                                                        child: const Text(
+                                                            'Review and decide')),
+                                                  ),
+                                                ],
+                                              ]),
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ),
                             ]));
@@ -1409,7 +1537,8 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
         ),
       );
 
-  Future<void> _decide(QueryDocumentSnapshot<Map<String, dynamic>> d) async {
+  Future<void> _decide(QueryDocumentSnapshot<Map<String, dynamic>> d,
+      {required String customerName, required String workerName}) async {
     var outcome = 'no_action';
     final reason = TextEditingController();
     final ok = await showDialog<bool>(
@@ -1417,30 +1546,35 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
         builder: (_) => StatefulBuilder(
             builder: (context, setState) => AlertDialog(
                   title: const Text('Decide dispute'),
-                  content: Column(mainAxisSize: MainAxisSize.min, children: [
-                    DropdownButton<String>(
-                        value: outcome,
-                        isExpanded: true,
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'customer_upheld',
-                              child: Text('Customer upheld')),
-                          DropdownMenuItem(
-                              value: 'professional_upheld',
-                              child: Text('Professional upheld')),
-                          DropdownMenuItem(
-                              value: 'no_action', child: Text('No action')),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => outcome = v ?? outcome)),
-                    TextField(
-                        controller: reason,
-                        maxLines: 3,
-                        decoration: const InputDecoration(
-                            labelText: 'Decision reason (required)')),
-                    const Text(
-                        'No refund or commission reversal is performed automatically.'),
-                  ]),
+                  content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Customer: $customerName\nWorker: $workerName'),
+                        const SizedBox(height: 12),
+                        DropdownButton<String>(
+                            value: outcome,
+                            isExpanded: true,
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'customer_upheld',
+                                  child: Text('Customer upheld')),
+                              DropdownMenuItem(
+                                  value: 'professional_upheld',
+                                  child: Text('Professional upheld')),
+                              DropdownMenuItem(
+                                  value: 'no_action', child: Text('No action')),
+                            ],
+                            onChanged: (v) =>
+                                setState(() => outcome = v ?? outcome)),
+                        TextField(
+                            controller: reason,
+                            maxLines: 3,
+                            decoration: const InputDecoration(
+                                labelText: 'Decision reason (required)')),
+                        const Text(
+                            'No refund or commission reversal is performed automatically.'),
+                      ]),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(context, false),
@@ -1450,7 +1584,10 @@ class _AdminDisputesState extends State<AdminDisputesScreen> {
                         child: const Text('Record decision')),
                   ],
                 )));
-    if (ok != true) return;
+    if (ok != true) {
+      reason.dispose();
+      return;
+    }
     if (reason.text.trim().isEmpty) {
       if (mounted) {
         adminSnack(context, 'Enter a decision reason. Nothing was recorded.');
