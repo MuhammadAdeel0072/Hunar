@@ -119,11 +119,12 @@ String registrationFeePaymentErrorMessage(Object e) {
     debugPrint('registration fee payment failed: ${e.code} ${e.message ?? ''}');
     return switch (e.code) {
       'permission-denied' =>
-        'Payment was blocked by server rules. Publish the latest Firestore rules, then try again.',
+        'Payment was blocked by server rules (permission-denied). Publish the latest Firestore rules, then try again.',
       'unavailable' ||
       'deadline-exceeded' =>
-        'Network problem. Check your connection and try again.',
-      'unauthenticated' => 'Session expired. Log in again, then pay.',
+        'Network problem (${e.code}). Check your connection and try again.',
+      'unauthenticated' =>
+        'Session expired (unauthenticated). Log in again, then pay.',
       _ => 'Could not pay registration fee (${e.code}). Try again.',
     };
   }

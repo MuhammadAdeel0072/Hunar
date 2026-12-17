@@ -69,7 +69,13 @@ void main() {
     expect(rules2, contains("id == 'regfee_paid_' + request.auth.uid"));
     final rules = File('firestore.rules').readAsStringSync();
     expect(rules, contains('Worker pays the one-time registration fee'));
-    expect(rules, contains('availBefore() >= feeSettingPaisa()'));
+    expect(rules, contains('availBefore() > request.resource.data.availablePaisa'));
+    // feeSettingPaisa is type-safe and called only in the ledger
+    // binding: repeated recomputation + a string/float setting
+    // denied the whole transaction with permission-denied.
+    expect(rules, contains("is number"));
+    expect('feeSettingPaisa()'.allMatches(rules).length, lessThanOrEqualTo(5));
+    expect(registrationFeePaisa({'registrationFee': 500.50}), 50050);
     expect(rules, contains("id == request.auth.uid"));
     expect(rules, isNot(contains('Registration-fee debit at worker approval')));
   });

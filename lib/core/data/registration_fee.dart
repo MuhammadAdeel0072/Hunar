@@ -23,8 +23,11 @@ int registrationFeePaisa(Map<String, dynamic>? settings) {
       : raw is String
           ? (num.tryParse(raw.trim()) ?? 500)
           : 500;
-  final pkr = value.toInt();
-  return (pkr < 0 ? 0 : pkr) * 100;
+  // Match rules feeSettingPaisa() exactly: int(registrationFee * 100).
+  // Truncating PKR first made a fractional setting (500.50) charge
+  // a different amount than rules bound, denying the payment.
+  final paisa = (value * 100).toInt();
+  return paisa < 0 ? 0 : paisa;
 }
 
 /// Charge only when the fee is required, not already verified and
