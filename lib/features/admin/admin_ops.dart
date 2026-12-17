@@ -758,6 +758,24 @@ List<String> announcementRecipients(
   ];
 }
 
+/// Groups for announcement fan-out. Each notification is written as
+/// its OWN request (never a Firestore batch): rules evaluate
+/// typeBindingOk() plus get()/exists() recipient+announcement checks
+/// per document, and a batch shares Firestore's per-request rules
+/// access-call (20) and expression (1000) budgets across ALL its
+/// documents — a batch to more than a handful of users is denied
+/// wholesale with permission-denied even though every single
+/// notification is rule-compliant on its own. Groups only bound
+/// client concurrency; writes inside a group are independent, so one
+/// bad recipient can no longer block delivery to everyone else.
+List<List<String>> announcementFanoutGroups(List<String> recipients,
+    {int concurrency = 10}) {
+  return [
+    for (var i = 0; i < recipients.length; i += concurrency)
+      recipients.skip(i).take(concurrency).toList(),
+  ];
+}
+
 /// Friendly wording for an announcement failure; never raw codes.
 String announcementErrorMessage(Object e, {required bool saved}) {
   final code = e is FirebaseException ? e.code : '';
@@ -851,23 +869,36 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
         'createdAt': FieldValue.serverTimestamp(),
       });
       saved = true;
-      for (var i = 0; i < recipients.length; i += 400) {
-        final batch = db.batch();
-        for (final userId in recipients.skip(i).take(400)) {
-          batch.set(
-            db.collection('notifications').doc(),
-            notificationDocShape(
-              userId: userId,
-              senderId: me,
-              type: 'announcement',
-              title: title,
-              body: body,
-              announcementId: announcementRef.id,
-              createdAt: FieldValue.serverTimestamp(),
-            ),
-          );
-        }
-        await batch.commit();
+      // Individual writes, NOT a batch (see announcementFanoutGroups):
+      // a batch fan-out exceeds the rules access/expression budget
+      // shared across the batch and is denied for everyone.
+      var delivered = 0;
+      Object? firstError;
+      for (final group in announcementFanoutGroups(recipients)) {
+        final results = await Future.wait(group.map((userId) async {
+          try {
+            await db.collection('notifications').doc().set(
+                  notificationDocShape(
+                    userId: userId,
+                    senderId: me,
+                    type: 'announcement',
+                    title: title,
+                    body: body,
+                    announcementId: announcementRef.id,
+                    createdAt: FieldValue.serverTimestamp(),
+                  ),
+                );
+            return true;
+          } catch (e) {
+            firstError ??= e;
+            return false;
+          }
+        }));
+        delivered += results.where((ok) => ok).length;
+      }
+      if (recipients.isNotEmpty && delivered == 0) {
+        throw firstError ??
+            StateError('Announcement notifications were not delivered.');
       }
       await auditAdmin('announcement_send');
       if (mounted) {
@@ -875,7 +906,12 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
             context,
             recipients.isEmpty
                 ? 'Announcement saved. No active users in this group yet.'
-                : 'Announcement sent. It reached ${recipients.length} users.');
+                : delivered < recipients.length
+                    ? 'Announcement sent to $delivered of '
+                        '${recipients.length} users. '
+                        '${recipients.length - delivered} could not be '
+                        'delivered.'
+                    : 'Announcement sent. It reached ${recipients.length} users.');
         _title.clear();
         _body.clear();
       }

@@ -968,28 +968,48 @@ Future<Map<String, dynamic>> adminDirectAction(
           'sentCount': recipients.length,
           'createdAt': FieldValue.serverTimestamp(),
         });
-        for (var i = 0; i < recipients.length; i += 400) {
-          final batch = db.batch();
-          for (final userId in recipients.skip(i).take(400)) {
-            batch.set(
-                db.collection('notifications').doc(),
-                notificationDocShape(
-                  userId: userId,
-                  senderId: me,
-                  type: 'announcement',
-                  title: title,
-                  body: body,
-                  announcementId: announcementRef.id,
-                  createdAt: FieldValue.serverTimestamp(),
-                ));
-          }
-          await batch.commit();
+        // Individual writes, NOT a batch: rules get()/exists() and
+        // expression budgets are shared across a whole batch, so a
+        // batch fan-out to more than a handful of users is denied
+        // wholesale (permission-denied) even when each notification
+        // is compliant alone. Groups only bound concurrency; one
+        // bad recipient cannot block the rest.
+        var delivered = 0;
+        Object? firstError;
+        for (var i = 0; i < recipients.length; i += 10) {
+          final results =
+              await Future.wait(recipients.skip(i).take(10).map((userId) async {
+            try {
+              await db.collection('notifications').doc().set(
+                    notificationDocShape(
+                      userId: userId,
+                      senderId: me,
+                      type: 'announcement',
+                      title: title,
+                      body: body,
+                      announcementId: announcementRef.id,
+                      createdAt: FieldValue.serverTimestamp(),
+                    ),
+                  );
+              return true;
+            } catch (e) {
+              firstError ??= e;
+              return false;
+            }
+          }));
+          delivered += results.where((ok) => ok).length;
+        }
+        if (recipients.isNotEmpty && delivered == 0) {
+          throw firstError ??
+              StateError('Announcement notifications were not delivered.');
         }
         return {
           'ok': true,
-          'sent': recipients.length,
+          'sent': delivered,
           'announcementId': announcementRef.id,
-          'note': 'In-app notifications sent.',
+          'note': delivered < recipients.length
+              ? 'Announcement sent to $delivered of ${recipients.length} users.'
+              : 'In-app notifications sent.',
         };
       case 'adminDecideDispute':
         // Dispute decision logic (the queue UI is in

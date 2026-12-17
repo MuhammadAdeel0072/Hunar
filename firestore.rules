@@ -1913,7 +1913,8 @@ service cloud.firestore {
             || request.resource.data.get('type', '') == 'request_no_offers')
         && request.resource.data.get('type', '') in [
              'new_request', 'new_offer', 'offer_countered',
-             'offer_accepted', 'booking_update', 'announcement',
+             'offer_accepted', 'offer_declined', 'offer_withdrawn',
+             'booking_update', 'announcement',
              'chat_message', 'dispute_update', 'wallet_update',
              'support_update', 'verification_update', 'request_no_offers']
         && request.resource.data.get('title', '') is string
