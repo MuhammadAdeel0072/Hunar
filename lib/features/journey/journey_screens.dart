@@ -1837,6 +1837,105 @@ class _ReviewState extends State<ReviewScreen> {
       );
 }
 
+/// Notification / announcement detail: title + full content.
+/// Opened by a single push from the notifications list (or banner
+/// / push deep link), so one Back returns to Notifications and a
+/// second Back exits it — no duplicate pages in the stack.
+class NotificationDetailScreen extends StatelessWidget {
+  const NotificationDetailScreen({super.key, this.announcementId, this.extra});
+  final String? announcementId;
+
+  /// Notification fields passed from the list/banner tap
+  /// (title/body/type/createdAtMillis/workerMode).
+  final Map<String, dynamic>? extra;
+
+  @override
+  Widget build(BuildContext context) {
+    final workerMode = extra?['workerMode'] == true;
+    final title = extra?['title'] as String?;
+    if (title != null && title.isNotEmpty) {
+      return _page(context, workerMode, extra!);
+    }
+    // Deep link without content (banner/push): load my own
+    // notification for this announcement.
+    final me = _uid;
+    if (me == null || announcementId == null || announcementId == 'detail') {
+      return _page(context, workerMode, const {
+        'title': 'Announcement',
+        'body': 'This announcement is no longer available.',
+        'type': 'announcement',
+      });
+    }
+    return FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      future: _db
+          .collection('notifications')
+          .where('userId', isEqualTo: me)
+          .where('announcementId', isEqualTo: announcementId)
+          .limit(1)
+          .get(),
+      builder: (context, snap) {
+        if (!snap.hasData && !snap.hasError) {
+          return Scaffold(
+              appBar: AppBar(
+                  leading: AppBackButton(
+                      fallback: workerMode
+                          ? '/worker/notifications'
+                          : '/notifications'),
+                  title: const Text('Announcement')),
+              body: const Center(child: CircularProgressIndicator()));
+        }
+        final doc = (snap.data?.docs.isNotEmpty ?? false)
+            ? snap.data!.docs.first.data()
+            : null;
+        return _page(
+            context,
+            workerMode,
+            doc ??
+                const {
+                  'title': 'Announcement',
+                  'body': 'This announcement is no longer available.',
+                  'type': 'announcement',
+                });
+      },
+    );
+  }
+
+  Widget _page(BuildContext context, bool workerMode, Map<String, dynamic> n) {
+    final isAnnouncement = n['type'] == 'announcement';
+    final millis = n['createdAtMillis'] is int
+        ? n['createdAtMillis'] as int
+        : n['createdAt'] is Timestamp
+            ? (n['createdAt'] as Timestamp).millisecondsSinceEpoch
+            : null;
+    return Scaffold(
+      appBar: AppBar(
+          leading: AppBackButton(
+              fallback:
+                  workerMode ? '/worker/notifications' : '/notifications'),
+          title: Text(isAnnouncement ? 'Announcement' : 'Notification')),
+      body: ListView(padding: const EdgeInsets.all(20), children: [
+        Icon(
+            isAnnouncement
+                ? Icons.campaign_outlined
+                : Icons.notifications_outlined,
+            size: 40,
+            color: AppColors.primary),
+        const SizedBox(height: 16),
+        Text(n['title'] as String? ?? 'Notification',
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+        if (millis != null) ...[
+          const SizedBox(height: 6),
+          Text(_dateTimeLabel(DateTime.fromMillisecondsSinceEpoch(millis)),
+              style: const TextStyle(color: AppColors.textSecondary)),
+        ],
+        const SizedBox(height: 16),
+        SelectableText(n['body'] as String? ?? '',
+            style: const TextStyle(fontSize: 16, height: 1.5)),
+      ]),
+    );
+  }
+}
+
 /// SCR-088 Notification centre.
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key, this.workerMode = false});
@@ -1965,10 +2064,30 @@ class _NotificationsState extends State<NotificationsScreen> {
                         return Card(
                           child: ListTile(
                             onTap: () {
-                              // Single tap goes straight to the offer /
-                              // booking / chat; marking read must not
-                              // delay or block the navigation.
-                              context.push(notificationDeepLink(n));
+                              // Single tap, single push: subject
+                              // screen, or detail page (title + full
+                              // content) for announcements and types
+                              // without a subject screen. Never push
+                              // a duplicate Notifications page, so
+                              // Back works once per page.
+                              final route = notificationDeepLink(n);
+                              if (route != '/notifications' &&
+                                  route != '/worker/notifications') {
+                                context.push(route,
+                                    extra: notificationOpensDetail(n)
+                                        ? {
+                                            'title': n['title'],
+                                            'body': n['body'],
+                                            'type': n['type'],
+                                            'workerMode': widget.workerMode,
+                                            'createdAtMillis': n['createdAt']
+                                                    is Timestamp
+                                                ? (n['createdAt'] as Timestamp)
+                                                    .millisecondsSinceEpoch
+                                                : null,
+                                          }
+                                        : null);
+                              }
                               if (unread) {
                                 docs[i].reference.update({
                                   'read': true,

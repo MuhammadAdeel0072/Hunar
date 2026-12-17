@@ -44,7 +44,7 @@ void main() {
       expect(notificationDeepLink({'type': 'support_update'}), '/support');
       expect(notificationDeepLink({'type': 'wallet_update'}),
           '/worker/wallet');
-      expect(notificationDeepLink({}), '/notifications');
+      expect(notificationDeepLink({}), '/notification-detail');
     });
   });
 

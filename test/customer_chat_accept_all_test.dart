@@ -188,8 +188,8 @@ void main() {
       expect(worker, contains('_notifyCustomerPrice'));
       final journey =
           File('lib/features/journey/journey_screens.dart').readAsStringSync();
-      final tap = journey.substring(journey.indexOf('Single tap goes straight'));
-      expect(tap.indexOf('context.push(notificationDeepLink(n))'),
+      final tap = journey.substring(journey.indexOf('Single tap, single push'));
+      expect(tap.indexOf('context.push(route'),
           lessThan(tap.indexOf("docs[i].reference.update")));
     });
   });

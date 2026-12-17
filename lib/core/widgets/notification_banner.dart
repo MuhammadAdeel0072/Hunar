@@ -19,7 +19,7 @@ class NotificationBannerHost extends StatefulWidget {
   final Widget child;
 
   /// Called once with the deep-link route when the banner is tapped.
-  final void Function(String route) onOpen;
+  final void Function(String route, Map<String, dynamic>? extra) onOpen;
 
   @override
   State<NotificationBannerHost> createState() => _NotificationBannerHostState();
@@ -28,6 +28,7 @@ class NotificationBannerHost extends StatefulWidget {
 class _NotificationBannerHostState extends State<NotificationBannerHost> {
   StreamSubscription<User?>? _authSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _notifSub;
+
   /// docId -> createdAt signature last bannered/seen. Deterministic
   /// notification ids are reused on re-events (merge overwrite), so
   /// the same id with a newer createdAt must banner again.
@@ -112,7 +113,18 @@ class _NotificationBannerHostState extends State<NotificationBannerHost> {
     setState(() => _banner = null);
     // Navigate first (single tap, no waiting on the read-marking),
     // then mark read best-effort.
-    widget.onOpen(notificationDeepLink(n));
+    widget.onOpen(
+        notificationDeepLink(n),
+        notificationOpensDetail(n)
+            ? {
+                'title': n['title'],
+                'body': n['body'],
+                'type': n['type'],
+                'createdAtMillis': n['createdAt'] is Timestamp
+                    ? (n['createdAt'] as Timestamp).millisecondsSinceEpoch
+                    : null,
+              }
+            : null);
     if (id != null) {
       try {
         await FirebaseFirestore.instance
