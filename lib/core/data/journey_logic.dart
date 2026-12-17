@@ -376,10 +376,11 @@ Map<String, dynamic> bookingDocShape({
       'createdAt': createdAt,
     };
 
-/// Exact customer address is shown only once BOTH sides accepted:
-/// customer selected the worker (booking created) AND worker accepted
-/// (status moved past awaiting_acceptance). Declined/cancelled never.
+/// Owner rule: worker sees the exact customer address BEFORE accepting
+/// (new-request / bid view and awaiting_acceptance booking) and after
+/// acceptance. Declined/cancelled bookings hide it again.
 bool bookingAddressVisible(Object? status) => const {
+      'awaiting_acceptance',
       'booked',
       'on_the_way',
       'in_progress',

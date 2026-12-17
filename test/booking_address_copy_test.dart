@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hunar_near_me/core/data/journey_logic.dart';
 
 void main() {
-  test('address only after both sides accepted', () {
-    expect(bookingAddressVisible('awaiting_acceptance'), isFalse);
+  test('address before accepting and after acceptance', () {
+    expect(bookingAddressVisible('awaiting_acceptance'), isTrue);
     expect(bookingAddressVisible('declined'), isFalse);
     expect(bookingAddressVisible('cancelled'), isFalse);
     for (final s in ['booked', 'on_the_way', 'in_progress', 'completed']) {
@@ -32,5 +32,14 @@ void main() {
     expect(src, contains('Clipboard.setData'));
     expect(src, contains('Address copied.'));
     expect(src, contains("'Customer address'"));
+  });
+  test('worker request and bid views show address with copy', () {
+    final src =
+        File('lib/features/worker/worker_screens.dart').readAsStringSync();
+    expect(src, contains('customerAddressLine(context, r)'));
+    expect(src, contains('rs.data?.data()'));
+    expect(src, contains("'Customer address:"));
+    expect(src, contains("Key('copy-address')"));
+    expect(src, contains('Address copied.'));
   });
 }

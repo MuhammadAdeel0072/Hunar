@@ -1,11 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart'
     show
+        bookingAddressOf,
         feeStatusInfo,
         offerDocShape,
         statusLabel,
@@ -1726,7 +1728,6 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                           itemBuilder: (context, i) {
                             final d = docs[i];
                             final r = d.data();
-                            final loc = (r['location'] as Map?) ?? const {};
                             return Card(
                               child: Padding(
                                 padding: const EdgeInsets.all(14),
@@ -1753,8 +1754,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                       Text(r['description'] as String? ?? '',
                                           style: AppType.body),
                                       const SizedBox(height: AppSpace.sm),
-                                      _MetaLine(Icons.place_outlined,
-                                          '${loc['areaLabel'] ?? ''}'),
+                                      customerAddressLine(context, r),
                                       _MetaLine(Icons.gavel_outlined,
                                           '${r['offerCount'] ?? 0} ${r['offerCount'] == 1 ? 'bid' : 'bids'} so far'),
                                       _MetaLine(
@@ -1785,6 +1785,41 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
       bottomNavigationBar: const WorkerNav(index: 1),
     );
   }
+}
+
+
+/// Customer exact address + copy, shown to the worker BEFORE accepting
+/// (new request / my bid) per owner rule; booking detail shows it too.
+Widget customerAddressLine(
+    BuildContext context, Map<String, dynamic>? request) {
+  final a = bookingAddressOf(request: request);
+  if (a.address.isEmpty) return const SizedBox.shrink();
+  final text =
+      a.landmark.isEmpty ? a.address : '${a.address}\nLandmark: ${a.landmark}';
+  return Padding(
+    padding: const EdgeInsets.only(top: 2),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Icon(Icons.place_outlined,
+          size: 16, color: AppColors.textSecondary),
+      const SizedBox(width: 6),
+      Expanded(child: Text('Customer address: $text', style: AppType.caption)),
+      IconButton(
+        key: const Key('copy-address'),
+        tooltip: 'Copy address',
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+        icon: const Icon(Icons.content_copy_outlined, size: 18),
+        onPressed: () async {
+          await Clipboard.setData(ClipboardData(
+              text: a.landmark.isEmpty
+                  ? a.address
+                  : '${a.address} (Landmark: ${a.landmark})'));
+          if (context.mounted) _snack(context, 'Address copied.');
+        },
+      ),
+    ]),
+  );
 }
 
 /// Icon + fact line inside a card; hidden when there is nothing to say.
@@ -2111,6 +2146,16 @@ class _MyBidsState extends State<MyBidsScreen> {
                                   StatusBadge(
                                       label: statusLabel(o['status']),
                                       tone: statusTone(o['status'])),
+                                  if (active)
+                                    StreamBuilder<
+                                        DocumentSnapshot<Map<String, dynamic>>>(
+                                      stream: _db
+                                          .collection('requests')
+                                          .doc('${o['requestId']}')
+                                          .snapshots(),
+                                      builder: (_, rs) => customerAddressLine(
+                                          context, rs.data?.data()),
+                                    ),
                                   if ('${o['message'] ?? ''}'.isNotEmpty) ...[
                                     const SizedBox(height: AppSpace.sm),
                                     Text('${o['message']}',
