@@ -115,7 +115,7 @@ class _WalletState extends State<WalletScreen> {
       final result = await payRegistrationFeeThroughWallet(_db, uid);
       _snack(registrationFeePaymentMessage(result));
     } catch (e) {
-      _snack('Could not pay registration fee. Try again.');
+      _snack(registrationFeePaymentErrorMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

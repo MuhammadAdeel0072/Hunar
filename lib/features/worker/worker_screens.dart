@@ -139,9 +139,8 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
     try {
       final r = await payRegistrationFeeThroughWallet(_db, uid);
       if (mounted) _snack(context, registrationFeePaymentMessage(r));
-    } catch (_) {
-      if (mounted)
-        _snack(context, 'Could not pay registration fee. Try again.');
+    } catch (e) {
+      if (mounted) _snack(context, registrationFeePaymentErrorMessage(e));
     } finally {
       if (mounted) setState(() => _payingFee = false);
     }
@@ -1284,10 +1283,10 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                             setState(() => _feeStatus = 'verified');
                           }
                         }
-                      } catch (_) {
+                      } catch (e) {
                         if (mounted) {
-                          _snack(context,
-                              'Could not pay registration fee. Try again.');
+                          _snack(
+                              context, registrationFeePaymentErrorMessage(e));
                         }
                       } finally {
                         if (mounted) setState(() => _busy = false);
