@@ -69,7 +69,9 @@ String notificationDeepLink(Map<String, dynamic> n) {
     return '/request/$requestId/offers';
   }
   if (type == 'support_update') return '/support';
-  if (type == 'wallet_update') return '/worker/wallet';
+  if (type == 'wallet_update' || type == 'registration_fee_paid') {
+    return '/worker/wallet';
+  }
   // No subject screen (verification/dispute without a booking,
   // unknown types): open the notification detail page. Returning
   // '/notifications' here pushed a duplicate notifications page,
@@ -120,6 +122,7 @@ bool shouldShowNotificationBanner({
     'chat_message',
     'new_request',
     'wallet_update',
+    'registration_fee_paid',
     'dispute_update',
     'support_update',
     'verification_update',

@@ -488,8 +488,7 @@ class HelpScreen extends ConsumerWidget {
           leading: Icon(Icons.payments_outlined, color: AppColors.primary),
           title: Text('How do I pay the worker fee?'),
           subtitle: Text(
-              'Send the registration fee by EasyPaisa/JazzCash from your '
-              'worker profile and enter the reference number. An admin will verify it.'),
+              'Top up your wallet, then tap Pay through wallet. The one-time fee is deducted from your balance and status becomes Paid.'),
         )),
         const Card(
             child: ListTile(

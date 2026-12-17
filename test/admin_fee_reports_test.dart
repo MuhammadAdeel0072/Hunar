@@ -52,8 +52,11 @@ void main() {
       final wallet =
           File('lib/features/worker/wallet_screen.dart').readAsStringSync();
       expect(wallet, contains('Pay through wallet'));
-      expect(wallet, contains('registrationFeeLedgerId(uid)'));
-      expect(wallet, contains("'feeStatus': 'verified'"));
+      expect(wallet, contains('payRegistrationFeeThroughWallet'));
+      final service = File('lib/core/data/registration_fee_payment.dart')
+          .readAsStringSync();
+      expect(service, contains('registrationFeeLedgerId(uid)'));
+      expect(service, contains("'feeStatus': 'verified'"));
     });
     test('manual pay 2000 -> 1500, insufficient and legacy guards', () {
       expect(
