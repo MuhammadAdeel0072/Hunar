@@ -2522,14 +2522,11 @@ class AdminMoreScreen extends StatelessWidget {
                   } catch (e) {
                     logLoadError('admin logout', e);
                   } finally {
-                    // First welcome/authentication screen: '/'
-                    // renders Welcome (Register Customer/Worker,
-                    // Login, Admin login, Install Hunar) when
-                    // signed out. If sign-out failed, session
-                    // restore routes the still-signed-in, locked
-                    // Admin back to Admin login instead of leaving
-                    // this Admin screen open.
-                    router.go('/');
+                    // First welcome/authentication screen directly:
+                    // '/welcome' bypasses session restore, which
+                    // sent a still-cached Admin session back to
+                    // Admin login after logout.
+                    router.go('/welcome');
                   }
                 }),
           ]),
