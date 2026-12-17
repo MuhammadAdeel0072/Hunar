@@ -137,10 +137,25 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
     return Scaffold(
       appBar: AppBar(
           automaticallyImplyLeading: false,
-          title: const Text('Worker dashboard'),
+          // Match the customer/admin dashboard headers: green
+          // gradient with white title and actions, same layout.
+          backgroundColor: AppColors.primary,
+          foregroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          flexibleSpace: const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [AppColors.primary, AppColors.primaryPressed],
+              ),
+            ),
+          ),
+          title: const Text('Worker dashboard',
+              style: TextStyle(color: Colors.white)),
           actions: [
             IconButton(
-              icon: const NotificationBadgeIcon(),
+              icon: const NotificationBadgeIcon(color: Colors.white),
               tooltip: 'Notifications',
               onPressed: () => context.push('/worker/notifications'),
             ),
