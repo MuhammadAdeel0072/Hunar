@@ -268,10 +268,11 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
 
 // ------------------------------------------------------------ bookings
 
-/// Admin booking list card: price in the top-right corner and the
-/// status chip in the opposite (bottom-left) corner, matching the
-/// customer/worker booking cards; long category/worker text
-/// ellipsizes and the actions wrap, so nothing overflows.
+/// Admin booking list card: title + price on the top row, worker/date
+/// below, then one aligned bottom row — status chip bottom-left and
+/// actions bottom-right sharing the same right edge. Extra actions
+/// (Force complete / Cancel) sit on their own right-aligned row so
+/// nothing scatters or overflows on narrow screens.
 Widget adminBookingCard({
   required Map<String, dynamic> booking,
   required String status,
@@ -281,25 +282,39 @@ Widget adminBookingCard({
 }) {
   final category = adminStr(booking, 'category', 'Booking');
   final date = fmtAdminDate(booking['createdAt']);
+  // Compact action buttons: no default min-size/padding, so the text
+  // itself defines the right edge and every action lines up.
+  ButtonStyle actionStyle({Color? color, bool last = false}) =>
+      TextButton.styleFrom(
+        foregroundColor: color,
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        // Last action has no right padding: its text ends flush with
+        // the price's right edge.
+        padding: EdgeInsets.fromLTRB(10, 6, last ? 0 : 10, 6),
+        textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+      );
+  final hasExtraActions = onForceComplete != null || onCancel != null;
   return Card(
     child: Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
               child: Text(category,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700))),
-          const SizedBox(width: 8),
-          Flexible(
-              child: Text(pkr(adminNum(booking, 'agreedPrice')),
-                  maxLines: 1,
-                  softWrap: false,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontWeight: FontWeight.w700))),
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w700))),
+          const SizedBox(width: 12),
+          Text(pkr(adminNum(booking, 'agreedPrice')),
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.right,
+              style:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
         ]),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         Text(
             'Worker: ${adminStr(booking, 'workerName', '—')}'
             '${date.isEmpty ? '' : ' • $date'}',
@@ -307,34 +322,33 @@ Widget adminBookingCard({
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
                 fontSize: 12.5, color: AppColors.textSecondary)),
-        const SizedBox(height: 8),
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Flexible(
-              child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: AdminStatusChip(status))),
+        const SizedBox(height: 10),
+        Row(children: [
+          Flexible(child: AdminStatusChip(status)),
           const SizedBox(width: 8),
-          Flexible(
-            flex: 2,
-            child: Wrap(
-                alignment: WrapAlignment.end,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  TextButton(
-                      onPressed: onDetails, child: const Text('Details')),
-                  if (onForceComplete != null)
-                    TextButton(
-                        onPressed: onForceComplete,
-                        child: const Text('Force complete')),
-                  if (onCancel != null)
-                    TextButton(
-                        style: TextButton.styleFrom(
-                            foregroundColor: AppColors.danger),
-                        onPressed: onCancel,
-                        child: const Text('Cancel')),
-                ]),
-          ),
+          const Spacer(),
+          TextButton(
+              style: actionStyle(last: true),
+              onPressed: onDetails,
+              child: const Text('Details')),
         ]),
+        if (hasExtraActions) ...[
+          const SizedBox(height: 2),
+          SizedBox(
+              width: double.infinity,
+              child: Wrap(alignment: WrapAlignment.end, children: [
+                if (onForceComplete != null)
+                  TextButton(
+                      style: actionStyle(last: onCancel == null),
+                      onPressed: onForceComplete,
+                      child: const Text('Force complete')),
+                if (onCancel != null)
+                  TextButton(
+                      style: actionStyle(color: AppColors.danger, last: true),
+                      onPressed: onCancel,
+                      child: const Text('Cancel')),
+              ])),
+        ],
       ]),
     ),
   );
