@@ -34,7 +34,8 @@ void main() {
     final details = tester.getRect(find.text('Details'));
     final status = tester.getRect(find.text('Completed'));
     final title = tester.getRect(find.text('AC Repair'));
-    expect(details.right, closeTo(price.right, 1));
+    expect(tester.getRect(find.byType(OutlinedButton)).right,
+        closeTo(price.right, 1));
     expect(status.left, closeTo(title.left + 8, 1)); // chip inner padding
     // Status and Details share the bottom row.
     expect((status.center.dy - details.center.dy).abs(), lessThan(12));
@@ -57,7 +58,8 @@ void main() {
     final cancel = tester.getRect(find.text('Cancel'));
     final status = tester.getRect(find.text('Booked'));
     // Every action ends on the same right edge as the price.
-    expect(details.right, closeTo(price.right, 1));
+    expect(tester.getRect(find.byType(OutlinedButton)).right,
+        closeTo(price.right, 1));
     expect(cancel.right, closeTo(price.right, 1));
     // Force complete is below Details, left of / above Cancel.
     expect(force.top, greaterThan(details.bottom - 4));

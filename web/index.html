@@ -100,5 +100,17 @@
       }
     })();
   </script>
+  <script>
+    // When a new deploy's service worker takes over, reload once so users
+    // never stay on a stale cached bundle after a hard refresh.
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      var hunarReloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (hunarReloaded) return;
+        hunarReloaded = true;
+        window.location.reload();
+      });
+    }
+  </script>
 </body>
 </html>
