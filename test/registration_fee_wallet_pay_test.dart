@@ -1,10 +1,59 @@
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hunar_near_me/core/data/journey_logic.dart';
 import 'package:hunar_near_me/core/data/registration_fee.dart';
+import 'package:hunar_near_me/core/widgets/registration_fee_gate.dart';
 
 void main() {
+  group('fee switch', () {
+    test('off unless exactly true with a valid amount', () {
+      for (final settings in <Map<String, dynamic>?>[
+        null,
+        {},
+        {'registrationFee': 500},
+        {'registrationFee': 500, 'registrationFeeEnabled': false},
+        {'registrationFee': 500, 'registrationFeeEnabled': 'true'},
+        {'registrationFee': 500, 'registrationFeeEnabled': 1},
+        {'registrationFeeEnabled': true},
+        {'registrationFeeEnabled': true, 'registrationFee': 0},
+        {'registrationFeeEnabled': true, 'registrationFee': -5},
+        {'registrationFeeEnabled': true, 'registrationFee': '500'},
+        {'registrationFeeEnabled': true, 'registrationFee': 100001},
+        {'registrationFeeEnabled': true, 'registrationFee': double.nan},
+      ]) {
+        expect(registrationFeeEnabled(settings), isFalse, reason: '$settings');
+      }
+      expect(
+          registrationFeeEnabled(
+              {'registrationFeeEnabled': true, 'registrationFee': 750}),
+          isTrue);
+    });
+
+    test('settings screen refuses an amount it cannot store', () {
+      expect(registrationFeeInputError('', enabled: false), isNull);
+      expect(registrationFeeInputError('0', enabled: false), isNull);
+      expect(registrationFeeInputError('750', enabled: true), isNull);
+      expect(registrationFeeInputError('', enabled: true), isNotNull);
+      expect(registrationFeeInputError('0', enabled: true), isNotNull);
+      for (final bad in ['abc', '-1', '100001', '7.5']) {
+        expect(registrationFeeInputError(bad, enabled: false), isNotNull,
+            reason: bad);
+      }
+    });
+
+    testWidgets('professional sees no fee while the setting is unavailable',
+        (tester) async {
+      bool? shown;
+      await tester.pumpWidget(RegistrationFeeGate(builder: (_, on) {
+        shown = on;
+        return const SizedBox.shrink();
+      }));
+      expect(shown, isFalse);
+    });
+  });
+
   test('unpaid shown, paid after verified', () {
     expect(feeStatusInfo({'feeStatus': 'unpaid'}).label, 'Unpaid');
     expect(feeStatusInfo({'feeStatus': 'verified'}).label, 'Paid');
@@ -55,8 +104,9 @@ void main() {
     expect(service, contains('registrationFeePaymentErrorMessage'));
     expect(service, contains('Publish the latest Firestore rules'));
     expect(registrationFeePaisa({'registrationFee': 500.0}), 50000);
-    expect(registrationFeePaisa({'registrationFee': '500'}), 50000);
-    expect(registrationFeePaisa(null), 50000);
+    // No amount is assumed when the setting is missing or invalid.
+    expect(registrationFeePaisa({'registrationFee': '500'}), 0);
+    expect(registrationFeePaisa(null), 0);
     expect(wallet, contains('payRegistrationFeeThroughWallet'));
     final worker =
         File('lib/features/worker/worker_screens.dart').readAsStringSync();

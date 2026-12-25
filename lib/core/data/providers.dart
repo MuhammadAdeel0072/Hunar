@@ -268,8 +268,14 @@ final workersProvider =
       .snapshots(includeMetadataChanges: true)
       .listen(
     (snap) {
-      final workers = filterWorkers(snap.docs.map(Worker.fromDoc).toList(),
-          category: category, loc: loc);
+      final workers = filterWorkers(
+          // Without an approved trade there is nothing to offer yet.
+          snap.docs
+              .map(Worker.fromDoc)
+              .where((w) => w.service.isNotEmpty)
+              .toList(),
+          category: category,
+          loc: loc);
       if (!snap.metadata.isFromCache) {
         serverConfirmed = true;
         holdEmpty?.cancel();
@@ -324,6 +330,21 @@ final categoriesProvider = StreamProvider<List<String>>((ref) {
       });
     return rows.map((r) => r.name).toList();
   });
+});
+
+/// Live category documents by lower-cased name (price guidance).
+final categoryDataProvider =
+    StreamProvider<Map<String, Map<String, dynamic>>>((ref) {
+  if (!firebaseReady) return Stream.value(const {});
+  return FirebaseFirestore.instance
+      .collection('categories')
+      .where('active', isEqualTo: true)
+      .limit(200)
+      .snapshots()
+      .map((s) => {
+            for (final d in s.docs)
+              '${d.data()['name'] ?? ''}'.trim().toLowerCase(): d.data(),
+          });
 });
 
 /// Live admin-managed "What do you need?" sub-options per category

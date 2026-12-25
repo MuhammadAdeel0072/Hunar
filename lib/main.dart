@@ -1,9 +1,13 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/app_check_bootstrap.dart';
 import 'core/app_config.dart';
+import 'core/app_version.dart';
 import 'core/branding.dart';
 import 'core/data/fcm_service.dart';
 import 'core/build_flags.dart';
@@ -47,8 +51,19 @@ class _FirebaseBootstrapState extends ConsumerState<FirebaseBootstrap> {
 
   Future<void> _initializeFirebase() async {
     try {
-      await Firebase.initializeApp(options: platformFirebaseOptions)
+      final problem = emulatorProblem(
+          useEmulators: kUseEmulators, release: kReleaseMode, web: kIsWeb);
+      if (problem != null) throw StateError(problem);
+      await Firebase.initializeApp(
+              options: kUseEmulators
+                  ? emulatorFirebaseOptions
+                  : platformFirebaseOptions)
           .timeout(const Duration(seconds: 15));
+      if (kUseEmulators) {
+        FirebaseFirestore.instance.useFirestoreEmulator('127.0.0.1', 8080);
+        FirebaseFunctions.instance.useFunctionsEmulator('127.0.0.1', 5001);
+        await FirebaseAuth.instance.useAuthEmulator('127.0.0.1', 9099);
+      }
       await activateAppCheck();
       AppConfig.firebaseReady = true;
       FcmService.instance.onOpen = (route, m) => appRouter.push(route, extra: {
@@ -107,7 +122,8 @@ class HunarApp extends ConsumerWidget {
         builder: (context, child) => PresenceHost(
           child: NotificationBannerHost(
             onOpen: (route, extra) => appRouter.push(route, extra: extra),
-            child: WideScreenFrame(child: child ?? const SizedBox.shrink()),
+            child: WideScreenFrame(
+                child: UpdateGate(child: child ?? const SizedBox.shrink())),
           ),
         ),
       );

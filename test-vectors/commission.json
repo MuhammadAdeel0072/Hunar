@@ -1,0 +1,10 @@
+{
+  "comment": "Commission in paisa, rounded half up. Checked in Dart, TypeScript and the Firestore rules.",
+  "cases": [
+    { "pricePkr": 1000, "bps": 500, "commissionPaisa": 5000 },
+    { "pricePkr": 1, "bps": 500, "commissionPaisa": 5 },
+    { "pricePkr": 333, "bps": 500, "commissionPaisa": 1665 },
+    { "pricePkr": 1000, "bps": 0, "commissionPaisa": 0 },
+    { "pricePkr": 3, "bps": 250, "commissionPaisa": 8 }
+  ]
+}

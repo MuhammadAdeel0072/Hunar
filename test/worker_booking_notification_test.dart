@@ -47,10 +47,10 @@ void main() {
     });
 
     test('accepting an offer notifies the worker about the booking', () {
-      final journey =
-          File('lib/features/journey/journey_screens.dart').readAsStringSync();
-      expect(journey, contains("title: 'New booking received'"));
-      expect(journey, contains('tap to view and accept the booking'));
+      final bookings =
+          File('lib/core/data/booking_repository.dart').readAsStringSync();
+      expect(bookings, contains("title: 'New booking received'"));
+      expect(bookings, contains('Tap to view and accept the booking'));
     });
   });
 

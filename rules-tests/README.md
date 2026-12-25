@@ -1,25 +1,24 @@
-# Firestore rules emulator tests (Stage 6 scaffold)
+# Firestore rules emulator tests
 
-Status: **scaffold, not yet run.** The VM used for Stages 4-6
-has no Java and no firebase-tools, so these tests have never
-executed. Do not claim rules are emulator-verified until someone
-runs them and records the result.
+CI (`.github/workflows/ci.yml`) runs these on every pull request and
+before every published build. They cover only part of the rules so
+far; see the coverage list below.
 
 ## Run (Windows or any machine with Java 11+)
 
 ```powershell
 cd rules-tests
-npm install
+npm ci
 npm test
 ```
 
 `npm test` starts the Firestore emulator (port 8080, from the
 root `firebase.json`) via `firebase emulators:exec` and runs
-`rules.test.mjs` against the real `../firestore.rules`.
-No production project is touched: the emulator is local and the
-project id is only a namespace.
+every `*.test.mjs` file against the real `../firestore.rules`.
+No production project is touched: the emulator is local, and Firebase
+keeps `demo-` project ids such as `demo-hunar` away from live projects.
 
-## Coverage in this scaffold
+## Coverage
 
 - Rating aggregate transaction (Stage 4): exact delta succeeds;
   inflated aggregate fails; duplicate review fails; worker
@@ -30,7 +29,15 @@ project id is only a namespace.
   mismatched `msg_` id fails; non-participant send fails.
 - Reviewed flag: worker cannot flip it; customer cannot flip it
   without the review document.
+- Registration fee paid from the wallet: the balance must cover the
+  fee and the amount must equal the configured fee; a refused payment
+  changes nothing.
 
-Extend this file (money binding, suspension, notifications)
-before relying on it as a CI gate; then wire it into
-`.github/workflows/ci.yml` with a Java setup step.
+- Trades (`trades.test.mjs`): identity first, one decision for each
+  trade, required checks or a logged exception, no work in a trade
+  that is not approved, own cases refused.
+- Administrators (`admin.test.mjs`): second factor, and every change
+  bound to an audit entry of the same write.
+- Money, lifecycle, privacy and request details have a file each.
+
+Not covered: Storage rules and notifications.

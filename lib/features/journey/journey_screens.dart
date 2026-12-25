@@ -4,28 +4,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/data/bidding_logic.dart';
 import '../../core/data/category_icons.dart';
 import '../../core/data/booking_logic.dart';
+import '../../core/data/booking_repository.dart';
 import '../../core/data/dispute_logic.dart';
 import '../../core/data/journey_logic.dart'
-    show bookingAddressOf, bookingAddressVisible, bookingDocShape, statusLabel;
+    show bookingAddressOf, bookingAddressVisible, statusLabel;
+import '../../core/data/lifecycle.dart';
+import '../../core/data/request_details.dart';
 import '../../core/data/notification_logic.dart';
 import '../../core/data/notifications.dart';
 import '../profile/local_profile.dart';
-import '../../core/data/wallet_logic.dart';
 import '../../core/data/providers.dart';
 import '../../core/models/models.dart' show RequestDraft;
 import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
+import '../../core/data/trade_approval.dart';
+import '../../core/widgets/reason_dialog.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../chat/chat_screens.dart' show openChat, openChatWithWorker;
 import '../chat/chat_models.dart' show chatClosedForBookingStatus;
 import '../profile/profile_extras.dart' show FavouriteButton;
+import '../request/request_recovery.dart';
 import '../../core/widgets/pull_to_refresh.dart';
+import '../../core/data/transactions.dart';
 
 export '../chat/chat_screens.dart'
     show ChatInboxScreen, ChatRoomScreen, openChat;
@@ -58,6 +65,7 @@ Widget _workerHeader({
   required int reviews,
   required bool available,
   required bool verified,
+  int completedJobs = 0,
   String? photoData,
   String? photoUrl,
 }) =>
@@ -92,6 +100,11 @@ Widget _workerHeader({
             spacing: AppSpace.sm,
             runSpacing: AppSpace.xs,
             children: [
+              if (completedJobs > 0)
+                Text(
+                    '$completedJobs completed '
+                    '${completedJobs == 1 ? 'job' : 'jobs'}',
+                    style: AppType.caption),
               if (reviews > 0)
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   const Icon(Icons.star, size: 16, color: AppColors.accent),
@@ -109,6 +122,53 @@ Widget _workerHeader({
             ]),
       ])),
     ]);
+
+/// What was checked for this professional, and when (FR-CUS-007). It
+/// names the checks and never promises more than them.
+class WorkerChecks extends StatelessWidget {
+  const WorkerChecks({super.key, required this.worker});
+  final Map<String, dynamic> worker;
+
+  static String _on(DateTime? d) =>
+      d == null ? '' : ' on ${_dateTimeLabel(d).split(' • ').first}';
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = worker['identityCheck'];
+    final day = identity is Map ? identity['checkedOn'] : null;
+    final trades = checkedTrades(worker);
+    if (identity == null && trades.isEmpty) return const SizedBox.shrink();
+    Widget line(IconData icon, String title, String detail) => ListTile(
+        leading: Icon(icon, color: AppColors.primary),
+        title: Text(title),
+        subtitle: detail.isEmpty ? null : Text(detail));
+    return Card(
+      child: Column(children: [
+        if (identity != null)
+          line(
+              Icons.badge_outlined,
+              'CNIC checked in person',
+              day is Timestamp
+                  ? 'By our staff${_on(day.toDate())}'
+                  : 'By our staff'),
+        for (final t in trades)
+          line(
+              Icons.handyman_outlined,
+              t.trade,
+              t.checks.isEmpty
+                  ? 'Approved before separate trade checks began'
+                  : '${t.checks.join(', ')}${_on(t.on)}'),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Text(
+              'These checks show what we looked at on that day. They are not '
+              'a guarantee of the work.',
+              style: AppType.caption),
+        ),
+      ]),
+    );
+  }
+}
 
 /// SCR-037/038/039/040 Worker profile, portfolio, reviews, services.
 class WorkerProfileScreen extends ConsumerStatefulWidget {
@@ -178,15 +238,17 @@ class _WorkerProfileState extends ConsumerState<WorkerProfileScreen> {
           return ListView(padding: const EdgeInsets.all(16), children: [
             _workerHeader(
                 name: name,
-                service: '${m['mainTrade'] ?? ''}',
+                service: shownTrade(m),
                 area: '${m['areaLabel'] ?? ''}',
                 rating: ((m['ratingAvg'] as num?) ?? 0).toDouble(),
                 reviews: ((m['reviewCount'] as num?) ?? 0).toInt(),
                 available: m['available'] == true,
-                verified: m['verifiedId'] == true,
+                verified: m['identityCheck'] != null,
+                completedJobs: ((m['completedJobs'] as num?) ?? 0).toInt(),
                 photoData: m['photoData'] as String?,
                 photoUrl: m['photoUrl'] as String?),
             const SizedBox(height: 16),
+            WorkerChecks(worker: m),
             Card(
                 child: ListTile(
               title: const Text('Base fee'),
@@ -364,7 +426,7 @@ class _RealProfileActions extends ConsumerWidget {
                         }
                         ref.read(requestDraftProvider.notifier).state =
                             RequestDraft(
-                                category: service ?? 'Electrician',
+                                category: service ?? '',
                                 targetWorkerId: workerId);
                         context.push('/request/new?targeted=1');
                       })),
@@ -553,110 +615,13 @@ class _OffersState extends State<OffersScreen> {
   /// disappears at once, and only comes back if accepting fails.
   bool _accepted = false;
 
-  /// FR-BID-008: atomic one-winner selection. Transaction re-reads
-  /// request + every bid, deterministic booking id makes a second
-  /// booking structurally impossible, losing bids close in the same
-  /// transaction, unaccepted counter price is never used.
   Future<void> _acceptReal(
       QueryDocumentSnapshot<Map<String, dynamic>> offer) async {
-    final o = offer.data();
     setState(() => _accepted = true);
-    final bookingRef =
-        _db.collection('bookings').doc(bookingDocId(widget.requestId));
     try {
-      final all = await _db
-          .collection('offers')
-          .where('requestId', isEqualTo: widget.requestId)
-          .limit(100)
-          .get();
-      // Existing-booking check via query, never tx.get(bookingRef):
-      // the booking does not exist yet and published rules read
-      // resource.data, so that get was permission-denied and every
-      // first accept failed disguised as "may have expired".
-      final existingBooking = await _db
-          .collection('bookings')
-          .where('customerId', isEqualTo: _uid)
-          .where('requestId', isEqualTo: widget.requestId)
-          .limit(1)
-          .get();
-      if (existingBooking.docs.isNotEmpty) {
-        throw StateError('A booking already exists for this request.');
-      }
-      await _db.runTransaction((tx) async {
-        final reqRef = _db.collection('requests').doc(widget.requestId);
-        final reqSnap = await tx.get(reqRef);
-        final req = reqSnap.data() ?? {};
-        final exp = req['expiresAt'];
-        final reqMap = {
-          ...req,
-          if (exp is Timestamp) 'expiresAt': exp.toDate()
-        };
-        final block = acceptOfferBlockReason(
-          request: reqMap,
-          offer: o,
-          customerId: _uid ?? '',
-          now: DateTime.now(),
-        );
-        if (block != null) throw StateError(block);
-        final snaps = <String, Map<String, dynamic>>{};
-        for (final d in all.docs) {
-          snaps[d.id] = (await tx.get(d.reference)).data() ?? {};
-        }
-        final plan = winnerSelectionPlan(
-          offers: [for (final e in snaps.entries) (id: e.key, data: e.value)],
-          winnerOfferId: offer.id,
-        );
-        final winner = snaps[offer.id]!;
-        // No tx.get(bookingRef) existence check (missing-doc read is
-        // denied by published rules). One-winner safety comes from
-        // the deterministic booking id + this transaction re-reading
-        // the request: a concurrent accept flips it to booked and
-        // the retry sees the block reason above.
-        final sysSnap = await tx.get(_db.collection('settings').doc('system'));
-        final bps = commissionBps(sysSnap.data()?['commissionBps']);
-        final winnerId = winner['workerId'] as String? ?? '';
-        if (winnerId.isEmpty ||
-            winnerId == _uid ||
-            winner['requestId'] != widget.requestId) {
-          throw StateError('Winning bid is invalid.');
-        }
-        tx.set(
-            bookingRef,
-            bookingDocShape(
-              requestId: widget.requestId,
-              customerId: _uid!,
-              workerId: winner['workerId'] as String? ?? '',
-              workerName: winner['workerName'] as String? ?? '',
-              category: req['category'] as String? ??
-                  winner['category'] as String? ??
-                  '',
-              agreedPrice: agreedBidPrice(winner),
-              commissionBps: bps,
-              commissionPaisa: commissionPaisa(
-                  agreedPricePkr: agreedBidPrice(winner).toInt(), bps: bps),
-              offerId: offer.id,
-              scheduledAt: req['scheduledAt'],
-              createdAt: FieldValue.serverTimestamp(),
-            ));
-        tx.update(reqRef, {
-          'status': 'booked',
-          'bookingId': bookingRef.id,
-          'assignedWorkerId': winner['workerId'],
-        });
-        plan.forEach((id, status) {
-          tx.update(_db.collection('offers').doc(id), {'status': status});
-        });
-      });
-      await sendNotification(
-        userId: o['workerId'] as String? ?? '',
-        type: 'offer_accepted',
-        title: 'New booking received',
-        body: '${o['category'] ?? ''} • ${pkr(agreedBidPrice(o))} — '
-            'tap to view and accept the booking.',
-        requestId: widget.requestId,
-        bookingId: bookingRef.id,
-      );
-      if (mounted) context.go('/booking/${bookingRef.id}');
+      final bookingId = await BookingRepository()
+          .select(requestId: widget.requestId, offerId: offer.id);
+      if (mounted) context.go('/booking/$bookingId');
     } catch (e) {
       logLoadError('accept offer', e);
       if (mounted) {
@@ -677,7 +642,10 @@ class _OffersState extends State<OffersScreen> {
   // request is denied wholesale because other workers' offers are
   // not readable. The customer (request owner) sees all offers; a
   // worker sees only their own offer on this request.
-  Widget _realOffers({required bool isCustomer, required String customerId}) =>
+  Widget _realOffers(
+          {required bool isCustomer,
+          required String customerId,
+          required Map<String, dynamic> request}) =>
       StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         key: ValueKey(_retry),
         stream: isCustomer
@@ -710,10 +678,8 @@ class _OffersState extends State<OffersScreen> {
           final docs = _accepted
               ? <QueryDocumentSnapshot<Map<String, dynamic>>>[]
               : (snap.data!.docs
-                  .where((d) =>
-                      !isCustomer ||
-                      const {'pending', 'countered'}
-                          .contains(d.data()['status'] ?? 'pending'))
+                  .where(
+                      (d) => !isCustomer || quoteSelectable(d.data(), request))
                   .toList()
                 ..sort((a, b) => ((a.data()['price'] as num?) ?? 0)
                     .compareTo((b.data()['price'] as num?) ?? 0)));
@@ -767,7 +733,9 @@ class _OffersState extends State<OffersScreen> {
                     price: ((o['price'] as num?) ?? 0).toInt(),
                     message: o['message'] as String?,
                     etaMinutes: (o['etaMinutes'] as num?)?.toInt(),
-                    status: o['status'] as String? ?? 'pending',
+                    status: isCustomer
+                        ? o['status'] as String? ?? 'pending'
+                        : quoteStatusFor(o, request),
                     counterPrice: (o['counterPrice'] as num?)?.toInt(),
                     // The list is sorted by price, cheapest first.
                     lowest: isCustomer && i == 0 && docs.length > 1,
@@ -780,7 +748,10 @@ class _OffersState extends State<OffersScreen> {
                             ? o['workerName'] as String? ?? ''
                             : 'Customer',
                         requestId: widget.requestId),
-                    onCounter: !isCustomer
+                    // A standby quotation is selected at its price; new
+                    // negotiation needs the request to be reopened.
+                    onCounter: !isCustomer ||
+                            request['status'] == 'action_needed'
                         ? null
                         : () async {
                             final price = await _counterDialog(context,
@@ -905,8 +876,20 @@ class _OffersState extends State<OffersScreen> {
                   final reqStatus = reqData['status'] as String?;
                   final customerId = reqData['customerId'] as String? ?? '';
                   final isCustomer = customerId == _uid;
+                  if (isCustomer && reqStatus == 'awaiting_professional') {
+                    return FriendlyEmpty(
+                      icon: Icons.hourglass_top_outlined,
+                      title: 'Waiting for the professional',
+                      subtitle: 'You selected a quotation. The others are on '
+                          'standby until the professional answers. You can '
+                          'withdraw your selection from the booking.',
+                      actionLabel: 'View booking',
+                      onAction: () =>
+                          context.push('/booking/${reqData['bookingId']}'),
+                    );
+                  }
                   if (isCustomer &&
-                      const {'booked', 'cancelled', 'completed', 'expired'}
+                      !const {'open', 'offered', 'action_needed'}
                           .contains(reqStatus)) {
                     return const FriendlyEmpty(
                       icon: Icons.handshake_outlined,
@@ -916,7 +899,9 @@ class _OffersState extends State<OffersScreen> {
                     );
                   }
                   return _realOffers(
-                      isCustomer: isCustomer, customerId: customerId);
+                      isCustomer: isCustomer,
+                      customerId: customerId,
+                      request: reqData);
                 },
               ));
   }
@@ -940,11 +925,39 @@ class _BookingDetailState extends State<BookingDetailScreen> {
   bool _isCustomer = true;
   bool _busy = false;
 
+  /// The exact address. The database refuses it before confirmation
+  /// and after the access period; the page then shows none.
+  Future<Map<String, dynamic>?> _place(
+      String requestId, String status, bool isCustomer) {
+    if (!isCustomer && !bookingAddressVisible(status)) return Future.value();
+    return _places.putIfAbsent('$requestId $status', () async {
+      try {
+        return (await _db.doc('requests/$requestId/private/location').get())
+            .data();
+      } catch (e) {
+        logLoadError('job address', e);
+        return null;
+      }
+    });
+  }
+
+  final _places = <String, Future<Map<String, dynamic>?>>{};
+
+  Future<void> _openDirections(GeoPoint to) async {
+    final ok = await launchUrl(directionsUri(to.latitude, to.longitude),
+            mode: LaunchMode.externalApplication)
+        .catchError((_) => false);
+    if (!ok && mounted) _snack(context, 'No map application could be opened.');
+  }
+
+  /// Statuses already checked against the request in this visit.
+  final _tidied = <String>{};
+
   /// Authorized lifecycle transition (booking_logic table, mirrored
   /// in rules). Invalid/duplicate taps are rejected before any write;
   /// timestamps are server-side; agreed price is never touched.
   Future<void> _setStatus(String status,
-      {Map<String, dynamic> extra = const {}}) async {
+      {String reason = '', bool stillNeeded = false}) async {
     if (_busy) return;
     if (!bookingTransitionAllowed(
         from: _status,
@@ -959,118 +972,20 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     }
     setState(() => _busy = true);
     try {
-      await _db.runTransaction((tx) async {
-        final bRef = _db.collection('bookings').doc(widget.bookingId);
-        final bSnap = await tx.get(bRef);
-        final b = bSnap.data() ?? {};
-        if (b['status'] != _status) throw StateError('stale-booking');
-        final workerId = b['workerId'] as String? ?? '';
-        final price = ((b['agreedPrice'] as num?) ?? 0).toInt();
-        var commission = ((b['commissionPaisa'] as num?) ?? 0).toInt();
-        var bps = ((b['commissionBps'] as num?) ?? 0).toInt();
-        final walletRef = _db.collection('wallets').doc(workerId);
-        WalletBalances? balances;
-        String? ledgerType;
-        if (status == 'booked') {
-          final sys = await tx.get(_db.collection('settings').doc('system'));
-          bps = commissionBps(sys.data()?['commissionBps']);
-          commission = commissionPaisa(agreedPricePkr: price, bps: bps);
-          final w = await tx.get(walletRef);
-          balances = WalletBalances.from(w.data()).reserve(commission);
-          ledgerType = 'commission_reserve';
-        } else if (status == 'completed') {
-          // Settle even at zero commission: deduction + earnings
-          // ledger and commissionState deducted, exactly once.
-          // A completed booking whose commission was never reserved
-          // fails closed instead of skipping settlement.
-          if (b['commissionState'] != 'reserved') {
-            throw StateError('commission-not-reserved');
-          }
-          final w = await tx.get(walletRef);
-          balances = WalletBalances.from(w.data()).deduct(commission);
-          ledgerType = 'commission_deduction';
-        } else if (status == 'cancelled' &&
-            const {'booked', 'on_the_way'}.contains(_status) &&
-            b['commissionState'] == 'reserved') {
-          final w = await tx.get(walletRef);
-          balances = WalletBalances.from(w.data()).release(commission);
-          ledgerType = 'commission_release';
-        }
-        if (balances != null && ledgerType != null) {
-          tx.set(
-              walletRef,
-              {
-                'workerId': workerId,
-                'availablePaisa': balances.availablePaisa,
-                'reservedPaisa': balances.reservedPaisa,
-                'currency': 'PKR',
-                // Atomic binding checked by rules via getAfter():
-                // this wallet move is valid only with the booking
-                // transition + deterministic ledger in the same tx.
-                'lastOp': ledgerType,
-                'lastOpRef': widget.bookingId,
-                'updatedAt': FieldValue.serverTimestamp(),
-              },
-              SetOptions(merge: true));
-          tx.set(
-              _db
-                  .collection('walletTransactions')
-                  .doc(ledgerDocId(widget.bookingId, ledgerType)),
-              {
-                'workerId': workerId,
-                'type': ledgerType,
-                'amountPaisa': commission,
-                'currency': 'PKR',
-                'status': 'completed',
-                'reference': widget.bookingId,
-                'bookingId': widget.bookingId,
-                'commissionBps': bps,
-                'agreedPricePkr': price,
-                'actorId': _uid,
-                'createdAt': FieldValue.serverTimestamp(),
-              });
-          if (ledgerType == 'commission_deduction') {
-            tx.set(
-                _db
-                    .collection('walletTransactions')
-                    .doc(ledgerDocId(widget.bookingId, 'earnings_record')),
-                {
-                  'workerId': workerId,
-                  'type': 'earnings_record',
-                  'amountPaisa': price * 100,
-                  'currency': 'PKR',
-                  'status': 'completed',
-                  'reference': widget.bookingId,
-                  'bookingId': widget.bookingId,
-                  'actorId': _uid,
-                  'createdAt': FieldValue.serverTimestamp(),
-                });
-          }
-        }
-        tx.update(bRef, {
-          'status': status,
-          'statusUpdatedAt': FieldValue.serverTimestamp(),
-          if (status == 'booked') 'acceptedAt': FieldValue.serverTimestamp(),
-          if (status == 'declined') 'declinedAt': FieldValue.serverTimestamp(),
-          if (status == 'cancelled')
-            'cancelledAt': FieldValue.serverTimestamp(),
-          if (status == 'completed')
-            'completedAt': FieldValue.serverTimestamp(),
-          if (status == 'disputed') 'disputedAt': FieldValue.serverTimestamp(),
-          if (status == 'booked') 'commissionPaisa': commission,
-          if (status == 'booked') 'commissionBps': bps,
-          if (ledgerType == 'commission_reserve') 'commissionState': 'reserved',
-          if (ledgerType == 'commission_deduction')
-            'commissionState': 'deducted',
-          if (ledgerType == 'commission_release') 'commissionState': 'released',
-          ...extra,
-        });
-      });
+      await BookingRepository().change(
+        bookingId: widget.bookingId,
+        expected: _status,
+        to: status,
+        reason: reason,
+        stillNeeded: stillNeeded,
+      );
       await sendNotification(
         userId: _otherUid ?? '',
         type: 'booking_update',
-        title: 'Booking update: ${statusLabel(status)}',
-        body: _category,
+        title: status == 'disputed'
+            ? 'Dispute raised on your booking'
+            : 'Booking update: ${statusLabel(status)}',
+        body: reason.isEmpty ? _category : '$_category. Reason: $reason',
         bookingId: widget.bookingId,
         dedupeEvent: status,
       );
@@ -1109,6 +1024,43 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     }
   }
 
+  /// Records the arrival once; the rules set the time (FR-PRO-022).
+  Future<void> _arrived() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _db
+          .collection('bookings')
+          .doc(widget.bookingId)
+          .update({'arrivedAt': FieldValue.serverTimestamp()});
+      await sendNotification(
+        userId: _otherUid ?? '',
+        type: 'booking_update',
+        title: 'Your professional has arrived',
+        body: _category,
+        bookingId: widget.bookingId,
+        dedupeEvent: 'arrived',
+      );
+      if (mounted) _snack(context, 'Arrival recorded.');
+    } catch (e) {
+      logLoadError('arrival', e);
+      if (mounted) {
+        _snack(context, 'Could not record your arrival. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// The customer's dispute on this booking, once it is needed.
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? _dispute;
+
+  @override
+  void didUpdateWidget(BookingDetailScreen old) {
+    super.didUpdateWidget(old);
+    if (old.bookingId != widget.bookingId) _dispute = null;
+  }
+
   Future<void> _proposeReschedule() async {
     final now = DateTime.now();
     final date = await showDatePicker(
@@ -1142,7 +1094,8 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     required int price,
     required String status,
     required bool isCustomer,
-    required void Function(String) setStatus,
+    required void Function(String, {String reason, bool stillNeeded}) setStatus,
+    Widget? recovery,
     VoidCallback? onChat,
     DateTime? scheduledAt,
     DateTime? proposedScheduledAt,
@@ -1156,6 +1109,10 @@ class _BookingDetailState extends State<BookingDetailScreen> {
     bool busy = false,
     String address = '',
     String landmark = '',
+    String? window,
+    VoidCallback? onDirections,
+    VoidCallback? onArrived,
+    bool canReviewDispute = false,
   }) {
     const fmt = _dateTimeLabel;
 
@@ -1281,7 +1238,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
             child: Column(children: [
               if (scheduledAt != null)
                 infoRow(Icons.calendar_month_outlined, 'Scheduled',
-                    fmt(scheduledAt)),
+                    window ?? fmt(scheduledAt)),
               if (proposedScheduledAt != null)
                 infoRow(Icons.schedule_outlined, 'Reschedule proposed',
                     fmt(proposedScheduledAt)),
@@ -1319,10 +1276,20 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                     if (mounted) _snack(context, 'Address copied.');
                   },
                 ),
+                if (onDirections != null)
+                  IconButton(
+                    tooltip: 'Open in maps',
+                    icon: const Icon(Icons.directions_outlined),
+                    onPressed: onDirections,
+                  ),
               ]),
             )),
           ],
           const SizedBox(height: 18),
+          if (recovery != null) ...[
+            recovery,
+            const SizedBox(height: AppSpace.md),
+          ],
           if (awaitingWorker) ...[
             ActionRow(children: [
               PrimaryButton(
@@ -1341,26 +1308,16 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       onPressed: busy
                           ? null
                           : () async {
-                              final ok = await showDialog<bool>(
-                                context: context,
-                                builder: (_) => AlertDialog(
-                                  title: const Text('Decline this booking?'),
-                                  content: const Text(
-                                      'The customer will be notified and '
-                                      'this booking will close.'),
-                                  actions: [
-                                    TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(context, false),
-                                        child: const Text('Keep booking')),
-                                    FilledButton(
-                                        onPressed: () =>
-                                            Navigator.pop(context, true),
-                                        child: const Text('Decline booking')),
-                                  ],
-                                ),
-                              );
-                              if (ok == true) setStatus('declined');
+                              final a = await askReason(context,
+                                  title: 'Decline this booking?',
+                                  message: 'The customer will see your reason '
+                                      'and can choose someone else.',
+                                  reasons: declineReasons,
+                                  cancelLabel: 'Keep booking',
+                                  confirmLabel: 'Decline booking');
+                              if (a != null) {
+                                setStatus('declined', reason: a.reason);
+                              }
                             },
                       child: const Text('Decline',
                           style: TextStyle(fontWeight: FontWeight.w700)))),
@@ -1372,6 +1329,18 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 label: 'I am on the way',
                 loading: busy,
                 onPressed: busy ? null : () => setStatus('on_the_way')),
+          if (onArrived != null) ...[
+            OutlineButtonX(
+                label: 'I have arrived',
+                icon: Icons.place_outlined,
+                onPressed: busy ? null : onArrived),
+            const SizedBox(height: 10),
+          ],
+          if (canReviewDispute)
+            PrimaryButton(
+                label: 'Write a review',
+                onPressed: () =>
+                    context.push('/booking/${widget.bookingId}/review')),
           if (!isCustomer && status == 'on_the_way')
             PrimaryButton(
                 label: 'Start job',
@@ -1423,7 +1392,7 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                   icon: Icons.calendar_month_outlined,
                   onPressed: onProposeReschedule),
           ]),
-          if (status == 'awaiting_acceptance' ||
+          if ((isCustomer && status == 'awaiting_acceptance') ||
               status == 'booked' ||
               status == 'on_the_way') ...[
             const SizedBox(height: 6),
@@ -1432,25 +1401,34 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                 onPressed: busy
                     ? null
                     : () async {
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (_) => AlertDialog(
-                            title: const Text('Cancel this booking?'),
-                            actions: [
-                              TextButton(
-                                  onPressed: () =>
-                                      Navigator.pop(context, false),
-                                  child: const Text('Keep booking')),
-                              FilledButton(
-                                  onPressed: () => Navigator.pop(context, true),
-                                  child: const Text('Cancel booking')),
-                            ],
-                          ),
-                        );
-                        if (ok == true) setStatus('cancelled');
+                        final withdraw = status == 'awaiting_acceptance';
+                        final a = await askReason(context,
+                            title: withdraw
+                                ? 'Withdraw your selection?'
+                                : 'Cancel this booking?',
+                            message: withdraw
+                                ? 'You can then choose another quotation.'
+                                : isCustomer
+                                    ? null
+                                    : 'The customer will see your reason.',
+                            reasons: isCustomer
+                                ? customerCancelReasons
+                                : professionalCancelReasons,
+                            optionLabel: isCustomer && !withdraw
+                                ? 'I still need this work done'
+                                : null,
+                            cancelLabel: 'Keep booking',
+                            confirmLabel:
+                                withdraw ? 'Withdraw' : 'Cancel booking');
+                        if (a != null) {
+                          setStatus('cancelled',
+                              reason: a.reason, stillNeeded: a.option);
+                        }
                       },
                 icon: const Icon(Icons.cancel_outlined, size: 18),
-                label: const Text('Cancel booking')),
+                label: Text(status == 'awaiting_acceptance'
+                    ? 'Withdraw selection'
+                    : 'Cancel booking')),
           ],
           if (details.isNotEmpty) ...[
             const SizedBox(height: 14),
@@ -1550,11 +1528,32 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                   DateTime? ts(Object? v) => v is Timestamp ? v.toDate() : null;
                   _scheduledAt = ts(m['scheduledAt']);
                   _completedAt = ts(m['completedAt']);
-                  Widget render(Map<String, dynamic>? req) {
-                    final addr = bookingAddressVisible(status)
-                        ? bookingAddressOf(booking: m, request: req)
+                  Widget body(Map<String, dynamic>? req,
+                      Map<String, dynamic>? place, bool canReviewDispute) {
+                    // The customer always sees their own address; the
+                    // professional once the booking is confirmed.
+                    final addr = isCustomer || bookingAddressVisible(status)
+                        ? bookingAddressOf(
+                            booking: m, request: req, place: place)
                         : (address: '', area: '', landmark: '');
+                    final geo = place?['geo'];
                     return _bookingBody(
+                      canReviewDispute: canReviewDispute,
+                      onArrived: !isCustomer &&
+                              status == 'on_the_way' &&
+                              m['arrivedAt'] == null
+                          ? _arrived
+                          : null,
+                      onDirections: isCustomer ||
+                              !bookingAddressVisible(status) ||
+                              geo is! GeoPoint
+                          ? null
+                          : () => _openDirections(geo),
+                      window: req == null ||
+                              _scheduledAt == null ||
+                              ts(req['scheduledAt']) != _scheduledAt
+                          ? null
+                          : scheduleLabel(req),
                       address: addr.address,
                       landmark: addr.landmark,
                       category: m['category'] as String? ?? 'Booking',
@@ -1562,7 +1561,18 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                       price: ((m['agreedPrice'] as num?) ?? 0).toInt(),
                       status: status,
                       isCustomer: isCustomer,
-                      setStatus: (st) => _setStatus(st),
+                      setStatus: _setStatus,
+                      recovery: isCustomer &&
+                              req?['status'] == 'action_needed' &&
+                              req?['bookingId'] == widget.bookingId
+                          ? RequestRecovery(
+                              requestId: '${m['requestId']}',
+                              request: req!,
+                              onCancelRequest: () async {
+                                await cancelOwnRequest(
+                                    context, '${m['requestId']}');
+                              })
+                          : null,
                       busy: _busy,
                       scheduledAt: _scheduledAt,
                       proposedScheduledAt: ts(m['proposedScheduledAt']),
@@ -1585,10 +1595,16 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                           'Scheduled': _dateTimeLabel(_scheduledAt!),
                         if (ts(m['createdAt']) != null)
                           'Booked on': _dateTimeLabel(ts(m['createdAt'])!),
+                        if (ts(m['arrivedAt']) != null)
+                          'Arrived': _dateTimeLabel(ts(m['arrivedAt'])!),
                         if (_completedAt != null)
                           'Completed': _dateTimeLabel(_completedAt!),
                         if (ts(m['cancelledAt']) != null)
                           'Cancelled': _dateTimeLabel(ts(m['cancelledAt'])!),
+                        if ('${m['cancelReason'] ?? m['declineReason'] ?? ''}'
+                            .isNotEmpty)
+                          'Reason':
+                              '${m['cancelReason'] ?? m['declineReason']}',
                       },
                       onProposeReschedule: _proposeReschedule,
                       onAcceptReschedule: () => _updateBooking({
@@ -1622,54 +1638,8 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                           ),
                         );
                         if (ok == true && validDisputeReason(ctrl.text)) {
-                          try {
-                            final batch = _db.batch();
-                            batch.update(
-                                _db
-                                    .collection('bookings')
-                                    .doc(widget.bookingId),
-                                {
-                                  'status': 'disputed',
-                                  // Freeze: deducted commission stays
-                                  // deducted; no wallet move is
-                                  // possible from disputed in rules.
-                                  'commissionState': 'deducted_frozen',
-                                  'disputedAt': FieldValue.serverTimestamp(),
-                                  'disputeReason': ctrl.text.trim(),
-                                  'statusUpdatedAt':
-                                      FieldValue.serverTimestamp(),
-                                });
-                            batch.set(
-                                _db
-                                    .collection('disputes')
-                                    .doc(disputeDocId(widget.bookingId)),
-                                {
-                                  'bookingId': widget.bookingId,
-                                  'customerId': _uid,
-                                  'workerId': m['workerId'],
-                                  'reason': ctrl.text.trim(),
-                                  'status': 'open',
-                                  'commissionState': 'deducted_frozen',
-                                  'createdAt': FieldValue.serverTimestamp(),
-                                });
-                            await batch.commit();
-                            await sendNotification(
-                              userId: '${m['workerId'] ?? ''}',
-                              type: 'booking_update',
-                              title: 'Dispute raised on your booking',
-                              body: _category,
-                              bookingId: widget.bookingId,
-                              dedupeEvent: 'disputed',
-                            );
-                            if (mounted)
-                              _snack(context,
-                                  'Dispute submitted for admin review.');
-                          } catch (e) {
-                            logLoadError('dispute', e);
-                            if (mounted)
-                              _snack(context,
-                                  'Could not submit dispute (window may have closed).');
-                          }
+                          await _setStatus('disputed',
+                              reason: ctrl.text.trim());
                         }
                       },
                       // Chat ends when the service completes.
@@ -1682,22 +1652,43 @@ class _BookingDetailState extends State<BookingDetailScreen> {
                     );
                   }
 
+                  Widget render(Map<String, dynamic>? req,
+                      [Map<String, dynamic>? place]) {
+                    if (!isCustomer ||
+                        status != 'disputed' ||
+                        m['reviewed'] == true) {
+                      return body(req, place, false);
+                    }
+                    // A review opens when the dispute is decided.
+                    return StreamBuilder(
+                        stream: _dispute ??= _db
+                            .collection('disputes')
+                            .doc('dispute_${widget.bookingId}')
+                            .snapshots(),
+                        builder: (_, d) => body(req, place,
+                            d.data?.data()?['status'] == 'decided'));
+                  }
+
                   final reqId = m['requestId'] as String? ?? '';
-                  if (!bookingAddressVisible(status) || reqId.isEmpty) {
-                    return render(null);
+                  if (reqId.isEmpty) return render(null);
+                  if (_tidied.add('${widget.bookingId} $status')) {
+                    BookingRepository().tidy(widget.bookingId, m);
                   }
                   // Address was never copied onto the booking; the
                   // assigned worker + customer can read the request.
                   return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                     stream: _db.collection('requests').doc(reqId).snapshots(),
-                    builder: (_, rs) => render(rs.data?.data()),
+                    builder: (_, rs) => FutureBuilder<Map<String, dynamic>?>(
+                      future: _place(reqId, status, isCustomer),
+                      builder: (_, ps) => render(rs.data?.data(), ps.data),
+                    ),
                   );
                 },
               ),
       );
 }
 
-/// SCR-066/169 Write review after a completed booking.
+/// SCR-066/169 Write review after a completed or decided booking.
 class ReviewScreen extends StatefulWidget {
   const ReviewScreen({super.key, required this.bookingId});
   final String bookingId;
@@ -1706,7 +1697,8 @@ class ReviewScreen extends StatefulWidget {
 }
 
 class _ReviewState extends State<ReviewScreen> {
-  int _rating = 5;
+  /// 0 until the customer chooses; nothing is chosen for them.
+  int _rating = 0;
   final _text = TextEditingController();
   bool _busy = false;
 
@@ -1729,7 +1721,7 @@ class _ReviewState extends State<ReviewScreen> {
       // worker aggregate delta to this exact review document
       // (lastReviewId + getAfter), so no client can inflate ratings.
       String? reviewedWorkerId;
-      await _db.runTransaction((tx) async {
+      await _db.runTransactionChecked((tx) async {
         final bookingRef = _db.collection('bookings').doc(widget.bookingId);
         final reviewRef =
             _db.collection('reviews').doc(reviewDocId(widget.bookingId));
@@ -1739,10 +1731,17 @@ class _ReviewState extends State<ReviewScreen> {
         final existing = await tx.get(reviewRef);
         reviewedWorkerId = '${b['workerId'] ?? ''}';
         if (existing.exists) return; // already counted exactly once
+        final decided = b['status'] == 'disputed' &&
+            (await tx.get(_db
+                        .collection('disputes')
+                        .doc('dispute_${widget.bookingId}')))
+                    .data()?['status'] ==
+                'decided';
         if (!reviewEligible(
             status: '${b['status']}',
             isCustomer: b['customerId'] == _uid,
-            alreadyReviewed: b['reviewed'] == true)) {
+            alreadyReviewed: b['reviewed'] == true,
+            disputeDecided: decided)) {
           throw StateError('not eligible');
         }
         final workerRef = _db.collection('workers').doc('${b['workerId']}');
@@ -1806,6 +1805,9 @@ class _ReviewState extends State<ReviewScreen> {
             const SizedBox(height: AppSpace.sm),
             const Text('How was the work?',
                 textAlign: TextAlign.center, style: AppType.title),
+            if (_rating == 0)
+              const Text('Tap the stars to rate it.',
+                  textAlign: TextAlign.center, style: AppType.caption),
             const SizedBox(height: AppSpace.lg),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -1833,7 +1835,9 @@ class _ReviewState extends State<ReviewScreen> {
         ),
         bottomNavigationBar: BottomBarButton(
             child: PrimaryButton(
-                label: 'Submit review', loading: _busy, onPressed: _submit)),
+                label: 'Submit review',
+                loading: _busy,
+                onPressed: _rating == 0 ? null : _submit)),
       );
 }
 

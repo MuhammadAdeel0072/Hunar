@@ -1,0 +1,9 @@
+{
+  "source": "docs/SRS.md section 15.4 (proposed levels, OD-24). A police certificate is asked for where lawful, so it is recorded but never blocks approval.",
+  "known": ["address", "police_certificate", "assessment", "certificate", "references", "supervised_jobs", "trial_job"],
+  "required": {
+    "high": ["address", "assessment", "certificate", "references", "supervised_jobs"],
+    "medium": ["address", "assessment", "references"],
+    "standard": ["address", "references", "trial_job"]
+  }
+}

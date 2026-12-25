@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hunar_near_me/core/data/bidding_logic.dart';
 import 'package:hunar_near_me/core/data/booking_logic.dart';
 import 'package:hunar_near_me/core/data/journey_logic.dart';
+import 'package:hunar_near_me/core/data/lifecycle.dart';
 import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/models/models.dart';
 import 'package:hunar_near_me/features/chat/chat_models.dart';
@@ -406,10 +407,8 @@ void main() {
       ];
       expect(offers.every((o) => bidActive(o.data)), isTrue);
 
-      final plan = winnerSelectionPlan(
-          offers: offers, winnerOfferId: 'req1_worker_fixture_1');
-      expect(plan['req1_worker_fixture_1'], 'accepted');
-      expect(plan['req1_worker_fixture_2'], 'not_selected');
+      expect(offers.every((o) => quoteSelectable(o.data, {'status': 'open'})),
+          isTrue);
 
       final booking = bookingDocShape(
         requestId: 'req1',

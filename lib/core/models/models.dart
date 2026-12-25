@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../data/trade_approval.dart';
+
 /// A point on the map with an address (SRS FR-LOC-05). Not a fixed list.
 class LocationPoint {
   const LocationPoint(
@@ -60,8 +62,10 @@ class Worker {
   final int reviewCount, baseFee;
   final bool available, verified;
   final String? photoUrl;
+
   /// Synced profile photo (base64 JPEG data URI, v5.1.11).
   final String? photoData;
+
   /// Phase 3 multi-category selection; [service] stays the primary trade.
   final List<String> categories;
   final String status;
@@ -78,13 +82,24 @@ class Worker {
       ];
   double? distanceKm; // filled by the client (Haversine, approximate)
   Worker copyWith({double? lat, double? lng, String? areaLabel}) => Worker(
-      id: id, name: name, service: service,
-      areaLabel: areaLabel ?? this.areaLabel, rating: rating,
-      reviewCount: reviewCount, baseFee: baseFee,
-      lat: lat ?? this.lat, lng: lng ?? this.lng, radiusKm: radiusKm,
-      available: available, verified: verified,
-      photoUrl: photoUrl, photoData: photoData, categories: categories,
-      status: status, experienceYears: experienceYears, bio: bio,
+      id: id,
+      name: name,
+      service: service,
+      areaLabel: areaLabel ?? this.areaLabel,
+      rating: rating,
+      reviewCount: reviewCount,
+      baseFee: baseFee,
+      lat: lat ?? this.lat,
+      lng: lng ?? this.lng,
+      radiusKm: radiusKm,
+      available: available,
+      verified: verified,
+      photoUrl: photoUrl,
+      photoData: photoData,
+      categories: categories,
+      status: status,
+      experienceYears: experienceYears,
+      bio: bio,
       services: services);
   factory Worker.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const <String, dynamic>{};
@@ -93,7 +108,7 @@ class Worker {
     return Worker(
         id: d.id,
         name: m['displayName'] ?? '',
-        service: m['mainTrade'] ?? '',
+        service: shownTrade(m),
         areaLabel: m['areaLabel'] ?? '',
         rating: (m['ratingAvg'] ?? 0).toDouble(),
         reviewCount: (m['reviewCount'] ?? 0).toInt(),
@@ -104,13 +119,11 @@ class Worker {
         lng: (g.longitude * 100).round() / 100,
         radiusKm: (m['radiusKm'] ?? 10).toDouble(),
         available: m['available'] ?? false,
-        verified: m['verifiedId'] ?? false,
+        verified: m['identityCheck'] != null,
         photoUrl: m['photoUrl'] as String?,
         photoData: m['photoData'] as String?,
-        categories: ((m['categories'] as List?) ?? const [])
-            .map((e) => '$e'.trim())
-            .where((e) => e.isNotEmpty)
-            .toList(),
+        // Approved trades only: a waiting one is not shown or found.
+        categories: approvedTradesOf(m).where((t) => worksInTrade(m, t)).toList(),
         status: m['status'] as String? ?? '',
         experienceYears: (m['experienceYears'] as num?)?.toInt() ?? 0,
         bio: m['bio'] as String? ?? '',
@@ -123,17 +136,23 @@ class Worker {
 
 class RequestDraft {
   const RequestDraft(
-      {this.category = 'Electrician',
+      {this.category = '',
       this.subService = '',
       this.description = '',
       this.location,
-      this.price = 400,
+      this.price,
       this.scheduledAt,
+      this.windowHours = 2,
       this.targetWorkerId});
   final String category, subService, description;
   final LocationPoint? location;
-  final int price;
+
+  /// Null when the customer gave no budget (FR-CUS-017).
+  final int? price;
+
+  /// Start of the arrival window; null means as soon as possible.
   final DateTime? scheduledAt;
+  final int windowHours;
   final String? targetWorkerId;
   RequestDraft copyWith(
           {String? category,
@@ -142,6 +161,7 @@ class RequestDraft {
           LocationPoint? location,
           int? price,
           DateTime? scheduledAt,
+          int? windowHours,
           String? targetWorkerId,
           bool clearTargetWorker = false}) =>
       RequestDraft(
@@ -151,17 +171,29 @@ class RequestDraft {
           location: location ?? this.location,
           price: price ?? this.price,
           scheduledAt: scheduledAt ?? this.scheduledAt,
+          windowHours: windowHours ?? this.windowHours,
           // Explicit clear: copyWith(targetWorkerId: null) alone
           // cannot distinguish "keep" from "clear", which is how a
           // targeted worker leaked into the next generic request.
-          targetWorkerId:
-              clearTargetWorker ? null : (targetWorkerId ?? this.targetWorkerId));
+          targetWorkerId: clearTargetWorker
+              ? null
+              : (targetWorkerId ?? this.targetWorkerId));
+
+  /// Same draft with [price] set or cleared.
+  RequestDraft withPrice(int? price) => RequestDraft(
+      category: category,
+      subService: subService,
+      description: description,
+      location: location,
+      price: price,
+      scheduledAt: scheduledAt,
+      windowHours: windowHours,
+      targetWorkerId: targetWorkerId);
 
   /// Same draft with no targeted worker (generic request).
   RequestDraft clearedTarget() => copyWith(clearTargetWorker: true);
 
-  bool get isTargeted =>
-      targetWorkerId != null && targetWorkerId!.isNotEmpty;
+  bool get isTargeted => targetWorkerId != null && targetWorkerId!.isNotEmpty;
 }
 
 class SignupData {

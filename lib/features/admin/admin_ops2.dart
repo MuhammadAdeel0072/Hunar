@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/data/audit.dart';
 import '../../core/data/providers.dart' show adminClaimsProvider;
 import '../../core/data/support_contact.dart';
 
@@ -187,10 +188,17 @@ class _AdminReviewsState extends State<AdminReviewsScreen> {
   }
 
   Future<void> _setHiddenInner(Map<String, dynamic> m, bool hidden) async {
+    final reason = await promptReason(context,
+        title: hidden ? 'Hide this review?' : 'Show this review again?',
+        hint: 'The rating is taken out of the average, or put back.',
+        required: true);
+    if (reason == null || !mounted) return;
     if (!await ensureStepUp(context) || !mounted) return;
     setState(() => _hiddenOverride['${m['id']}'] = hidden);
     final ok = await adminCall(
-        context, 'adminModerateReview', {'reviewId': m['id'], 'hidden': hidden},
+        context,
+        'adminModerateReview',
+        {'reviewId': m['id'], 'hidden': hidden, 'reason': reason},
         doneMessage: hidden ? 'Review hidden.' : 'Review is now visible.');
     if (!ok && mounted) {
       setState(() => _hiddenOverride.remove('${m['id']}'));
@@ -337,18 +345,24 @@ class _AdminReportsState extends State<AdminReportsScreen> {
   }
 
   Future<void> _setStatus(
-      Map<String, dynamic> m, DocumentReference ref, String status) async {
+      Map<String, dynamic> m,
+      DocumentReference<Map<String, dynamic>> ref,
+      String status) async {
     if (!_busy.add('${m['id']}')) return;
     setState(() {});
     try {
       final me = FirebaseAuth.instance.currentUser?.uid ?? '';
-      await ref.update({
-        'status': status,
-        'resolvedBy': status == 'resolved' ? me : null,
-        'resolvedAt':
-            status == 'resolved' ? FieldValue.serverTimestamp() : null,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+      await auditedWrite(
+          ref,
+          {
+            'status': status,
+            'resolvedBy': status == 'resolved' ? me : null,
+            'resolvedAt':
+                status == 'resolved' ? FieldValue.serverTimestamp() : null,
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+          action: status == 'resolved' ? 'report_resolve' : 'report_reopen',
+          update: true);
       // A resolved chat report also leaves the reported-chats queue
       // (rules let a support admin clear only that flag). Best
       // effort: the report itself is already resolved.
@@ -361,8 +375,6 @@ class _AdminReportsState extends State<AdminReportsScreen> {
               .update({'reported': false});
         } catch (_) {}
       }
-      await auditAdmin(
-          status == 'resolved' ? 'report_resolve' : 'report_reopen');
       if (mounted) {
         adminSnack(context,
             status == 'resolved' ? 'Report resolved.' : 'Report reopened.');
@@ -404,7 +416,8 @@ class _AdminReportsState extends State<AdminReportsScreen> {
     }
   }
 
-  Widget _card(Map<String, dynamic> m, DocumentReference ref) {
+  Widget _card(
+      Map<String, dynamic> m, DocumentReference<Map<String, dynamic>> ref) {
     final status = adminStr(m, 'status', 'open');
     final chatId = adminStr(m, 'chatId');
     final busy = _busy.contains('${m['id']}');
@@ -764,14 +777,13 @@ class AdminAccountsScreen extends ConsumerWidget {
                       'Owner steps:\n'
                       '1. Create the user in Firebase Console > '
                       'Authentication (project hunar-near-me-2026).\n'
-                      '2. On your own computer, run the owner-local '
-                      'assign-admin-claims.js script with your service '
-                      'account to set adminRole and adminModules for '
-                      'that account. Keep the service-account key on '
-                      'your computer only — never share it.\n'
-                      '3. The new Admin signs in here; if claims were '
-                      'just changed, sign out and in again so the new '
-                      'claims load.',
+                      '2. On your own computer, run '
+                      'scripts/r1/admin_roles.mjs to list, add, limit or '
+                      'disable administrators. Keep the service-account '
+                      'key on your computer only — never share it.\n'
+                      '3. The new Admin signs in here and sets up an '
+                      'authenticator app. After a change of access, sign '
+                      'out and in again so it loads.',
                       style: TextStyle(height: 1.45),
                     ),
                   ),
@@ -786,6 +798,21 @@ class AdminAccountsScreen extends ConsumerWidget {
 
 // ------------------------------------------------------------ audit log
 
+/// Every word of [query] appears in the person, action, target, reason
+/// or professional of this entry (FR-ADM-036).
+bool auditMatches(Map<String, dynamic> m, String query) {
+  final text = [
+    m['action'],
+    statusLabel('${m['action'] ?? ''}'),
+    for (final key in [
+      'actorEmail', 'actorId', 'target', 'reason', 'workerId', //
+      'trade', 'name', 'bookingId', 'reference'
+    ])
+      m[key] ?? '',
+  ].join(' ').toLowerCase();
+  return query.toLowerCase().split(RegExp(r'\s+')).every(text.contains);
+}
+
 class AdminAuditScreen extends StatefulWidget {
   const AdminAuditScreen({super.key});
   @override
@@ -795,20 +822,68 @@ class AdminAuditScreen extends StatefulWidget {
 class _AdminAuditState extends State<AdminAuditScreen> {
   String _q = '';
   int _retry = 0;
+  DateTimeRange? _range;
 
-  bool _matches(Map<String, dynamic> m) =>
-      _q.isEmpty ||
-      '${m['action']} ${m['actorEmail']} ${m['actorId']}'
-          .toLowerCase()
-          .contains(_q.toLowerCase());
+  /// Entries read so far; the search looks at these.
+  int _limit = 200;
 
-  Widget _list(List<Map<String, dynamic>> rows) =>
+  Future<void> _pickRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2024),
+        lastDate: now,
+        initialDateRange: _range);
+    if (picked != null && mounted) {
+      setState(() {
+        _range = picked;
+        _limit = 200;
+      });
+    }
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> get _stream {
+    Query<Map<String, dynamic>> q = FirebaseFirestore.instance
+        .collection('auditLog')
+        .orderBy('createdAt', descending: true);
+    final range = _range;
+    if (range != null) {
+      q = q
+          .where('createdAt',
+              isGreaterThanOrEqualTo: Timestamp.fromDate(range.start))
+          .where('createdAt',
+              isLessThan: Timestamp.fromDate(
+                  DateUtils.addDaysToDate(range.end, 1)));
+    }
+    return q.limit(_limit).snapshots();
+  }
+
+  Widget _list(List<Map<String, dynamic>> rows, {required int read}) =>
       ListView(padding: const EdgeInsets.only(bottom: 16), children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: AdminSearchField(
-              hint: 'Search by action or admin email',
+              hint: 'Search by person, action or target',
               onChanged: (v) => setState(() => _q = v)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ActionChip(
+                    avatar: const Icon(Icons.date_range_outlined, size: 18),
+                    label: Text(_range == null
+                        ? 'All dates'
+                        : '${DateUtils.dateOnly(_range!.start).toString().substring(0, 10)}'
+                            ' to ${DateUtils.dateOnly(_range!.end).toString().substring(0, 10)}'),
+                    onPressed: _pickRange),
+                if (_range != null)
+                  TextButton(
+                      onPressed: () => setState(() => _range = null),
+                      child: const Text('Clear dates')),
+              ]),
         ),
         if (rows.isEmpty)
           const Padding(
@@ -825,11 +900,24 @@ class _AdminAuditState extends State<AdminAuditScreen> {
                 title: Text(statusLabel(adminStr(m, 'action', 'action')),
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text([
-                  adminStr(m, 'actorEmail', adminStr(m, 'actorId')),
-                  fmtAdminDate(m['createdAt']),
-                ].where((s) => s.isNotEmpty).join(' • ')),
+                  [
+                    adminStr(m, 'actorEmail', adminStr(m, 'actorId')),
+                    fmtAdminDate(m['createdAt']),
+                  ].where((s) => s.isNotEmpty).join(' • '),
+                  if (adminStr(m, 'target').isNotEmpty)
+                    'Changed: ${adminStr(m, 'target')}',
+                  if (adminStr(m, 'reason').isNotEmpty)
+                    'Reason: ${adminStr(m, 'reason')}',
+                ].join('\n')),
               ),
             ),
+          ),
+        if (read >= _limit)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: OutlinedButton(
+                onPressed: () => setState(() => _limit += 200),
+                child: Text('Read older entries ($read searched so far)')),
           ),
       ]);
 
@@ -843,12 +931,8 @@ class _AdminAuditState extends State<AdminAuditScreen> {
           body: !adminBackendReady
               ? AdminBackendUnavailable(onRetry: () => setState(() => _retry++))
               : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  key: ValueKey(_retry),
-                  stream: FirebaseFirestore.instance
-                      .collection('auditLog')
-                      .orderBy('createdAt', descending: true)
-                      .limit(100)
-                      .snapshots(),
+                  key: ValueKey((_retry, _range, _limit)),
+                  stream: _stream,
                   builder: (context, snap) {
                     if (snap.hasError) {
                       logLoadError('admin audit', snap.error!);
@@ -858,7 +942,7 @@ class _AdminAuditState extends State<AdminAuditScreen> {
                           onRetry: () => setState(() => _retry++));
                     }
                     if (!snap.hasData) return const SkeletonList();
-                    if (snap.data!.docs.isEmpty) {
+                    if (snap.data!.docs.isEmpty && _range == null) {
                       return const FriendlyEmpty(
                         icon: Icons.history_outlined,
                         title: 'The audit log is empty',
@@ -867,9 +951,9 @@ class _AdminAuditState extends State<AdminAuditScreen> {
                     }
                     final rows = snap.data!.docs
                         .map((d) => {...d.data(), 'id': d.id})
-                        .where(_matches)
+                        .where((m) => auditMatches(m, _q))
                         .toList();
-                    return _list(rows);
+                    return _list(rows, read: snap.data!.docs.length);
                   },
                 ),
           bottomNavigationBar: const AdminNav(index: 4),
@@ -970,15 +1054,18 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
     try {
       final db = FirebaseFirestore.instance;
       final batch = db.batch();
-      batch.set(
+      addAuditedWrite(
+          batch,
           db.collection('settings').doc('support'),
           {
             ...support.toMap(
                 updatedBy: FirebaseAuth.instance.currentUser?.uid ?? ''),
             'updatedAt': FieldValue.serverTimestamp(),
           },
-          SetOptions(merge: true));
-      batch.set(
+          action: 'support_number_change',
+          details: {'phoneDisplay': support.phoneDisplay});
+      addAuditedWrite(
+          batch,
           db.collection('settings').doc('system'),
           {
             'defaultRadiusKm': double.tryParse(_radius.text.trim()) ?? 10,
@@ -1001,11 +1088,8 @@ class _AdminSystemSettingsState extends State<AdminSystemSettingsScreen> {
             'minAppVersion': _minVersion.text.trim(),
             'updatedAt': FieldValue.serverTimestamp(),
           },
-          SetOptions(merge: true));
+          action: 'system_settings_change');
       await batch.commit();
-      await auditAdmin('system_settings_change');
-      await auditAdmin(
-          'support_number_change', {'phoneDisplay': support.phoneDisplay});
       if (mounted) {
         adminSnack(context, 'System settings saved.');
       }

@@ -1,0 +1,273 @@
+{
+  "comment": "Expected writes when a booking changes. '$now' is the server time. The app (test/lifecycle_test.dart) must produce them and the rules (rules-tests/lifecycle.test.mjs) must accept them.",
+  "cases": [
+    {
+      "name": "professional accepts",
+      "actor": "professional",
+      "to": "booked",
+      "request": {
+        "status": "awaiting_professional",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "awaiting_acceptance",
+      "writes": {
+        "request": {
+          "status": "booked",
+          "statusUpdatedAt": "$now"
+        },
+        "booking": {
+          "status": "booked",
+          "statusUpdatedAt": "$now",
+          "acceptedAt": "$now"
+        },
+        "offer": null
+      }
+    },
+    {
+      "name": "professional declines",
+      "actor": "professional",
+      "to": "declined",
+      "reason": "Too far away",
+      "request": {
+        "status": "awaiting_professional",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1",
+        "declinedWorkerIds": [
+          "w9"
+        ]
+      },
+      "booking": "awaiting_acceptance",
+      "writes": {
+        "request": {
+          "status": "action_needed",
+          "statusUpdatedAt": "$now",
+          "declinedWorkerIds": [
+            "w9",
+            "w1"
+          ]
+        },
+        "booking": {
+          "status": "declined",
+          "statusUpdatedAt": "$now",
+          "declinedAt": "$now",
+          "declineReason": "Too far away"
+        },
+        "offer": "withdrawn"
+      }
+    },
+    {
+      "name": "customer withdraws the selection",
+      "actor": "customer",
+      "to": "cancelled",
+      "reason": "Plans changed",
+      "request": {
+        "status": "awaiting_professional",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "awaiting_acceptance",
+      "writes": {
+        "request": {
+          "status": "action_needed",
+          "statusUpdatedAt": "$now"
+        },
+        "booking": {
+          "status": "cancelled",
+          "statusUpdatedAt": "$now",
+          "cancelledAt": "$now",
+          "cancelReason": "Plans changed",
+          "cancelledBy": "customer",
+          "previousStatus": "awaiting_acceptance"
+        },
+        "offer": "pending"
+      }
+    },
+    {
+      "name": "professional starts travelling",
+      "actor": "professional",
+      "to": "on_the_way",
+      "request": {
+        "status": "booked",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "booked",
+      "writes": {
+        "request": null,
+        "booking": {
+          "status": "on_the_way",
+          "statusUpdatedAt": "$now"
+        },
+        "offer": null
+      }
+    },
+    {
+      "name": "professional starts work",
+      "actor": "professional",
+      "to": "in_progress",
+      "request": {
+        "status": "booked",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "on_the_way",
+      "writes": {
+        "request": null,
+        "booking": {
+          "status": "in_progress",
+          "statusUpdatedAt": "$now",
+          "startedAt": "$now"
+        },
+        "offer": null
+      }
+    },
+    {
+      "name": "professional completes",
+      "actor": "professional",
+      "to": "completed",
+      "request": {
+        "status": "booked",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "in_progress",
+      "writes": {
+        "request": {
+          "status": "completed",
+          "statusUpdatedAt": "$now"
+        },
+        "booking": {
+          "status": "completed",
+          "statusUpdatedAt": "$now",
+          "completedAt": "$now"
+        },
+        "offer": null
+      }
+    },
+    {
+      "name": "professional cancels a confirmed booking",
+      "actor": "professional",
+      "to": "cancelled",
+      "reason": "Emergency or illness",
+      "request": {
+        "status": "booked",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1",
+        "round": 2
+      },
+      "booking": "on_the_way",
+      "writes": {
+        "request": {
+          "status": "action_needed",
+          "statusUpdatedAt": "$now",
+          "declinedWorkerIds": [
+            "w1"
+          ],
+          "round": 3
+        },
+        "booking": {
+          "status": "cancelled",
+          "statusUpdatedAt": "$now",
+          "cancelledAt": "$now",
+          "cancelReason": "Emergency or illness",
+          "cancelledBy": "professional",
+          "previousStatus": "on_the_way"
+        },
+        "offer": "cancelled"
+      }
+    },
+    {
+      "name": "customer cancels but still needs the work",
+      "actor": "customer",
+      "to": "cancelled",
+      "reason": "Professional not responding",
+      "stillNeeded": true,
+      "request": {
+        "status": "booked",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "booked",
+      "writes": {
+        "request": {
+          "status": "action_needed",
+          "statusUpdatedAt": "$now",
+          "round": 2
+        },
+        "booking": {
+          "status": "cancelled",
+          "statusUpdatedAt": "$now",
+          "cancelledAt": "$now",
+          "cancelReason": "Professional not responding",
+          "cancelledBy": "customer",
+          "previousStatus": "booked"
+        },
+        "offer": "cancelled"
+      }
+    },
+    {
+      "name": "customer cancels the booking and the request",
+      "actor": "customer",
+      "to": "cancelled",
+      "reason": "Plans changed",
+      "request": {
+        "status": "booked",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "booked",
+      "writes": {
+        "request": {
+          "status": "cancelled",
+          "statusUpdatedAt": "$now",
+          "round": 2
+        },
+        "booking": {
+          "status": "cancelled",
+          "statusUpdatedAt": "$now",
+          "cancelledAt": "$now",
+          "cancelReason": "Plans changed",
+          "cancelledBy": "customer",
+          "previousStatus": "booked"
+        },
+        "offer": "cancelled"
+      }
+    },
+    {
+      "name": "customer disputes",
+      "actor": "customer",
+      "to": "disputed",
+      "reason": "Work not finished",
+      "request": {
+        "status": "completed",
+        "bookingId": "booking_r1",
+        "attempt": 1,
+        "assignedWorkerId": "w1"
+      },
+      "booking": "completed",
+      "writes": {
+        "request": {
+          "status": "disputed",
+          "statusUpdatedAt": "$now"
+        },
+        "booking": {
+          "status": "disputed",
+          "statusUpdatedAt": "$now",
+          "disputedAt": "$now",
+          "disputeReason": "Work not finished"
+        },
+        "offer": null
+      }
+    }
+  ]
+}

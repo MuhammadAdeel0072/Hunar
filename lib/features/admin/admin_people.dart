@@ -6,6 +6,8 @@ import '../../core/profile_photo.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
+import '../../core/data/trade_approval.dart' show approvedTradesOf;
+import 'admin_verification.dart' show AdminWorkerTradesScreen;
 import 'admin_core.dart';
 import '../../core/widgets/pull_to_refresh.dart';
 
@@ -266,7 +268,9 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
                   Text(name,
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   Text(
-                      '${adminStr(m, 'mainTrade')} • ${adminStr(m, 'areaLabel')}',
+                      status == 'approved'
+                          ? '${approvedTradesOf(m).isEmpty ? 'No approved trade' : approvedTradesOf(m).join(', ')} • ${adminStr(m, 'areaLabel')}'
+                          : '${adminStr(m, 'mainTrade')} • ${adminStr(m, 'areaLabel')}',
                       style: const TextStyle(
                           fontSize: 12, color: AppColors.textSecondary)),
                   if (m['ratingAvg'] != null)
@@ -282,7 +286,13 @@ class _AdminWorkersState extends State<AdminWorkersScreen> {
           // approval queue (v5.1.10).
           AdminWorkerFeeLine(worker: m),
           const SizedBox(height: 10),
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+            TextButton.icon(
+                icon: const Icon(Icons.handyman_outlined, size: 18),
+                label: const Text('Trades'),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => AdminWorkerTradesScreen(
+                        workerId: '${m['id']}', name: name)))),
             if (status == 'under_review')
               TextButton(
                   onPressed: () => context.go('/admin/approvals'),

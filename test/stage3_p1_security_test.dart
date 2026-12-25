@@ -173,9 +173,19 @@ void main() {
     test('router entry is restore, verify Later cannot loop', () {
       expect(src('lib/core/router/app_router.dart'),
           contains('SessionRestoreScreen'));
-      final verify = src('lib/features/auth/verify_email_screen.dart');
-      expect(verify, contains('_leaveLater'));
-      expect(verify, contains("context.go('/categories')"));
+      final verify = src('lib/features/auth/verify_email_screen.dart')
+          .replaceAll('\r\n', '\n');
+      // E-mail verification is mandatory (owner decision 2026-12-16):
+      // "Verify later" signs out to login and never opens the app.
+      final leave = verify.substring(verify.indexOf('void _leaveLater()'));
+      expect(leave.substring(0, leave.indexOf('\n  }\n')),
+          contains('_verifyLater();'));
+      final later =
+          verify.substring(verify.indexOf('Future<void> _verifyLater()'));
+      final laterBody = later.substring(0, later.indexOf('\n  }\n'));
+      expect(laterBody, contains('_service.signOut()'));
+      expect(laterBody, contains("context.go('/login')"));
+      expect(verify, isNot(contains("context.go('/categories')")));
     });
   });
 
@@ -188,7 +198,8 @@ void main() {
       expect(const RequestDraft().isTargeted, isFalse);
     });
     test('submit + cancel reset, generic entry clears stale target', () {
-      final req = src('lib/features/request/request_screens.dart');
+      final req = src('lib/features/request/request_screens.dart') +
+          src('lib/features/request/request_form_screens.dart');
       expect('const RequestDraft()'.allMatches(req).length,
           greaterThanOrEqualTo(2));
       expect(req, contains('draft.clearedTarget()'));
@@ -250,10 +261,45 @@ void main() {
       final fn = src('functions/src/index.ts');
       expect(fn, isNot(contains('export const claimSuperAdmin')));
       expect(fn, isNot(contains('setupCode')));
-      expect(File('functions/src/setupCode.ts').existsSync(), isFalse);
-      expect(File('functions/lib/setupCode.js').existsSync(), isFalse);
-      expect(src('functions/lib/index.js'),
-          isNot(contains('exports.claimSuperAdmin')));
+      final built = src('functions/lib/index.js');
+      expect(built, isNot(contains('exports.claimSuperAdmin')));
+      expect(built, isNot(contains('setupCode')));
+    });
+    test('leftover owner-claim helper cannot be reached', () {
+      // setupCode.ts/.js still exist but are unused. Deleting them needs
+      // owner approval; then also assert here that both are gone.
+      const leftovers = [
+        'functions/src/setupCode.ts',
+        'functions/lib/setupCode.js',
+      ];
+      String code(String path) => src(path)
+          .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+          .replaceAll(RegExp(r'//.*'), '');
+      final claim = RegExp(
+          'setupCode|canClaim|OWNER_SETUP_CODE|claimSuperAdmin',
+          caseSensitive: false);
+      final others = [
+        for (final dir in ['functions/src', 'functions/lib', 'lib'])
+          for (final f in Directory(dir).listSync(recursive: true))
+            if (f is File && RegExp(r'\.(ts|js|dart)$').hasMatch(f.path))
+              f.path.replaceAll(r'\', '/'),
+      ].where((f) => !leftovers.contains(f)).toList();
+      expect(
+          others,
+          containsAll([
+            'functions/src/index.ts',
+            'functions/lib/index.js',
+            'lib/main.dart',
+          ]));
+      expect(others.where((f) => claim.hasMatch(f) || claim.hasMatch(code(f))),
+          isEmpty,
+          reason: 'nothing may import, export or call the owner claim');
+      // The entry point is index.js, and the helper registers no endpoint
+      // and touches no account by itself.
+      expect(src('functions/package.json'), contains('"main": "lib/index.js"'));
+      for (final f in leftovers.where((f) => File(f).existsSync())) {
+        expect(code(f), isNot(contains('firebase')), reason: f);
+      }
     });
     test('webhook binding, prod guard, CORS, seed project', () {
       expect(src('backend-demo/src/wallet.service.ts'),

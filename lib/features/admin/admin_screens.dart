@@ -4,6 +4,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/data/audit.dart';
+import '../../core/data/registration_fee.dart' show registrationFeeInputError;
+import '../../core/data/trade_approval.dart';
 import '../../core/data/category_icons.dart';
 import '../../core/data/request_options.dart';
 import '../../core/data/worker_report.dart' show buildSimplePdf;
@@ -15,12 +18,16 @@ import '../../core/profile_photo.dart';
 import '../../core/data/journey_logic.dart' show statusLabel;
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
+import '../../core/widgets/registration_fee_gate.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import 'admin_core.dart';
 import 'admin_wallet.dart' show WalletFundingList;
 import '../../core/widgets/pull_to_refresh.dart';
+import '../../core/data/request_details.dart';
+import 'admin_price_guides.dart';
+import 'admin_verification.dart';
 
 export 'admin_core.dart'
     show AdminGate, AdminNav, AdminSession, SecureScreen, stepUp;
@@ -267,7 +274,7 @@ Future<AdminDashboardData> _loadDashboard() async {
           .take(5)
           .map((d) => (
                 'New request \u2014 ${adminStr(d.data(), 'category')}',
-                pkr(adminNum(d.data(), 'proposedPrice'))
+                budgetLabel(d.data())
               ))
           .toList();
 
@@ -896,19 +903,21 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
           .toLowerCase()
           .contains(_q.toLowerCase());
 
-  Future<void> _approve(Map<String, dynamic> m) async {
+  Future<void> _approve(Map<String, dynamic> m, {required bool feeOn}) async {
+    // Nothing is asked while the fee is switched off, but the fee
+    // state is still recorded, so older and newer builds agree.
     // v5.1.10: payment never blocks approval. An unverified fee
     // needs an explicit "Approve anyway" confirmation, and the
     // override is audit-logged with the fee state.
     final fee = feeStatusInfo(m);
     final override = approvalNeedsFeeOverride(m);
-    if (override) {
+    if (override && feeOn) {
       final ok = await confirmAdminAction(context,
           title: 'Approve anyway?',
           body: '${adminStr(m, 'displayName', 'This worker')} has not '
               'paid the verified registration fee yet '
-              '(fee: ${fee.label.toLowerCase()}). Approving now lets '
-              'them work; the fee stays ${fee.label.toLowerCase()} '
+              '(fee: ${fee.label.toLowerCase()}). You can approve the '
+              'profile now; the fee stays ${fee.label.toLowerCase()} '
               'until it is verified, and this override is recorded '
               'in the audit log.',
           confirmLabel: 'Approve anyway');
@@ -920,12 +929,8 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
       _busy.add('${m['id']}');
     });
     final ok = await adminCall(context, 'approveWorker', {'workerId': m['id']},
-        doneMessage: override ? 'Worker approved anyway.' : 'Worker approved.',
-        auditDetails: {
-          'workerId': '${m['id']}',
-          'feeOverride': override,
-          'feeStatusAtApproval': '${m['feeStatus'] ?? 'unpaid'}',
-        });
+        doneMessage:
+            override && feeOn ? 'Worker approved anyway.' : 'Worker approved.');
     if (mounted)
       setState(() {
         _busy.remove('${m['id']}');
@@ -994,6 +999,7 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
   Widget _card(Map<String, dynamic> m) {
     final name = adminStr(m, 'displayName', 'Worker');
     final busy = _busy.contains('${m['id']}');
+    final identityOk = m['identityCheck'] != null;
     final categories = (m['categories'] as List?)
             ?.map((e) => '$e')
             .where((e) => e.isNotEmpty)
@@ -1078,21 +1084,44 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
             ),
           AdminWorkerFeeLine(worker: m),
           AdminContactLine(uid: '${m['id']}'),
+          _detail(
+              Icons.schedule_outlined,
+              'Queue',
+              waitingLabel(
+                  parseAdminDate(m['submittedAt'] ?? m['updatedAt']),
+                  DateTime.now())),
+          _detail(Icons.badge_outlined, 'Identity',
+              identityOk ? 'Checked in person' : 'Not checked yet'),
           const SizedBox(height: 16),
+          if (!identityOk) ...[
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                  icon: const Icon(Icons.badge_outlined, size: 19),
+                  onPressed: busy
+                      ? null
+                      : () => recordIdentityCheck(context, '${m['id']}', name),
+                  label: const Text('Record identity check')),
+            ),
+            const SizedBox(height: 10),
+          ],
           SizedBox(
             width: double.infinity,
-            child: FilledButton.icon(
-                icon: busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.check_circle_outline, size: 19),
-                onPressed: busy ? null : () => _approve(m),
-                label: Text(approvalNeedsFeeOverride(m)
-                    ? 'Approve anyway'
-                    : 'Approve worker')),
+            child: RegistrationFeeGate(
+                builder: (context, feeOn) => FilledButton.icon(
+                    icon: busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.check_circle_outline, size: 19),
+                    onPressed: busy || !identityOk
+                        ? null
+                        : () => _approve(m, feeOn: feeOn),
+                    label: Text(feeOn && approvalNeedsFeeOverride(m)
+                        ? 'Approve anyway'
+                        : 'Approve worker'))),
           ),
           const SizedBox(height: 10),
           ActionRow(children: [
@@ -1172,14 +1201,9 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
             ],
           ));
 
-  @override
-  Widget build(BuildContext context) => AdminGate(
-        module: 'approvals',
-        builder: (context) => Scaffold(
-          appBar: adminBar(context, 'Worker approvals'),
-          body: !adminBackendReady
-              ? AdminBackendUnavailable(onRetry: () => setState(() => _retry++))
-              : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+  late final _waitingTrades = pendingTradeApplicationsCount();
+
+  Widget _profiles() => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                   key: ValueKey(_retry),
                   stream: FirebaseFirestore.instance
                       .collection('workers')
@@ -1221,6 +1245,33 @@ class _AdminApprovalsState extends State<AdminApprovalsScreen> {
                         .toList();
                     return _list(rows, snap.data!.docs.length);
                   },
+      );
+
+  @override
+  Widget build(BuildContext context) => AdminGate(
+        module: 'approvals',
+        builder: (context) => Scaffold(
+          appBar: adminBar(context, 'Worker approvals'),
+          body: !adminBackendReady
+              ? AdminBackendUnavailable(onRetry: () => setState(() => _retry++))
+              : DefaultTabController(
+                  length: 2,
+                  child: Column(children: [
+                    TabBar(tabs: [
+                      const Tab(text: 'Profiles'),
+                      Tab(
+                          child: StreamBuilder<int>(
+                              stream: _waitingTrades,
+                              builder: (_, n) => Text((n.data ?? 0) == 0
+                                  ? 'Trades'
+                                  : 'Trades (${n.data})'))),
+                    ]),
+                    Expanded(
+                        child: TabBarView(children: [
+                      _profiles(),
+                      const AdminTradeApplications(),
+                    ])),
+                  ]),
                 ),
           bottomNavigationBar: const AdminNav(index: 1),
         ),
@@ -1255,11 +1306,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
       _busy.add('${m['id']}');
     });
     final ok = await adminCall(context, 'verifyPayment', {'paymentId': m['id']},
-        doneMessage: 'Payment verified.',
-        auditDetails: {
-          'paymentId': '${m['id']}',
-          'workerId': '${m['workerId'] ?? ''}'
-        });
+        doneMessage: 'Payment verified.');
     if (mounted)
       setState(() {
         _busy.remove('${m['id']}');
@@ -1278,11 +1325,7 @@ class _AdminPaymentsState extends State<AdminPaymentsScreen> {
     });
     final ok = await adminCall(
         context, 'rejectPayment', {'paymentId': m['id'], 'reason': reason},
-        doneMessage: 'Payment rejected.',
-        auditDetails: {
-          'paymentId': '${m['id']}',
-          'workerId': '${m['workerId'] ?? ''}'
-        });
+        doneMessage: 'Payment rejected.');
     if (mounted)
       setState(() {
         _busy.remove('${m['id']}');
@@ -1476,12 +1519,16 @@ class AdminCategoryEditorSheet extends StatefulWidget {
     required this.initialPricing,
     required this.initialOptions,
     this.initialIcon = '',
+    this.initialRisk = 'high',
   });
   final bool isNew;
   final String initialName;
   final String initialPricing;
   final List<String> initialOptions;
   final String initialIcon;
+
+  /// Decides which checks a professional needs for this trade.
+  final String initialRisk;
 
   @override
   State<AdminCategoryEditorSheet> createState() =>
@@ -1493,6 +1540,7 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
       TextEditingController(text: widget.initialName);
   final _newOption = TextEditingController();
   late String _pricing = widget.initialPricing;
+  late String _risk = widget.initialRisk;
   late String _icon =
       isValidCategoryIconKey(widget.initialIcon) ? widget.initialIcon : '';
   late final List<String> _options = [...widget.initialOptions];
@@ -1577,6 +1625,7 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
       _pricing,
       sanitizeSubOptions(all),
       _icon,
+      _risk,
     ));
   }
 
@@ -1684,6 +1733,23 @@ class _AdminCategoryEditorSheetState extends State<AdminCategoryEditorSheet> {
                       ],
                       onChanged: (v) =>
                           setState(() => _pricing = v ?? _pricing),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      key: const ValueKey('risk-level'),
+                      initialValue: _risk,
+                      isDense: true,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                          labelText: 'Risk level',
+                          helperMaxLines: 4,
+                          helperText: 'Needs: '
+                              '${requiredTradeChecks[_risk]!.map((c) => tradeCheckLabels[c]).join(', ')}.'),
+                      items: [
+                        for (final e in riskLevelLabels.entries)
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                      ],
+                      onChanged: (v) => setState(() => _risk = v ?? _risk),
                     ),
                     const SizedBox(height: 16),
                     const Text('Category icon',
@@ -1802,7 +1868,7 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
             ? sanitizeSubOptions(existing['subOptions'])
             : requestOptionsForCategory(adminStr(existing, 'name'));
     final result =
-        await showModalBottomSheet<(String, String, List<String>, String)>(
+        await showModalBottomSheet<(String, String, List<String>, String, String)>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -1814,10 +1880,11 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
         initialPricing: pricing,
         initialOptions: initialOptions,
         initialIcon: adminStr(existing, 'icon'),
+        initialRisk: riskLevelOf(existing),
       ),
     );
     if (result == null || !mounted) return;
-    final (name, pricingMode, subOptions, icon) = result;
+    final (name, pricingMode, subOptions, icon, riskLevel) = result;
     if (!adminBackendReady) {
       adminSnack(context,
           'Admin backend is not configured, so the category was not saved.');
@@ -1827,24 +1894,30 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
     try {
       final col = FirebaseFirestore.instance.collection('categories');
       if (existing == null) {
-        await col.add({
+        await auditedWrite(col.doc(), {
           'name': name,
           'active': true,
           'pricingMode': pricingMode,
           'subOptions': subOptions,
           'icon': icon,
+          'riskLevel': riskLevel,
           'sortOrder': 999,
           'createdAt': FieldValue.serverTimestamp(),
-        });
+        }, action: 'category_change', details: {'name': name});
       } else {
-        await col.doc('${existing['id']}').update({
-          'name': name,
-          'pricingMode': pricingMode,
-          'subOptions': subOptions,
-          'icon': icon,
-        });
+        await auditedWrite(
+            col.doc('${existing['id']}'),
+            {
+              'name': name,
+              'pricingMode': pricingMode,
+              'subOptions': subOptions,
+              'icon': icon,
+              'riskLevel': riskLevel,
+            },
+            action: 'category_change',
+            details: {'name': name, 'riskLevel': riskLevel},
+            update: true);
       }
-      await auditAdmin('category_change');
       if (mounted) adminSnack(context, 'Category saved.');
     } catch (e) {
       logLoadError('admin category save', e);
@@ -1862,11 +1935,14 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
     }
     if (!await ensureStepUp(context) || !mounted) return;
     try {
-      await FirebaseFirestore.instance
-          .collection('categories')
-          .doc('${m['id']}')
-          .update({'active': value});
-      await auditAdmin('category_toggle');
+      await auditedWrite(
+          FirebaseFirestore.instance
+              .collection('categories')
+              .doc('${m['id']}'),
+          {'active': value},
+          action: 'category_toggle',
+          details: {'name': adminStr(m, 'name'), 'active': value},
+          update: true);
     } catch (e) {
       logLoadError('admin category toggle', e);
       if (mounted) adminSnack(context, friendlyAdminError(e));
@@ -1886,12 +1962,15 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
     try {
       final batch = FirebaseFirestore.instance.batch();
       final col = FirebaseFirestore.instance.collection('categories');
-      batch.update(col.doc('${rows[index]['id']}'),
-          {'sortOrder': adminNum(rows[other], 'sortOrder', other + 1)});
-      batch.update(col.doc('${rows[other]['id']}'),
-          {'sortOrder': adminNum(rows[index], 'sortOrder', index + 1)});
+      for (final (row, order) in [
+        (rows[index], adminNum(rows[other], 'sortOrder', other + 1)),
+        (rows[other], adminNum(rows[index], 'sortOrder', index + 1)),
+      ]) {
+        addAuditedWrite(
+            batch, col.doc('${row['id']}'), {'sortOrder': order},
+            action: 'category_reorder', update: true);
+      }
       await batch.commit();
-      await auditAdmin('category_reorder');
     } catch (e) {
       logLoadError('admin category reorder', e);
       if (mounted) adminSnack(context, friendlyAdminError(e));
@@ -1962,6 +2041,16 @@ class _AdminCategoriesState extends State<AdminCategoriesScreen> {
                       ]),
                 ),
                 IconButton(
+                    tooltip: 'Price guide',
+                    icon: const Icon(Icons.sell_outlined, size: 20),
+                    onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                            builder: (_) => AdminPriceGuidesScreen(
+                                categoryId: '${visible[i]['id']}',
+                                category: visible[i])))),
+                IconButton(
+                    tooltip: 'Edit category',
                     icon: const Icon(Icons.edit_outlined, size: 20),
                     onPressed: () => _edit(existing: visible[i])),
                 Switch(
@@ -2027,7 +2116,8 @@ class AdminSettingsScreen extends StatefulWidget {
 }
 
 class _AdminSettingsState extends State<AdminSettingsScreen> {
-  final _fee = TextEditingController(text: '500');
+  final _fee = TextEditingController();
+  bool _feeOn = false;
   final _easypaisa = TextEditingController();
   final _jazzcash = TextEditingController();
   final _merchant = TextEditingController();
@@ -2057,7 +2147,9 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
       final m = doc.data() ?? const <String, dynamic>{};
       if (!mounted) return;
       setState(() {
-        _fee.text = '${adminNum(m, 'registrationFee', 500).toInt()}';
+        final fee = m['registrationFee'];
+        _fee.text = fee is num ? '${fee.toInt()}' : '';
+        _feeOn = m['registrationFeeEnabled'] == true;
         _easypaisa.text = adminStr(m, 'easypaisaNumber');
         _jazzcash.text = adminStr(m, 'jazzcashNumber');
         _merchant.text = adminStr(m, 'merchantAccount');
@@ -2080,17 +2172,26 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
           'Admin backend is not configured, so fee settings cannot be saved.');
       return;
     }
+    final fee = int.tryParse(_fee.text.trim());
+    final feeError = registrationFeeInputError(_fee.text, enabled: _feeOn);
+    if (feeError != null) {
+      adminSnack(context, feeError);
+      return;
+    }
     if (!await ensureStepUp(context) || !mounted) return;
     try {
-      await FirebaseFirestore.instance.collection('settings').doc('fees').set({
-        'registrationFee':
-            (int.tryParse(_fee.text.trim()) ?? 500).clamp(0, 100000),
+      await auditedWrite(
+          FirebaseFirestore.instance.collection('settings').doc('fees'), {
+        'registrationFeeEnabled': _feeOn,
+        if (fee != null) 'registrationFee': fee,
         'easypaisaNumber': _easypaisa.text.trim(),
         'jazzcashNumber': _jazzcash.text.trim(),
         'merchantAccount': _merchant.text.trim(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-      await auditAdmin('fee_settings_change');
+      }, action: 'fee_settings_change', details: {
+        'registrationFeeEnabled': _feeOn,
+        if (fee != null) 'registrationFee': fee,
+      });
       if (mounted) {
         adminSnack(context, 'Fee settings saved.');
       }
@@ -2123,6 +2224,15 @@ class _AdminSettingsState extends State<AdminSettingsScreen> {
                           const AdminProfileHeader(compact: true),
                           const AdminSectionTitle('Fee settings',
                               icon: Icons.payments_outlined),
+                          SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Charge a registration fee'),
+                              subtitle: Text(_feeOn
+                                  ? 'Professionals see the fee and can pay it from their wallet.'
+                                  : 'Off. Professionals do not see a fee and cannot pay one.'),
+                              value: _feeOn,
+                              onChanged: (v) => setState(() => _feeOn = v)),
+                          const SizedBox(height: 12),
                           LabeledField(
                               label: 'Worker registration fee (Rs.)',
                               child: AppField(
@@ -2185,7 +2295,9 @@ class _AdminSupportState extends State<AdminSupportScreen> {
   final Set<String> _hidden = {};
 
   Future<void> _act(
-      Map<String, dynamic> m, DocumentReference ref, String status,
+      Map<String, dynamic> m,
+      DocumentReference<Map<String, dynamic>> ref,
+      String status,
       {String? reply}) async {
     if (!ticketTransitionAllowed(adminStr(m, 'status', 'open'), status) &&
         status != adminStr(m, 'status', 'open')) {
@@ -2194,7 +2306,7 @@ class _AdminSupportState extends State<AdminSupportScreen> {
     }
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
     try {
-      await ref.update({
+      await auditedWrite(ref, {
         'status': status,
         if (reply != null) 'reply': reply,
         'assignedTo': uid,
@@ -2202,19 +2314,19 @@ class _AdminSupportState extends State<AdminSupportScreen> {
         if (status == 'resolved' || status == 'closed') 'resolvedBy': uid,
         if (status == 'resolved' || status == 'closed')
           'resolvedAt': FieldValue.serverTimestamp(),
-      });
+      }, action: 'support_$status', update: true);
       await ref.collection('history').add({
         ...ticketHistoryEntry(action: status, actorId: uid, note: reply ?? ''),
         'createdAt': FieldValue.serverTimestamp(),
       });
-      await auditAdmin('support_$status');
       if (mounted) adminSnack(context, 'Ticket updated.');
     } catch (_) {
       if (mounted) adminSnack(context, 'Could not update ticket.');
     }
   }
 
-  Future<void> _respond(Map<String, dynamic> m, DocumentReference ref) async {
+  Future<void> _respond(Map<String, dynamic> m,
+      DocumentReference<Map<String, dynamic>> ref) async {
     final reply = await promptReason(context,
         title: 'Reply to ticket', hint: 'Response to user', required: true);
     if (reply == null || !mounted) return;
@@ -2251,7 +2363,8 @@ class _AdminSupportState extends State<AdminSupportScreen> {
             route: '/admin/chats'),
       ]);
 
-  Widget _ticketCard(Map<String, dynamic> m, {DocumentReference? ref}) {
+  Widget _ticketCard(Map<String, dynamic> m,
+      {DocumentReference<Map<String, dynamic>>? ref}) {
     final status = adminStr(m, 'status', 'open');
     return Card(
       child: ListTile(

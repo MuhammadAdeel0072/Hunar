@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/data/audit.dart';
 import '../../core/branding.dart';
 import '../../core/profile_photo.dart' show compressProfilePhoto, photoDataUri;
 import '../../core/theme/app_colors.dart';
@@ -120,18 +121,18 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         return;
       }
       final user = FirebaseAuth.instance.currentUser;
-      await FirebaseFirestore.instance
-          .collection(kBrandingCollection)
-          .doc(kBrandingDoc)
-          .set({
+      await auditedWrite(
+          FirebaseFirestore.instance
+              .collection(kBrandingCollection)
+              .doc(kBrandingDoc),
+          {
         'logoData': logoData,
         // Clear any legacy Storage URL so logoData is the one
         // live logo everywhere.
         'logoUrl': '',
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': user?.email ?? user?.uid ?? 'admin',
-      }, SetOptions(merge: true));
-      await auditAdmin('branding_logo_change');
+      }, action: 'branding_logo_change');
       // Drop any legacy on-device copy left by earlier builds so
       // this phone cannot keep showing a stale local logo later.
       await BrandingLocalStore.clear();
@@ -192,18 +193,18 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       }
       if (!await ensureStepUp(context) || !mounted) return;
       final user = FirebaseAuth.instance.currentUser;
-      await FirebaseFirestore.instance
-          .collection(kBrandingCollection)
-          .doc(kBrandingDoc)
-          .set({
+      await auditedWrite(
+          FirebaseFirestore.instance
+              .collection(kBrandingCollection)
+              .doc(kBrandingDoc),
+          {
         // Reset clears BOTH the Spark logoData and any legacy
         // Storage logoUrl, so the default shows for all users.
         'logoData': '',
         'logoUrl': '',
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': user?.email ?? user?.uid ?? 'admin',
-      }, SetOptions(merge: true));
-      await auditAdmin('branding_logo_reset');
+      }, action: 'branding_logo_reset');
       // Legacy on-device cleanup only; the live reset above is
       // what restores the default for all users.
       await BrandingLocalStore.clear();
@@ -228,16 +229,18 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
 
   /// Live Firestore writer for the app name (merge, so the logo
   /// fields in the same document are untouched).
-  Future<void> _writeNameRemote(String appName) async {
+  Future<void> _writeNameRemote(String appName) {
     final user = FirebaseAuth.instance.currentUser;
-    await FirebaseFirestore.instance
-        .collection(kBrandingCollection)
-        .doc(kBrandingDoc)
-        .set({
-      'appName': appName,
-      'updatedAt': FieldValue.serverTimestamp(),
-      'updatedBy': user?.email ?? user?.uid ?? 'admin',
-    }, SetOptions(merge: true));
+    return auditedWrite(
+        FirebaseFirestore.instance
+            .collection(kBrandingCollection)
+            .doc(kBrandingDoc),
+        {
+          'appName': appName,
+          'updatedAt': FieldValue.serverTimestamp(),
+          'updatedBy': user?.email ?? user?.uid ?? 'admin',
+        },
+        action: appName.isEmpty ? 'branding_name_reset' : 'branding_name_change');
   }
 
   Future<void> _saveName() async {
@@ -260,7 +263,6 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
         rawName: _nameController.text,
         writeRemote: adminBackendReady ? _writeNameRemote : null,
       );
-      if (result.isLive) await auditAdmin('branding_name_change');
       _refreshBranding();
       if (!mounted) return;
       if (result.isLive) {
@@ -323,7 +325,6 @@ class _AdminBrandingState extends ConsumerState<AdminBrandingScreen> {
       final result = await resetBrandingAppName(
         writeRemote: adminBackendReady ? _writeNameRemote : null,
       );
-      if (result.isLive) await auditAdmin('branding_name_reset');
       _refreshBranding();
       if (!mounted) return;
       if (result.isLive) {

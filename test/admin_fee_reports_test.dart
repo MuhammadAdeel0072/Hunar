@@ -7,8 +7,9 @@ import 'package:hunar_near_me/core/data/worker_report.dart';
 
 void main() {
   group('registration fee flow', () {
-    test('fee from settings defaults to Rs. 500', () {
-      expect(registrationFeePaisa(null), 50000);
+    test('fee comes from settings only, never a default amount', () {
+      expect(registrationFeePaisa(null), 0);
+      expect(registrationFeePaisa({}), 0);
       expect(registrationFeePaisa({'registrationFee': 750}), 75000);
       expect(registrationFeePaisa({'registrationFee': -5}), 0);
     });
@@ -36,10 +37,9 @@ void main() {
       final r = applyTopUp(availablePaisa: -50000, amountPaisa: 200000);
       expect(r.feeCoveredPaisa, 50000);
       expect(r.availablePaisa, 150000);
-      expect(r.feeFullyCovered, isTrue);
       final partial = applyTopUp(availablePaisa: -50000, amountPaisa: 20000);
       expect(partial.availablePaisa, -30000);
-      expect(partial.feeFullyCovered, isFalse);
+      expect(partial.feeCoveredPaisa, 20000);
       final normal = applyTopUp(availablePaisa: 10000, amountPaisa: 5000);
       expect(normal.feeCoveredPaisa, 0);
       expect(normal.availablePaisa, 15000);

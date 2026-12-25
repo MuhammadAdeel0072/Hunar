@@ -23,7 +23,7 @@ Future<void> _shot(WidgetTester tester, Widget home, String golden,
     overrides: [
       if (admin)
         adminClaimsProvider
-            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+            .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
     ],
     child: MaterialApp(theme: buildTheme(), home: home),
   ));

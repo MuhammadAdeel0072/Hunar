@@ -64,15 +64,22 @@ void main() {
 
   group('chat + booking integrity (source guards)', () {
     final rules = File('firestore.rules').readAsStringSync();
-    final journey = File('lib/features/journey/journey_screens.dart')
-        .readAsStringSync();
     test('chat linkage cannot attach unrelated booking', () {
       expect(rules, contains('losing bidders cannot'));
       expect(rules, contains('parentChat().customerId'));
     });
     test('accept transaction rejects existing booking/invalid winner', () {
-      expect(journey, contains('Booking already exists'));
-      expect(journey, contains('winnerId == _uid'));
+      // The request says whether a booking is active; two selections at
+      // the same moment are tested in rules-tests/lifecycle.test.mjs.
+      final bookings =
+          File('lib/core/data/booking_repository.dart').readAsStringSync();
+      final select = bookings.substring(
+          bookings.indexOf('Future<String> select('),
+          bookings.indexOf('Moves a booking'));
+      expect(select, contains('quoteSelectable(winner, request)'));
+      expect(select, contains('workerId == _uid'));
+      expect(select.indexOf('throw StateError'),
+          lessThan(select.indexOf('tx.set(')));
     });
     test('unused categories imports removed', () {
       for (final f in [

@@ -11,6 +11,7 @@ Map<String, dynamic> workerDoc(String bio) => {
       'categories': ['Electrician'],
       'mainTrade': 'Electrician',
       'areaLabel': 'G-11, Islamabad',
+      'base': 'a rounded point',
       'bio': bio,
       'experienceYears': 5,
       'radiusKm': 10,

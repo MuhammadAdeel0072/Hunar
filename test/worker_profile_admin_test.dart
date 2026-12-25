@@ -22,6 +22,7 @@ void main() {
       'categories': ['Electrician'],
       'mainTrade': 'Electrician',
       'areaLabel': 'Johar Town',
+      'base': 'a rounded point',
       'bio': 'Certified electrician with home wiring experience.',
       'experienceYears': 5,
       'radiusKm': 10,
@@ -30,6 +31,11 @@ void main() {
         {'name': 'Fan repair', 'price': 500}
       ],
     };
+    test('a base location on the map is required (FR-PRO-003)', () {
+      final w = {...worker}..remove('base');
+      expect(missingWorkerFieldsFromDocs(w, {'mobile': '03001234567'}),
+          ['Base location on the map']);
+    });
     test('complete with private phone', () {
       expect(
           missingWorkerFieldsFromDocs(worker, {'mobile': '03001234567'}),

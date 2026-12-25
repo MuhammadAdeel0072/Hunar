@@ -7,11 +7,13 @@ import 'package:geocoding/geocoding.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../../core/data/providers.dart';
+import '../../core/data/worker_private.dart';
 import '../../core/location/free_map.dart';
 import '../../core/location/place_suggestions.dart';
 import '../../core/location/suggestion_dropdown.dart';
 import '../../core/models/models.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 
 /// SCR-023 Location picker (open map-based selection, SRS CR-01 / FR-LOC-01..09).
@@ -43,6 +45,9 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   LatLng _center = _johar;
   double _zoom = 15;
   String _address = '', _area = '';
+  /// True once the person placed the pin: the starting point of the map
+  /// is never saved as somebody's address.
+  bool _chosen = false;
   bool _verified = true, _loading = false, _locating = false;
   LatLng? _myPosition; // set only after a successful GPS fix
   double? _accuracy;
@@ -84,6 +89,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
       _area = place.name;
       _verified = true;
     });
+    _chosen = true;
     _center = place.point;
     _map.move(place.point, 16);
   }
@@ -165,12 +171,19 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
   }
 
   void _move(LatLng ll) {
+    _chosen = true;
     _center = ll;
     _map.move(ll, 16);
     _reverse();
   }
 
   Future<void> _confirm() async {
+    if (!_chosen) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Move the map, search, or use your current location first.')));
+      return;
+    }
     if (_accuracy != null && _accuracy! > 100) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text(
@@ -192,33 +205,27 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
         if (widget.purpose == 'workerBase') {
-          final ref = FirebaseFirestore.instance.collection('workers').doc(uid);
-          if ((await ref.get()).exists) {
-            await ref.update({
-              'base': GeoPoint(point.lat, point.lng),
-              if (point.areaLabel.isNotEmpty) 'areaLabel': point.areaLabel,
-            });
-          } else {
-            // First save happens here for become-a-worker users:
-            // create a valid draft (rules shape) so the base point
-            // is not silently lost.
-            await ref.set({
-              'displayName': '',
-              'mainTrade': '',
-              'status': 'draft',
-              'available': false,
-              'ratingAvg': 0,
-              'reviewCount': 0,
-              'ratingSum': 0,
-              'baseFee': 0,
-              'radiusKm': 10,
-              'areaLabel': point.areaLabel,
-              'base': GeoPoint(point.lat, point.lng),
-              'bio': '',
-              'feeStatus': 'unpaid',
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-          }
+          // The exact point is private; the profile gets a rounded one.
+          await WorkerPrivate(uid).saveBase(
+              lat: point.lat,
+              lng: point.lng,
+              areaLabel: point.areaLabel,
+              // First save by someone who is becoming a professional.
+              draft: {
+                'displayName': '',
+                'mainTrade': '',
+                'status': 'draft',
+                'available': false,
+                'ratingAvg': 0,
+                'reviewCount': 0,
+                'ratingSum': 0,
+                'baseFee': 0,
+                'radiusKm': 10,
+                'areaLabel': point.areaLabel,
+                'bio': '',
+                'feeStatus': 'unpaid',
+                'createdAt': FieldValue.serverTimestamp(),
+              });
         } else {
           // update() only: a merge-set could create a partial
           // profile document and block registration (v5.1.8).
@@ -228,7 +235,18 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
               .update({'savedLocation': point.toMap()});
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      logLoadError('save location', e);
+      // A base point is required, so its failure must not look saved.
+      if (widget.purpose == 'workerBase') {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Your base point could not be saved. Check your '
+                  'connection and try again.')));
+        }
+        return;
+      }
+    }
     if (!mounted) return;
     // Return to the screen that opened the picker when possible so
     // the back stack (and form state) survives (v5.1.5).
@@ -258,6 +276,7 @@ class _LocationPickerState extends ConsumerState<LocationPickerScreen> {
                     onPositionChanged: (camera, hasGesture) {
                       _center = camera.center;
                       _zoom = camera.zoom;
+                      if (hasGesture) _chosen = true;
                     },
                     onMapEvent: (event) {
                       if (event is MapEventMoveEnd) _reverse();

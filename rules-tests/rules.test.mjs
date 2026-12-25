@@ -1,5 +1,4 @@
-// Firestore rules emulator tests (Stage 6 scaffold - see README;
-// not yet run: no Java/firebase-tools in the authoring VM).
+// Firestore rules emulator tests (see README). Run in CI by ci.yml.
 import { readFileSync } from 'node:fs';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +8,9 @@ import {
   assertFails,
 } from '@firebase/rules-unit-testing';
 import {
-  doc, setDoc, updateDoc, runTransaction, serverTimestamp, Timestamp,
+  doc, getDoc, setDoc, updateDoc, runTransaction, serverTimestamp, Timestamp,
 } from 'firebase/firestore';
+import { audited } from './helpers.mjs';
 
 const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
 let env;
@@ -25,7 +25,7 @@ async function seed(fn) {
 
 before(async () => {
   env = await initializeTestEnvironment({
-    projectId: 'hunar-near-me-2026',
+    projectId: 'demo-hunar',
     firestore: { rules, host: '127.0.0.1', port: 8080 },
   });
 });
@@ -159,4 +159,125 @@ test('chat: non-participant cannot send', async () => {
   await assertFails(setDoc(
     doc(verified('x1'), 'chats/c1_w1/messages/msg_x1_1'),
     messageShape('x1', '1')));
+});
+
+// ---- Registration fee paid from the wallet ----
+// Same writes as payRegistrationFeeThroughWallet() in
+// lib/core/data/registration_fee_payment.dart: wallet, ledger and
+// worker move together or not at all. No settings/fees document is
+// seeded unless a test needs one, so the fee is the Rs. 500 default.
+const FEE = 50000;
+
+async function seedFeeWorker(availablePaisa,
+  { fees = { registrationFeeEnabled: true, registrationFee: FEE / 100 } } = {}) {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'users/w1'), { name: 'Worker', status: 'active' });
+    await setDoc(doc(db, 'workers/w1'), {
+      status: 'approved', feeRequired: true, feeStatus: 'unpaid',
+    });
+    await setDoc(doc(db, 'wallets/w1'), {
+      workerId: 'w1', availablePaisa, reservedPaisa: 0, currency: 'PKR',
+    });
+    if (fees) await setDoc(doc(db, 'settings/fees'), fees);
+  });
+}
+
+function payFee(db, balanceBefore, amount) {
+  return runTransaction(db, async (tx) => {
+    tx.set(doc(db, 'wallets/w1'), {
+      workerId: 'w1', availablePaisa: balanceBefore - amount,
+      reservedPaisa: 0, currency: 'PKR', lastOp: 'registration_fee',
+      lastOpRef: 'registration_fee', updatedAt: serverTimestamp(),
+    });
+    tx.set(doc(db, 'walletTransactions/regfee_w1'), {
+      workerId: 'w1', type: 'registration_fee', amountPaisa: amount,
+      currency: 'PKR', status: 'completed', reference: 'registration_fee',
+      actorId: 'w1', createdAt: serverTimestamp(),
+    });
+    tx.update(doc(db, 'workers/w1'), {
+      feeStatus: 'verified', feeVerifiedRef: 'wallet',
+      feePaidAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+async function feeState() {
+  let out;
+  await seed(async (db) => {
+    out = {
+      balance: (await getDoc(doc(db, 'wallets/w1'))).data().availablePaisa,
+      feeStatus: (await getDoc(doc(db, 'workers/w1'))).data().feeStatus,
+      charged: (await getDoc(doc(db, 'walletTransactions/regfee_w1'))).exists(),
+    };
+  });
+  return out;
+}
+
+test('registration fee: a balance equal to the fee is accepted', async () => {
+  await seedFeeWorker(FEE);
+  await assertSucceeds(payFee(verified('w1'), FEE, FEE));
+  assert.deepEqual(await feeState(),
+    { balance: 0, feeStatus: 'verified', charged: true });
+});
+
+test('registration fee: a balance one paisa short is refused', async () => {
+  await seedFeeWorker(FEE - 1);
+  await assertFails(payFee(verified('w1'), FEE - 1, FEE));
+  assert.deepEqual(await feeState(),
+    { balance: FEE - 1, feeStatus: 'unpaid', charged: false });
+});
+
+test('registration fee: an amount below the fee is refused', async () => {
+  await seedFeeWorker(FEE);
+  await assertFails(payFee(verified('w1'), FEE, FEE - 1));
+  assert.deepEqual(await feeState(),
+    { balance: FEE, feeStatus: 'unpaid', charged: false });
+});
+
+test('registration fee: the amount follows settings/fees', async () => {
+  await seedFeeWorker(75000,
+    { fees: { registrationFeeEnabled: true, registrationFee: 750 } });
+  await assertFails(payFee(verified('w1'), 75000, FEE));
+  await assertSucceeds(payFee(verified('w1'), 75000, 75000));
+});
+
+test('registration fee: nothing can be paid while it is off or not set', async () => {
+  for (const fees of [
+    null, { registrationFee: 500 },
+    { registrationFeeEnabled: false, registrationFee: 500 },
+    { registrationFeeEnabled: 'true', registrationFee: 500 },
+    { registrationFeeEnabled: true },
+    { registrationFeeEnabled: true, registrationFee: '500' },
+    { registrationFeeEnabled: true, registrationFee: 0 },
+  ]) {
+    await env.clearFirestore();
+    await seedFeeWorker(FEE * 2, { fees });
+    await assertFails(payFee(verified('w1'), FEE * 2, FEE));
+    await assertFails(setDoc(doc(verified('w1'), 'feePayments/p1'), {
+      workerId: 'w1', status: 'pending', amount: 500,
+    }));
+    assert.deepEqual(await feeState(),
+      { balance: FEE * 2, feeStatus: 'unpaid', charged: false }, JSON.stringify(fees));
+  }
+});
+
+test('registration fee: a fee payment can be sent while it is on', async () => {
+  await seedFeeWorker(0);
+  await assertSucceeds(setDoc(doc(verified('w1'), 'feePayments/p1'), {
+    workerId: 'w1', status: 'pending', amount: 500,
+  }));
+});
+
+test('registration fee: the switch must be true or false', async () => {
+  const db = env.authenticatedContext('a1', {
+    adminRole: 'superAdmin', firebase: { sign_in_second_factor: 'totp' },
+  }).firestore();
+  const save = (registrationFeeEnabled) => audited(db, 'settings/fees',
+    { registrationFeeEnabled, registrationFee: 500 },
+    { action: 'fee_settings_change', create: true });
+  await assertSucceeds(save(true));
+  await assertSucceeds(save(false));
+  await assertFails(save('yes'));
+  await assertFails(setDoc(doc(verified('w1'), 'settings/fees'),
+    { registrationFeeEnabled: true, registrationFee: 1 }));
 });

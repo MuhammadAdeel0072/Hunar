@@ -70,7 +70,14 @@ void main() {
       expect(
           isPresenceOnline(
               online: true,
-              lastSeen: now.subtract(const Duration(minutes: 5)),
+              lastSeen: now.subtract(const Duration(minutes: 7)),
+              now: now),
+          isTrue,
+          reason: 'two missed 3-minute heartbeats are tolerated');
+      expect(
+          isPresenceOnline(
+              online: true,
+              lastSeen: now.subtract(const Duration(minutes: 7, seconds: 1)),
               now: now),
           isFalse);
       expect(isPresenceOnline(online: false, lastSeen: now, now: now), isFalse);

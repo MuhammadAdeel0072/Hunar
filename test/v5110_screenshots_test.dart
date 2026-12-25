@@ -66,7 +66,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         adminClaimsProvider
-            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+            .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
       ],
       child: const MaterialApp(home: AdminApprovalsScreen()),
     ));
@@ -86,7 +86,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         adminClaimsProvider
-            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+            .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
       ],
       child: const MaterialApp(home: AdminPaymentsScreen()),
     ));

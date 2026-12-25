@@ -10,6 +10,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_config.dart';
+import '../../core/data/audit.dart';
+import '../../core/data/server_operations.dart';
+import '../../core/data/trade_approval.dart';
+import '../../core/data/verification_repository.dart';
 import '../../core/data/journey_logic.dart'
     show
         FeeStatusInfo,
@@ -18,6 +22,7 @@ import '../../core/data/journey_logic.dart'
         notificationDocShape,
         statusLabel,
         workerApprovable;
+import '../../core/data/lifecycle.dart' show roundOf;
 import '../../core/data/notification_logic.dart' show notificationBadgeLabel;
 import '../../core/data/notifications.dart' show sendNotification;
 import '../../core/data/providers.dart';
@@ -28,6 +33,7 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/widgets.dart';
 import '../worker/profile_completeness.dart' show missingWorkerFieldsFromDocs;
+import '../../core/data/transactions.dart';
 
 /// Shared admin plumbing: session lock, role gate, password
 /// session/claims checks for sensitive actions, callable wrapper and the
@@ -157,18 +163,17 @@ void adminSnack(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
-/// Best-effort audit entry (FR-ADM-M9). Server rules/functions remain
-/// the authority; a denied write never blocks the admin action.
-Future<void> auditAdmin(String action,
-    [Map<String, dynamic> details = const {}]) async {
+/// Records that the Admin app was opened. Every change writes its own
+/// entry together with the change (see addAudit), so this is the only
+/// entry that stands alone.
+Future<void> auditAdminOpened() async {
   if (!adminBackendReady) return;
   try {
     await FirebaseFirestore.instance.collection('auditLog').add({
-      'action': action,
+      'action': 'admin_mode_open',
       'actorId': FirebaseAuth.instance.currentUser?.uid,
       'actorEmail': FirebaseAuth.instance.currentUser?.email,
       'appVersion': AppConfig.appVersion,
-      ...details,
       'createdAt': FieldValue.serverTimestamp(),
     });
   } catch (_) {}
@@ -328,6 +333,8 @@ const adminDirectActions = {
   'adminModerateReview',
   'adminSendAnnouncement',
   'adminDecideDispute',
+  'recordIdentity',
+  'decideTrade',
 };
 
 /// Runs [fn] as a direct Firestore write. Returns a result map like
@@ -339,6 +346,11 @@ const adminDirectActions = {
 /// a deployed function.
 Future<Map<String, dynamic>> adminDirectAction(
     String fn, Map<String, dynamic> data) async {
+  if (fn == 'adminBookingAction' && data['action'] == 'forceComplete') {
+    // Force-complete writes more linked records than the rules can
+    // check in one request, so only the function may do it.
+    throw AdminCallException('failed-precondition', forceCompleteUnavailable);
+  }
   final db = FirebaseFirestore.instance;
   final me = FirebaseAuth.instance.currentUser?.uid;
   if (me == null) {
@@ -390,6 +402,14 @@ Future<Map<String, dynamic>> adminDirectAction(
         // v5.1.10: an unverified fee never blocks approval. The
         // override is recorded on the worker document (feeOverride +
         // fee state at approval) and audit-logged by the caller.
+        final identity = (await VerificationRepository()
+                .identityRef(need('workerId'))
+                .get())
+            .data();
+        if (identity?['decision'] != 'passed') {
+          throw AdminCallException('failed-precondition',
+              'Cannot approve yet. Record a passed identity check first.');
+        }
         final fields = approveWorkerFields(w,
             approvedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(),
@@ -399,27 +419,27 @@ Future<Map<String, dynamic>> adminDirectAction(
         // worker pays through wallet (manual deduction, no Admin
         // fee approval). Approval only gates availability.
         final workerId = need('workerId');
-        await db.runTransaction((tx) async {
+        await db.runTransactionChecked((tx) async {
           final current = (await tx.get(ref)).data();
           if (current == null || !workerApprovable(current)) {
             throw AdminCallException('failed-precondition',
                 'Worker is no longer awaiting approval (status: ${current?['status'] ?? 'unknown'}). Refresh and try again.');
           }
-          tx.update(ref, fields);
-          tx.set(db.collection('auditLog').doc('approveWorker_$workerId'), {
-            'action': 'approveWorker',
-            'actorId': me,
-            'workerId': workerId,
-            'amountPaisa': 0,
-            'reference': workerId,
-            'createdAt': FieldValue.serverTimestamp(),
-          });
+          final audit = addAudit((r, d) => tx.set(r, d),
+              target: ref,
+              action: 'approveWorker',
+              details: {
+                'workerId': workerId,
+                'feeOverride': fields['feeOverride'],
+                'feeStatusAtApproval': fields['feeStatusAtApproval'],
+              });
+          tx.update(ref, {...fields, 'lastAudit': audit});
         });
         await sendNotification(
           userId: workerId,
           type: 'verification_update',
           title: 'Worker application approved',
-          body: 'You can now turn on Available for work.',
+          body: 'You receive requests for each trade once it is approved.',
         );
         return {
           'ok': true,
@@ -458,7 +478,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         // in the same batch made the whole action fail whenever
         // the notification rules refused it (e.g. a suspended or
         // missing users document).
-        await db.runTransaction((tx) async {
+        await db.runTransactionChecked((tx) async {
           final current = (await tx.get(ref)).data();
           if (current == null ||
               !['under_review', 'pending', 'draft']
@@ -470,6 +490,11 @@ Future<Map<String, dynamic>> adminDirectAction(
             'status': 'rejected',
             'rejectReason': detail,
             'updatedAt': FieldValue.serverTimestamp(),
+            'lastAudit': addAudit((r, d) => tx.set(r, d),
+                target: ref,
+                action: 'requestWorkerInfo',
+                reason: detail,
+                details: {'workerId': workerId}),
           });
         });
         await sendNotification(
@@ -488,7 +513,7 @@ Future<Map<String, dynamic>> adminDirectAction(
               'You cannot reject your own worker profile.');
         }
         final ref = db.collection('workers').doc(workerId);
-        await db.runTransaction((tx) async {
+        await db.runTransactionChecked((tx) async {
           final w = (await tx.get(ref)).data();
           if (w == null) {
             throw AdminCallException('not-found', 'Worker not found.');
@@ -501,6 +526,11 @@ Future<Map<String, dynamic>> adminDirectAction(
             'status': 'rejected',
             'rejectReason': reason,
             'updatedAt': FieldValue.serverTimestamp(),
+            'lastAudit': addAudit((r, d) => tx.set(r, d),
+                target: ref,
+                action: 'rejectWorker',
+                reason: reason,
+                details: {'workerId': workerId}),
           });
         });
         await sendNotification(
@@ -508,6 +538,47 @@ Future<Map<String, dynamic>> adminDirectAction(
           type: 'verification_update',
           title: 'Worker application not approved',
           body: reason,
+        );
+        return {'ok': true};
+      case 'recordIdentity':
+        final workerId = need('workerId');
+        final passed = data['passed'] == true;
+        final reason = '${data['reason'] ?? ''}'.trim();
+        await VerificationRepository().recordIdentity(
+            workerId: workerId,
+            actorId: me,
+            passed: passed,
+            checkedOn: data['checkedOn'] as DateTime,
+            reason: reason);
+        await sendNotification(
+          userId: workerId,
+          type: 'verification_update',
+          title: passed ? 'Identity checked' : 'Identity check not passed',
+          body: passed ? 'Your identity check is recorded.' : reason,
+        );
+        return {'ok': true};
+      case 'decideTrade':
+        final status = need('status');
+        final reason = '${data['reason'] ?? ''}'.trim();
+        final application = await VerificationRepository().decideTrade(
+          applicationId: need('applicationId'),
+          actorId: me,
+          status: status,
+          checks: (data['checks'] as List<String>?) ?? const [],
+          exception: '${data['exception'] ?? ''}',
+          reason: reason,
+          assessor: '${data['assessor'] ?? ''}',
+          checkedOn: data['checkedOn'] as DateTime?,
+          validUntil: data['validUntil'] as DateTime?,
+        );
+        await sendNotification(
+          userId: '${application['workerId']}',
+          type: 'verification_update',
+          title: '${application['trade']}: '
+              '${tradeStatusLabels[status]?.toLowerCase()}',
+          body: status == 'approved'
+              ? 'You can now receive ${application['trade']} requests.'
+              : reason,
         );
         return {'ok': true};
       case 'verifyPayment':
@@ -520,7 +591,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         // already-decided error instead of a bare permission denial,
         // and the audit amount is validated before anything writes.
         String? decidedWorkerId;
-        await db.runTransaction((tx) async {
+        await db.runTransactionChecked((tx) async {
           final p = (await tx.get(ref)).data();
           if (p == null) {
             throw AdminCallException('not-found', 'Payment not found.');
@@ -638,8 +709,14 @@ Future<Map<String, dynamic>> adminDirectAction(
           throw AdminCallException('not-found', 'Account not found.');
         }
         final batch = db.batch();
+        final audit = addAudit((r, d) => batch.set(r, d),
+            target: userDoc.exists ? userRef : workerRef,
+            action: 'adminSetUserStatus',
+            reason: data['reason'] as String?,
+            details: {'status': status});
         if (userDoc.exists) {
           batch.update(userRef, {
+            'lastAudit': audit,
             'status': status,
             'statusReason': (data['reason'] as String? ?? '').trim(),
             'statusUpdatedAt': FieldValue.serverTimestamp(),
@@ -648,6 +725,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         if (w != null) {
           if (status == 'suspended' && w['status'] == 'approved') {
             batch.update(workerRef, {
+              'lastAudit': audit,
               'status': 'suspended',
               'available': false,
               'suspendedFrom': 'approved',
@@ -655,6 +733,7 @@ Future<Map<String, dynamic>> adminDirectAction(
             });
           } else if (status == 'active' && w['status'] == 'suspended') {
             batch.update(workerRef, {
+              'lastAudit': audit,
               'status': 'approved',
               'suspendedFrom': FieldValue.delete(),
               'updatedAt': FieldValue.serverTimestamp(),
@@ -670,7 +749,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         final bookingId = need('bookingId');
         final action = need('action');
         final reason = need('reason');
-        if (action != 'cancel' && action != 'forceComplete') {
+        if (action != 'cancel') {
           throw AdminCallException(
               'invalid-argument', 'Action must be cancel or forceComplete.');
         }
@@ -681,25 +760,17 @@ Future<Map<String, dynamic>> adminDirectAction(
         }
         if (b0['workerId'] == me || b0['customerId'] == me) {
           throw AdminCallException('failed-precondition',
-              'You cannot admin-cancel or force-complete your own booking.');
+              'You cannot admin-cancel your own booking.');
         }
         if (!['awaiting_acceptance', 'booked', 'on_the_way', 'in_progress']
             .contains(b0['status'])) {
           throw AdminCallException('failed-precondition',
-              'Booking cannot be ${action == 'cancel' ? 'cancelled' : 'completed'} from status: ${b0['status'] ?? 'unknown'}.');
+              'Booking cannot be cancelled from status: ${b0['status'] ?? 'unknown'}.');
         }
-        if (action == 'forceComplete' && b0['commissionState'] != 'reserved') {
-          // Commission was never reserved, so there is nothing to
-          // deduct against. Fail closed: the worker must accept
-          // first (reserve), or admin cancels the booking.
-          throw AdminCallException('failed-precondition',
-              'Worker has not accepted this booking yet, so no commission is reserved. Ask the worker to accept first, or cancel the booking.');
-        }
-        final newStatus = action == 'cancel' ? 'cancelled' : 'completed';
         // Settlement in the SAME transaction (rules bind booking +
-        // wallet + deterministic ledger + audit via getAfter):
-        // cancel after reserve releases, force-complete deducts.
-        await db.runTransaction((tx) async {
+        // wallet + deterministic ledger + audit via getAfter): a
+        // reserved commission is released.
+        await db.runTransactionChecked((tx) async {
           final snap = await tx.get(ref);
           final b = snap.data() ?? {};
           if (b['status'] != b0['status']) {
@@ -707,23 +778,20 @@ Future<Map<String, dynamic>> adminDirectAction(
                 'failed-precondition', 'Booking changed. Refresh.');
           }
           final workerId = '${b['workerId'] ?? ''}';
-          final price = ((b['agreedPrice'] as num?) ?? 0).toInt();
           final commission = ((b['commissionPaisa'] as num?) ?? 0).toInt();
-          final bps = ((b['commissionBps'] as num?) ?? 0).toInt();
           final reserved = b['commissionState'] == 'reserved';
-          String? ledgerType;
-          WalletBalances? balances;
+          // The request follows its booking, and the customer can then
+          // choose another professional or reopen it (SRS 11.16).
+          final requestRef =
+              db.collection('requests').doc('${b['requestId'] ?? ''}');
+          final request = (await tx.get(requestRef)).data();
+          final offerRef = db.collection('offers').doc('${b['offerId'] ?? ''}');
+          final offer = (await tx.get(offerRef)).data();
           if (reserved) {
+            const ledgerType = 'commission_release';
             final walletRef = db.collection('wallets').doc(workerId);
             final w = await tx.get(walletRef);
-            final before = WalletBalances.from(w.data());
-            if (action == 'cancel') {
-              ledgerType = 'commission_release';
-              balances = before.release(commission);
-            } else {
-              ledgerType = 'commission_deduction';
-              balances = before.deduct(commission);
-            }
+            final balances = WalletBalances.from(w.data()).release(commission);
             tx.set(
                 walletRef,
                 {
@@ -748,48 +816,33 @@ Future<Map<String, dynamic>> adminDirectAction(
                   'status': 'completed',
                   'reference': bookingId,
                   'bookingId': bookingId,
-                  'commissionBps': bps,
-                  'agreedPricePkr': price,
+                  'commissionBps': ((b['commissionBps'] as num?) ?? 0).toInt(),
+                  'agreedPricePkr': ((b['agreedPrice'] as num?) ?? 0).toInt(),
                   'actorId': me,
                   'createdAt': FieldValue.serverTimestamp(),
                 });
-            if (ledgerType == 'commission_deduction') {
-              tx.set(
-                  db
-                      .collection('walletTransactions')
-                      .doc(ledgerDocId(bookingId, 'earnings_record')),
-                  {
-                    'workerId': workerId,
-                    'type': 'earnings_record',
-                    'amountPaisa': price * 100,
-                    'currency': 'PKR',
-                    'status': 'completed',
-                    'reference': bookingId,
-                    'bookingId': bookingId,
-                    'actorId': me,
-                    'createdAt': FieldValue.serverTimestamp(),
-                  });
-            }
+          }
+          if (request?['bookingId'] == bookingId) {
+            tx.update(requestRef, {
+              'status': 'action_needed',
+              'statusUpdatedAt': FieldValue.serverTimestamp(),
+              if (reserved) 'round': roundOf(request!) + 1,
+            });
+          }
+          if (offer?['status'] == 'accepted') {
+            tx.update(offerRef, {'status': reserved ? 'cancelled' : 'pending'});
           }
           tx.update(ref, {
-            'status': newStatus,
+            'status': 'cancelled',
+            'statusUpdatedAt': FieldValue.serverTimestamp(),
             'adminAction': action,
             'adminReason': reason,
             'adminActorId': me,
-            if (ledgerType == 'commission_release')
-              'commissionState': 'released',
-            if (ledgerType == 'commission_deduction')
-              'commissionState': 'deducted',
-            if (action == 'cancel')
-              'cancelledAt': FieldValue.serverTimestamp()
-            else ...{
-              'completedAt': FieldValue.serverTimestamp(),
-              'forcedComplete': true,
-            },
+            if (reserved) 'commissionState': 'released',
+            'cancelledAt': FieldValue.serverTimestamp(),
           });
           tx.set(
-              db.collection('auditLog').doc(
-                  '${action == 'cancel' ? 'booking_admin_cancel' : 'booking_admin_complete'}_$bookingId'),
+              db.collection('auditLog').doc('booking_admin_cancel_$bookingId'),
               {
                 'action': 'adminBookingAction_$action',
                 'actorId': me,
@@ -806,9 +859,7 @@ Future<Map<String, dynamic>> adminDirectAction(
                     userId: userId,
                     senderId: me,
                     type: 'booking_update',
-                    title: action == 'cancel'
-                        ? 'Booking cancelled by admin'
-                        : 'Booking completed by admin',
+                    title: 'Booking cancelled by admin',
                     body: reason,
                     bookingId: bookingId,
                     createdAt: FieldValue.serverTimestamp(),
@@ -816,18 +867,18 @@ Future<Map<String, dynamic>> adminDirectAction(
             }
           }
         });
-        return {'ok': true, 'bookingId': bookingId, 'status': newStatus};
+        return {'ok': true, 'bookingId': bookingId, 'status': 'cancelled'};
       case 'adminModerateReview':
         final hidden = data['hidden'];
         if (hidden is! bool) {
           throw AdminCallException(
               'invalid-argument', 'hidden must be true or false.');
         }
-        await db.collection('reviews').doc(need('reviewId')).update({
-          'hidden': hidden,
-          'moderatedBy': me,
-          'moderatedAt': FieldValue.serverTimestamp(),
-        });
+        await VerificationRepository().moderateReview(
+            reviewId: need('reviewId'),
+            actorId: me,
+            hidden: hidden,
+            reason: needReason());
         return {'ok': true, 'hidden': hidden};
       case 'adminSendAnnouncement':
         final segment = need('segment');
@@ -865,7 +916,7 @@ Future<Map<String, dynamic>> adminDirectAction(
             .map((d) => d.id)
             .toList();
         final announcementRef = db.collection('announcements').doc();
-        await announcementRef.set({
+        await auditedWrite(announcementRef, {
           'segment': segment,
           'segmentValue': null,
           'title': title,
@@ -873,7 +924,7 @@ Future<Map<String, dynamic>> adminDirectAction(
           'sentBy': me,
           'sentCount': recipients.length,
           'createdAt': FieldValue.serverTimestamp(),
-        });
+        }, action: 'announcement_send');
         // Individual writes, NOT a batch: rules get()/exists() and
         // expression budgets are shared across a whole batch, so a
         // batch fan-out to more than a handful of users is denied
@@ -934,7 +985,7 @@ Future<Map<String, dynamic>> adminDirectAction(
         }
         final ref = db.collection('disputes').doc(disputeId);
         Map<String, dynamic>? decided;
-        await db.runTransaction((tx) async {
+        await db.runTransactionChecked((tx) async {
           final d = (await tx.get(ref)).data();
           if (d == null) {
             throw AdminCallException('not-found', 'Dispute not found.');
@@ -988,6 +1039,8 @@ Future<Map<String, dynamic>> adminDirectAction(
     }
   } on AdminCallException {
     rethrow;
+  } on VerificationException catch (e) {
+    throw AdminCallException('failed-precondition', e.message);
   } on FirebaseException catch (e) {
     throw AdminCallException(
         e.code,
@@ -1002,6 +1055,15 @@ Future<Map<String, dynamic>> adminDirectAction(
 /// A permission refusal from a deployed function is never bypassed.
 Future<Map<String, dynamic>> adminCallableOrDirect(
     String fn, Map<String, dynamic> data) async {
+  // Money decisions run on the backend of this build, never on both.
+  if (criticalOperations.contains(fn)) {
+    try {
+      return await runCriticalOperation(fn, data,
+          direct: () => adminDirectAction(fn, data));
+    } on ServerOperationException catch (e) {
+      throw AdminCallException(e.code, e.message);
+    }
+  }
   // Spark pilot: Cloud Functions are not deployed, and calling one
   // returns a raw 'internal' error instead of not-found. Direct
   // rules-gated actions therefore run directly; claims + Firestore
@@ -1018,20 +1080,12 @@ final _adminCallsInFlight = <String>{};
 
 Future<bool> adminCall(
     BuildContext context, String fn, Map<String, dynamic> data,
-    {String doneMessage = 'Done',
-    Map<String, dynamic> auditDetails = const {}}) async {
+    {String doneMessage = 'Done'}) async {
   final key = '$fn:${data.values.join('|')}';
   if (!_adminCallsInFlight.add(key)) return false; // duplicate tap
   try {
     final res = await adminCallableOrDirect(fn, data);
-    await auditAdmin(fn, {
-      ...auditDetails,
-      // The direct path reports the fee override it just recorded;
-      // keep it in the audit entry even if the caller did not.
-      if (res['feeOverride'] != null) 'feeOverride': res['feeOverride'],
-      if (res['feeStatusAtApproval'] != null)
-        'feeStatusAtApproval': res['feeStatusAtApproval'],
-    });
+    // Each action wrote its audit entry together with the change.
     if (context.mounted) {
       final note = res['note'] as String?;
       adminSnack(context, note == null ? doneMessage : '$doneMessage $note');
@@ -1045,6 +1099,70 @@ Future<bool> adminCall(
     return false;
   } finally {
     _adminCallsInFlight.remove(key);
+  }
+}
+
+// ------------------------------------------------------------ second factor
+
+/// Asks for the code of the authenticator app. Null when cancelled.
+Future<String?> askAuthenticatorCode(BuildContext context, {String? error}) =>
+    showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        final code = TextEditingController();
+        return AlertDialog(
+          title: const Text('Authenticator code'),
+          content: TextField(
+            controller: code,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: InputDecoration(
+                labelText: '6-digit code from your authenticator app',
+                counterText: '',
+                errorText: error),
+            onSubmitted: (v) => Navigator.pop(dialogContext, v.trim()),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, code.text.trim()),
+                child: const Text('Confirm')),
+          ],
+        );
+      },
+    );
+
+/// Runs a password sign-in and, when the account has an authenticator,
+/// asks for its code until it is right. Null when the person cancels.
+Future<UserCredential?> withAuthenticatorCode(
+    Future<UserCredential> Function() signIn,
+    Future<String?> Function(String? error) askCode) async {
+  try {
+    return await signIn();
+  } on FirebaseAuthMultiFactorException catch (e) {
+    final hint = e.resolver.hints
+        .where((h) => h.factorId == 'totp')
+        .firstOrNull;
+    if (hint == null) rethrow;
+    String? error;
+    while (true) {
+      final code = await askCode(error);
+      if (code == null) return null;
+      try {
+        return await e.resolver.resolveSignIn(
+            await TotpMultiFactorGenerator.getAssertionForSignIn(
+                hint.uid, code));
+      } on FirebaseAuthException catch (wrong) {
+        if (!wrong.code.contains('invalid') &&
+            !wrong.code.contains('missing')) {
+          rethrow;
+        }
+        error = 'That code is not right. Use the newest one.';
+      }
+    }
   }
 }
 
@@ -1121,8 +1239,13 @@ Future<bool> stepUp(BuildContext context) async {
   );
   if (password == null || password.isEmpty) return false;
   try {
-    await user.reauthenticateWithCredential(
-        EmailAuthProvider.credential(email: email, password: password));
+    final confirmed = await withAuthenticatorCode(
+        () => user.reauthenticateWithCredential(
+            EmailAuthProvider.credential(email: email, password: password)),
+        (error) async => context.mounted
+            ? await askAuthenticatorCode(context, error: error)
+            : null);
+    if (confirmed == null) return false;
     // Re-check claims on the fresh token: a revoked Admin must not
     // ride a stale cached role into a sensitive action.
     final claims = (await user.getIdTokenResult(true)).claims;
@@ -1237,6 +1360,15 @@ Future<bool> confirmAdminAction(BuildContext context,
 
 // ------------------------------------------------------------ gate
 
+/// True when this sign-in used an authenticator code, or the owner set
+/// the `adminPasswordOnly` claim for the account (OD-27). The rules,
+/// Functions and Storage make the same check.
+bool hasSecondFactor(Map<String, dynamic>? claims) {
+  final firebase = claims?['firebase'];
+  return claims?['adminPasswordOnly'] == true ||
+      (firebase is Map && firebase['sign_in_second_factor'] != null);
+}
+
 /// Pure access check, unit-testable without Firebase.
 bool adminAccessAllowed(
     Map<String, dynamic>? claims, String module, bool superAdminOnly) {
@@ -1245,6 +1377,7 @@ bool adminAccessAllowed(
   // Every authenticated Admin may manage their own account password;
   // this grants no module/data access by itself.
   if (module == 'account') return true;
+  if (!hasSecondFactor(claims)) return false;
   if (role == 'superAdmin') return true;
   if (superAdminOnly) return false;
   final mods = claims?['adminModules'];
@@ -1284,7 +1417,9 @@ class AdminGate extends ConsumerWidget {
         error: (_, __) => const _AdminDenied(),
         data: (claims) {
           if (!adminAccessAllowed(claims, module, superAdminOnly)) {
-            return const _AdminDenied();
+            return _AdminDenied(
+                needsFactor:
+                    claims?['adminRole'] != null && !hasSecondFactor(claims));
           }
           AdminSession.role = claims?['adminRole'] as String?;
           final mods = claims?['adminModules'];
@@ -1302,7 +1437,10 @@ class AdminGate extends ConsumerWidget {
 }
 
 class _AdminDenied extends StatelessWidget {
-  const _AdminDenied();
+  const _AdminDenied({this.needsFactor = false});
+
+  /// An administrator who signed in without an authenticator code.
+  final bool needsFactor;
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Admin')),
@@ -1313,15 +1451,22 @@ class _AdminDenied extends StatelessWidget {
               const Icon(Icons.shield_outlined,
                   size: 52, color: AppColors.primary),
               const SizedBox(height: 14),
-              const Text('This account does not have Admin access.',
+              Text(
+                  needsFactor
+                      ? 'An authenticator code is needed.'
+                      : 'This account does not have Admin access.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
-              const Text(
-                  'Access denied. Sign in with an account that has Admin '
-                  'custom claims assigned by the platform owner.',
+              Text(
+                  needsFactor
+                      ? 'Sign in again with Admin login to use your code or '
+                          'to set it up.'
+                      : 'Access denied. Sign in with an account that has Admin '
+                          'custom claims assigned by the platform owner.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.textSecondary)),
+                  style: const TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),
               SizedBox(
                 width: 280,
@@ -2385,6 +2530,17 @@ Stream<int> pendingWorkerApprovalsCount() {
   return FirebaseFirestore.instance
       .collection('workers')
       .where('status', isEqualTo: 'under_review')
+      .limit(99)
+      .snapshots()
+      .map((s) => s.docs.length);
+}
+
+/// Live count of trade applications waiting for a decision (FR-ADM-005).
+Stream<int> pendingTradeApplicationsCount() {
+  if (!adminBackendReady) return Stream.value(0);
+  return FirebaseFirestore.instance
+      .collection('tradeApplications')
+      .where('status', isEqualTo: 'submitted')
       .limit(99)
       .snapshots()
       .map((s) => s.docs.length);

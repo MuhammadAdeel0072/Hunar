@@ -148,11 +148,15 @@ void main() {
     test('workerOffersCategory checks list and legacy mainTrade', () {
       expect(
           workerOffersCategory({
+            'status': 'approved',
             'mainTrade': 'Electrician',
             'categories': ['Electrician', 'Plumber'],
+            'approvedTrades': ['Electrician', 'Plumber'],
           }, 'Plumber'),
           isTrue);
-      expect(workerOffersCategory({'mainTrade': 'Plumber'}, 'Plumber'),
+      expect(
+          workerOffersCategory(
+              {'status': 'approved', 'mainTrade': 'Plumber'}, 'Plumber'),
           isTrue);
       expect(
           workerOffersCategory({
@@ -171,6 +175,7 @@ void main() {
             'available': true,
             'mainTrade': 'Electrician',
             'categories': ['Electrician', 'Plumber'],
+            'approvedTrades': ['Electrician', 'Plumber'],
           }),
           w('legacy', {
             'status': 'approved',

@@ -28,7 +28,7 @@ void _phoneSize(WidgetTester tester) {
 Widget _adminApp(Widget home) => ProviderScope(
       overrides: [
         adminClaimsProvider
-            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+            .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
       ],
       child: MaterialApp(home: home),
     );
@@ -63,6 +63,13 @@ class _FakeGateway implements AdminAuthGateway {
     changedFrom = currentPassword;
     changedTo = newPassword;
   }
+
+  @override
+  Future<SecondFactorSetup> startSecondFactor() => throw UnimplementedError();
+
+  @override
+  Future<Map<String, dynamic>?> finishSecondFactor(String code) =>
+      throw UnimplementedError();
 
   @override
   Future<void> signOut() async {
@@ -239,23 +246,23 @@ void main() {
       expect(adminAccessAllowed({}, 'dashboard', false), isFalse);
       expect(
           adminAccessAllowed({
-            'adminRole': 'support',
+            'adminRole': 'support', 'firebase': {'sign_in_second_factor': 'totp'},
             'adminModules': ['support']
           }, 'support', false),
           isTrue);
       expect(
           adminAccessAllowed({
-            'adminRole': 'support',
+            'adminRole': 'support', 'firebase': {'sign_in_second_factor': 'totp'},
             'adminModules': ['support']
           }, 'payments', false),
           isFalse);
       expect(
           adminAccessAllowed({
-            'adminRole': 'support',
+            'adminRole': 'support', 'firebase': {'sign_in_second_factor': 'totp'},
             'adminModules': ['settings']
           }, 'settings', true),
           isFalse);
-      expect(adminAccessAllowed({'adminRole': 'superAdmin'}, 'settings', true),
+      expect(adminAccessAllowed({'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}, 'settings', true),
           isTrue);
       expect(adminAccessAllowed({'adminRole': 'support'}, 'account', false),
           isTrue);
@@ -308,7 +315,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           adminClaimsProvider
-              .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+              .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
         ],
         child: MaterialApp(
           home: AdminGate(
@@ -345,7 +352,7 @@ void main() {
         (tester) async {
       _phoneSize(tester);
       final gateway = _FakeGateway(claims: {
-        'adminRole': 'superAdmin',
+        'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'},
         'adminModules': ['users', 'settings']
       });
       await tester.pumpWidget(_loginApp(gateway));
@@ -410,7 +417,7 @@ void main() {
 
     Widget changePasswordApp(_FakeGateway gateway,
             {Map<String, dynamic>? claims = const {
-              'adminRole': 'superAdmin'
+              'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}
             }}) =>
         ProviderScope(
           overrides: [
@@ -421,7 +428,7 @@ void main() {
 
     testWidgets('change password reauthenticates and updates', (tester) async {
       _phoneSize(tester);
-      final gateway = _FakeGateway(claims: {'adminRole': 'superAdmin'});
+      final gateway = _FakeGateway(claims: {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}});
       await tester.pumpWidget(changePasswordApp(gateway));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).at(0), 'oldpass123');
@@ -439,7 +446,7 @@ void main() {
         (tester) async {
       _phoneSize(tester);
       final gateway = _FakeGateway(
-        claims: {'adminRole': 'superAdmin'},
+        claims: {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}},
         changePasswordError: FirebaseAuthException(code: 'invalid-credential'),
       );
       await tester.pumpWidget(changePasswordApp(gateway));
@@ -458,7 +465,7 @@ void main() {
         (tester) async {
       _phoneSize(tester);
       final gateway = _FakeGateway(
-        claims: {'adminRole': 'superAdmin'},
+        claims: {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}},
         changePasswordError:
             FirebaseAuthException(code: 'requires-recent-login'),
       );
@@ -483,7 +490,7 @@ void main() {
 
     testWidgets('logout clears gateway session and Admin state',
         (tester) async {
-      final gateway = _FakeGateway(claims: {'adminRole': 'superAdmin'});
+      final gateway = _FakeGateway(claims: {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}});
       AdminSession.role = 'superAdmin';
       AdminSession.markUnlocked();
       await gateway.signOut();
@@ -496,7 +503,7 @@ void main() {
 
     test('module aliases map claim modules to gated screens', () {
       final claims = {
-        'adminRole': 'operations',
+        'adminRole': 'operations', 'firebase': {'sign_in_second_factor': 'totp'},
         'adminModules': ['analytics', 'workers', 'requests', 'moderation']
       };
       expect(adminAccessAllowed(claims, 'dashboard', false), isTrue);

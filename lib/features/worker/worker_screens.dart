@@ -1,24 +1,30 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
 import '../../core/data/journey_logic.dart'
     show
-        bookingAddressOf,
         feeStatusInfo,
+        haversineKm,
         offerDocShape,
         statusLabel,
-        workerCategorySpellingDiffers,
         workerOffersCategory;
+import '../../core/data/lifecycle.dart' show quoteStatusFor, roundOf;
 import '../../core/data/notifications.dart';
 import '../../core/data/registration_fee_payment.dart';
+import '../../core/data/request_details.dart';
+import '../../core/data/trade_approval.dart';
+import '../../core/data/verification_repository.dart';
 import '../../core/data/wallet_logic.dart';
+import '../../core/data/worker_private.dart';
 import '../../core/data/providers.dart'
     show adminClaimsProvider, categoriesProvider, firebaseReady;
 import 'profile_completeness.dart';
+import 'trade_applications.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/ui_kit.dart';
@@ -33,6 +39,7 @@ export '../../core/widgets/actor_nav.dart' show WorkerNav;
 import '../chat/chat_screens.dart' show openChat;
 import '../../core/profile_photo.dart' show PhotoAvatar;
 import '../../core/widgets/pull_to_refresh.dart';
+import '../../core/widgets/registration_fee_gate.dart';
 
 FirebaseFirestore get _db => FirebaseFirestore.instance;
 String? get _uid =>
@@ -49,10 +56,11 @@ bool requestOpenForWorker({
   required String requestId,
   required Map<String, dynamic> request,
   required DateTime now,
+  Set<String> decided = const {},
 }) {
-  final trade = worker['mainTrade'] as String? ?? '';
-  final hasCategories = (worker['categories'] as List?)?.isNotEmpty ?? false;
-  final decided = <String>{
+  final answered = <String>{
+    ...decided,
+    // Kept publicly by older app versions.
     ...((worker['declinedRequestIds'] as List?) ?? const []).map((e) => '$e'),
     ...((worker['offeredRequestIds'] as List?) ?? const []).map((e) => '$e'),
   };
@@ -62,10 +70,9 @@ bool requestOpenForWorker({
         if (request['expiresAt'] is Timestamp)
           'expiresAt': (request['expiresAt'] as Timestamp).toDate()
       }, now) &&
-      !decided.contains(requestId) &&
+      !answered.contains(requestId) &&
       request['customerId'] != workerId &&
-      ((trade.isEmpty && !hasCategories) ||
-          workerOffersCategory(worker, request['category'] as String? ?? '')) &&
+      workerOffersCategory(worker, request['category'] as String? ?? '') &&
       (request['targetWorkerId'] == null ||
           request['targetWorkerId'] == workerId);
 }
@@ -256,34 +263,43 @@ class _WorkerDashboardState extends State<WorkerDashboardScreen> {
                                 icon: const Icon(Icons.edit_outlined)),
                           ]),
                           const SizedBox(height: AppSpace.md),
-                          Wrap(
-                              spacing: AppSpace.sm,
-                              runSpacing: AppSpace.sm,
-                              children: [
-                                StatusBadge(
-                                    label:
-                                        'Application: ${statusLabel(status)}',
-                                    tone: statusTone(status)),
-                                StatusBadge(
-                                    label: 'Fee: ${fee.label}',
-                                    tone:
-                                        statusTone(m['feeStatus'] ?? 'unpaid')),
-                              ]),
-                          if (fee.needsOverride) ...[
-                            const SizedBox(height: AppSpace.sm),
-                            Row(children: [
-                              Expanded(
-                                  child: Text(
-                                      'Registration fee is ${fee.label.toLowerCase()}. Pay it through your wallet when ready.',
-                                      style: AppType.caption)),
-                              TextButton(
-                                  onPressed:
-                                      _payingFee ? null : () => _payFee(me),
-                                  child: Text(_payingFee
-                                      ? 'Paying...'
-                                      : 'Pay through wallet')),
-                            ]),
-                          ],
+                          RegistrationFeeGate(
+                              builder: (context, feeOn) => Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Wrap(
+                                            spacing: AppSpace.sm,
+                                            runSpacing: AppSpace.sm,
+                                            children: [
+                                              StatusBadge(
+                                                  label:
+                                                      'Application: ${statusLabel(status)}',
+                                                  tone: statusTone(status)),
+                                              if (feeOn)
+                                                StatusBadge(
+                                                    label: 'Fee: ${fee.label}',
+                                                    tone: statusTone(
+                                                        m['feeStatus'] ??
+                                                            'unpaid')),
+                                            ]),
+                                        if (feeOn && fee.needsOverride) ...[
+                                          const SizedBox(height: AppSpace.sm),
+                                          Row(children: [
+                                            Expanded(
+                                                child: Text(
+                                                    'Registration fee is ${fee.label.toLowerCase()}. Pay it through your wallet when ready.',
+                                                    style: AppType.caption)),
+                                            TextButton(
+                                                onPressed: _payingFee
+                                                    ? null
+                                                    : () => _payFee(me),
+                                                child: Text(_payingFee
+                                                    ? 'Paying...'
+                                                    : 'Pay through wallet')),
+                                          ]),
+                                        ],
+                                      ])),
                           const SizedBox(height: AppSpace.lg),
                           Card(
                               child: SwitchListTile(
@@ -422,37 +438,46 @@ class _DashboardWork extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Expanded(
-                      child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                        stream: _db
-                            .collection('requests')
-                            .where('notifiedWorkerIds', arrayContains: workerId)
-                            .limit(50)
-                            .snapshots(),
-                        builder: (context, rs) {
-                          if (rs.hasError) {
-                            logLoadError('dashboard requests', rs.error!);
-                          }
-                          final now = DateTime.now();
-                          final count = rs.data?.docs
-                              .where((d) => requestOpenForWorker(
-                                  workerId: workerId,
-                                  worker: worker,
-                                  requestId: d.id,
-                                  request: d.data(),
-                                  now: now))
-                              .length;
-                          return StatTile(
-                              label: 'New requests',
-                              compact: true,
-                              value: count == null
-                                  ? (rs.hasError ? 'Not available' : '…')
-                                  : '$count',
-                              caption: 'In your trade',
-                              icon: Icons.inbox_outlined,
-                              tone: AppTone.info,
-                              onTap: () => context.go('/worker/requests'));
-                        },
-                      ),
+                      child: StreamBuilder<Set<String>>(
+                          stream: WorkerPrivate(workerId).decided(),
+                          builder: (context, ds) => StreamBuilder<
+                                  QuerySnapshot<Map<String, dynamic>>>(
+                                stream: _db
+                                    .collection('requests')
+                                    .where('notifiedWorkerIds',
+                                        arrayContains: workerId)
+                                    .limit(50)
+                                    .snapshots(),
+                                builder: (context, rs) {
+                                  if (rs.hasError) {
+                                    logLoadError(
+                                        'dashboard requests', rs.error!);
+                                  }
+                                  final now = DateTime.now();
+                                  final count = rs.data?.docs
+                                      .where((d) => requestOpenForWorker(
+                                          workerId: workerId,
+                                          worker: worker,
+                                          requestId: d.id,
+                                          request: d.data(),
+                                          decided: ds.data ?? const {},
+                                          now: now))
+                                      .length;
+                                  return StatTile(
+                                      label: 'New requests',
+                                      compact: true,
+                                      value: count == null
+                                          ? (rs.hasError
+                                              ? 'Not available'
+                                              : '…')
+                                          : '$count',
+                                      caption: 'In your trade',
+                                      icon: Icons.inbox_outlined,
+                                      tone: AppTone.info,
+                                      onTap: () =>
+                                          context.go('/worker/requests'));
+                                },
+                              )),
                     ),
                     const SizedBox(width: AppSpace.md),
                     Expanded(
@@ -575,6 +600,9 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
 
   @override
   void dispose() {
+    for (final sub in _verificationSubs) {
+      sub.cancel();
+    }
     _bioFocus.dispose();
     for (final c in [
       _name,
@@ -598,12 +626,16 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       return;
     }
     try {
+      if (_verificationSubs.isEmpty) _watchVerification(me);
       final d = await _db.collection('workers').doc(me).get();
       final m = d.data() ?? {};
       final userDoc = await _db.collection('users').doc(me).get();
       final um = userDoc.data() ?? {};
+      await WorkerPrivate(me).tidy(m);
+      final hasBase = await WorkerPrivate(me).hasBase();
       if (!mounted) return;
       setState(() {
+        _hasBase = hasBase;
         _name.text = m['displayName'] as String? ?? '';
         _phone.text = um['mobile'] as String? ?? '';
         _email = FirebaseAuth.instance.currentUser?.email ??
@@ -661,6 +693,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
   double? get _radiusValue => double.tryParse(_radius.text.trim());
   int? get _experienceValue => int.tryParse(_experience.text.trim());
 
+  bool _hasBase = false;
   List<String> get _missing => missingProfileFields(
         contactPhone: _phone.text,
         displayName: _name.text,
@@ -671,7 +704,69 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         radiusKm: _radiusValue,
         baseFee: _feeValue,
         services: parseServicesStrict(_services.text).services,
+        hasBasePoint: _hasBase,
+        tradesToApplyFor: _status == 'approved' ? const [] : _tradesToApplyFor,
       );
+
+  /// Trade applications and the identity result, live.
+  List<Map<String, dynamic>> _applications = const [];
+  Map<String, dynamic>? _identity;
+  List<String> _approvedTrades = const [];
+  final _verificationSubs = <StreamSubscription<Object?>>[];
+
+  List<String> get _tradesToApplyFor => tradesWithoutApplication(
+      _sanitizedCategories, _applications,
+      approved: _approvedTrades);
+
+  void _watchVerification(String me) {
+    final repository = VerificationRepository();
+    _verificationSubs.addAll([
+      repository.applicationsOf(me).listen((list) {
+        if (mounted) setState(() => _applications = list);
+      }, onError: (Object e) => logLoadError('trade applications', e)),
+      repository.identityOf(me).listen((d) {
+        if (mounted) setState(() => _identity = d);
+      }, onError: (Object e) => logLoadError('identity result', e)),
+      _db.collection('workers').doc(me).snapshots().listen((d) {
+        if (mounted) {
+          setState(() => _approvedTrades = approvedTradesOf(d.data() ?? {}));
+        }
+      }, onError: (Object e) => logLoadError('approved trades', e)),
+    ]);
+  }
+
+  /// Sends the evidence for one trade. The trade also has to be one of
+  /// the saved categories, so a new choice is saved with it.
+  Future<void> _apply(String trade) async {
+    final me = _uid;
+    if (me == null) return;
+    final current = _applications
+        .where((a) => a['trade'] == trade)
+        .firstOrNull?['evidence'];
+    final evidence = await showTradeApplicationSheet(context,
+        trade: trade,
+        initial: current is Map ? current.cast<String, dynamic>() : const {});
+    if (evidence == null || !mounted) return;
+    try {
+      await VerificationRepository()
+          .apply(uid: me, trade: trade, evidence: evidence);
+      final profile = _db.collection('workers').doc(me);
+      if ((await profile.get()).exists) {
+        await profile.update({
+          'categories': FieldValue.arrayUnion([trade])
+        });
+      }
+      if (mounted) _snack(context, '$trade: sent for review.');
+    } on VerificationException catch (e) {
+      if (mounted) _snack(context, e.message);
+    } catch (e) {
+      logLoadError('trade application', e);
+      if (mounted) {
+        _snack(context,
+            'Could not send it. Check your connection and try again.');
+      }
+    }
+  }
 
   Future<void> _save({bool submit = false}) async {
     final me = _uid;
@@ -742,7 +837,14 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         // Multi-category list plus the primary-trade mirror older
         // readers (search, admin lists) still use.
         'categories': categories,
-        'mainTrade': categories.isEmpty ? '' : categories.first,
+        // Customers see the main trade, so a waiting one never replaces
+        // an approved one.
+        if (const ['approved', 'suspended'].contains(_status)) ...{
+          if (categories.where(_approvedTrades.contains).firstOrNull
+              case final trade?)
+            'mainTrade': trade,
+        } else
+          'mainTrade': categories.isEmpty ? '' : categories.first,
         'bio': _bio.text.trim(),
         'areaLabel': _area.text.trim(),
         'baseFee': _feeValue ?? 0,
@@ -763,6 +865,7 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         });
       } else if (submit && _status != 'approved') {
         data['status'] = 'under_review';
+        data['submittedAt'] = FieldValue.serverTimestamp();
       }
       await docRef.set(data, SetOptions(merge: true));
       // Contact phone lives only on the private users/{uid} document
@@ -787,7 +890,10 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
       if (!exists && submit) {
         // Rules only allow creating as draft; move to review in a
         // second write so first-time submit reaches the admin queue.
-        await docRef.update({'status': 'under_review'});
+        await docRef.update({
+          'status': 'under_review',
+          'submittedAt': FieldValue.serverTimestamp(),
+        });
       }
       if (mounted) {
         setState(() {
@@ -950,29 +1056,34 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
               ]),
             ),
             const SizedBox(height: 12),
-            Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _headerChip(
-                      _status == 'approved'
-                          ? Icons.verified_outlined
-                          : Icons.badge_outlined,
-                      _status == 'approved'
-                          ? 'Worker application approved'
-                          : 'Application: ${statusLabel(_status)}'),
-                  _headerChip(
-                      Icons.account_balance_wallet_outlined,
-                      'Registration fee: ${feeStatusInfo({
-                            'feeStatus': _feeStatus
-                          }).label}'),
-                  if (_reviewCount > 0)
-                    _headerChip(Icons.star_outline,
-                        '${_ratingAvg.toStringAsFixed(1)} (${_reviewCount.toInt()} reviews)'),
-                  _headerChip(_available ? Icons.circle : Icons.circle_outlined,
-                      _available ? 'Available for work' : 'Not available'),
-                ]),
+            RegistrationFeeGate(
+                builder: (context, feeOn) => Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _headerChip(
+                              _status == 'approved'
+                                  ? Icons.verified_outlined
+                                  : Icons.badge_outlined,
+                              _status == 'approved'
+                                  ? 'Worker application approved'
+                                  : 'Application: ${statusLabel(_status)}'),
+                          if (feeOn)
+                            _headerChip(
+                                Icons.account_balance_wallet_outlined,
+                                'Registration fee: ${feeStatusInfo({
+                                      'feeStatus': _feeStatus
+                                    }).label}'),
+                          if (_reviewCount > 0)
+                            _headerChip(Icons.star_outline,
+                                '${_ratingAvg.toStringAsFixed(1)} (${_reviewCount.toInt()} reviews)'),
+                          _headerChip(
+                              _available ? Icons.circle : Icons.circle_outlined,
+                              _available
+                                  ? 'Available for work'
+                                  : 'Not available'),
+                        ])),
           ]),
         ),
         if (!_loaded) ...[
@@ -1141,6 +1252,14 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
             ),
         ],
         const SizedBox(height: 10),
+        VerificationCard(
+          trades: _sanitizedCategories,
+          applications: _applications,
+          approvedTrades: _approvedTrades,
+          identity: _identity,
+          onApply: _apply,
+        ),
+        const SizedBox(height: 10),
         AppField(
             controller: _area,
             label: 'Your area',
@@ -1150,11 +1269,20 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
         OutlineButtonX(
             label: 'Set your service location on map',
             icon: Icons.map_outlined,
-            onPressed: () => context.push(
-                '/location-picker?returnTo=/worker/profile&purpose=workerBase')),
+            onPressed: () async {
+              await context.push(
+                  '/location-picker?returnTo=/worker/profile&purpose=workerBase');
+              final me = _uid;
+              if (me == null) return;
+              final saved =
+                  await WorkerPrivate(me).hasBase().catchError((_) => _hasBase);
+              if (mounted) setState(() => _hasBase = saved);
+            }),
         const Padding(
           padding: EdgeInsets.only(top: 6),
-          child: Text('Customers within 10 km of this location can find you.',
+          child: Text(
+              'Required. Customers inside your service radius can find you. '
+              'They see only the approximate area, never this point.',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
         ),
         const SizedBox(height: 10),
@@ -1253,46 +1381,60 @@ class _WorkerProfileEditState extends ConsumerState<WorkerProfileEditScreen> {
                   : 'Submit for admin review',
               icon: Icons.send_outlined,
               onPressed: () => _save(submit: true)),
-        const Divider(height: 36),
-        const Text('Registration fee',
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-        const SizedBox(height: 6),
-        Text(
-            _feeStatus == 'verified'
-                ? 'Paid. One-time only.'
-                : 'Status: Unpaid. One-time only, paid through your wallet.',
-            style:
-                const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-        if (_feeStatus != 'verified') ...[
-          const SizedBox(height: 10),
-          OutlineButtonX(
-              label: _busy ? 'Paying...' : 'Pay through wallet',
-              icon: Icons.account_balance_wallet_outlined,
-              onPressed: _busy
-                  ? null
-                  : () async {
-                      final uid = _uid;
-                      if (uid == null) return;
-                      setState(() => _busy = true);
-                      try {
-                        final r =
-                            await payRegistrationFeeThroughWallet(_db, uid);
-                        if (mounted) {
-                          _snack(context, registrationFeePaymentMessage(r));
-                          if (r.paid) {
-                            setState(() => _feeStatus = 'verified');
-                          }
-                        }
-                      } catch (e) {
-                        if (mounted) {
-                          _snack(
-                              context, registrationFeePaymentErrorMessage(e));
-                        }
-                      } finally {
-                        if (mounted) setState(() => _busy = false);
-                      }
-                    }),
-        ],
+        RegistrationFeeGate(
+            builder: (context, feeOn) => !feeOn
+                ? const SizedBox.shrink()
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                        const Divider(height: 36),
+                        const Text('Registration fee',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 16)),
+                        const SizedBox(height: 6),
+                        Text(
+                            _feeStatus == 'verified'
+                                ? 'Paid. One-time only.'
+                                : 'Status: Unpaid. One-time only, paid through your wallet.',
+                            style: const TextStyle(
+                                color: AppColors.textSecondary, fontSize: 13)),
+                        if (_feeStatus != 'verified') ...[
+                          const SizedBox(height: 10),
+                          OutlineButtonX(
+                              label: _busy ? 'Paying...' : 'Pay through wallet',
+                              icon: Icons.account_balance_wallet_outlined,
+                              onPressed: _busy
+                                  ? null
+                                  : () async {
+                                      final uid = _uid;
+                                      if (uid == null) return;
+                                      setState(() => _busy = true);
+                                      try {
+                                        final r =
+                                            await payRegistrationFeeThroughWallet(
+                                                _db, uid);
+                                        if (mounted) {
+                                          _snack(context,
+                                              registrationFeePaymentMessage(r));
+                                          if (r.paid) {
+                                            setState(
+                                                () => _feeStatus = 'verified');
+                                          }
+                                        }
+                                      } catch (e) {
+                                        if (mounted) {
+                                          _snack(
+                                              context,
+                                              registrationFeePaymentErrorMessage(
+                                                  e));
+                                        }
+                                      } finally {
+                                        if (mounted)
+                                          setState(() => _busy = false);
+                                      }
+                                    }),
+                        ],
+                      ])),
         const SizedBox(height: 24),
         // Log out is always the very last item on the profile.
         OutlineButtonX(
@@ -1363,6 +1505,29 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
   /// Real requests decided in this session (offer sent / declined):
   /// hidden immediately, restored if the backend write fails.
   final Set<String> _hidden = {};
+
+  /// Requests I dismissed or quoted on, from my private record.
+  Set<String> _decided = const {};
+  StreamSubscription<Set<String>>? _lists;
+
+  @override
+  void initState() {
+    super.initState();
+    final me = _uid;
+    if (me == null) return;
+    _lists = WorkerPrivate(me).decided().listen(
+        (ids) => mounted ? setState(() => _decided = ids) : null,
+        onError: (Object e) => logLoadError('my request lists', e));
+    WorkerPrivate(me).profile.get().then(
+        (d) => WorkerPrivate(me).tidy(d.data() ?? const {}),
+        onError: (Object e) => logLoadError('tidy professional record', e));
+  }
+
+  @override
+  void dispose() {
+    _lists?.cancel();
+    super.dispose();
+  }
 
   Future<void> _offer(
       BuildContext context,
@@ -1484,27 +1649,6 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         if (context.mounted) _snack(context, reason);
         return;
       }
-      // Rules compare category strings exactly: repair a stored
-      // spelling that differs only by case/spaces (e.g. 'cook')
-      // to the request's spelling ('Cook') before offering.
-      final reqCategory = '${reqData['category'] ?? ''}';
-      if (workerCategorySpellingDiffers(workerData, reqCategory)) {
-        final cats = ((workerData['categories'] as List?) ?? const [])
-            .map((e) =>
-                '$e'.trim().toLowerCase() == reqCategory.trim().toLowerCase()
-                    ? reqCategory
-                    : '$e')
-            .toList();
-        if (!cats.contains(reqCategory)) cats.add(reqCategory);
-        try {
-          await _db.collection('workers').doc(_uid).update({
-            'categories': cats.take(10).toList(),
-            if ('${workerData['mainTrade'] ?? ''}'.trim().toLowerCase() ==
-                reqCategory.trim().toLowerCase())
-              'mainTrade': reqCategory,
-          });
-        } catch (_) {}
-      }
     } catch (_) {
       // Preflight read failed; let the write itself decide below.
     }
@@ -1548,6 +1692,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
         etaMinutes: int.tryParse(eta.text.trim()),
         message: message.text.trim(),
         createdAt: FieldValue.serverTimestamp(),
+        round: roundOf(request.data()),
       );
       Future<void> writeOffer() async {
         if (existing.exists) {
@@ -1564,6 +1709,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
             'counterPrice': null,
             'counterAccepted': false,
             'status': 'pending',
+            'round': roundOf(request.data()),
           });
         } else {
           await offerRef.set(shape);
@@ -1583,6 +1729,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
             'counterPrice': null,
             'counterAccepted': false,
             'status': 'pending',
+            'round': roundOf(request.data()),
           });
         } else {
           batch.set(offerRef, shape);
@@ -1591,9 +1738,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
           batch.update(
               request.reference, {'offerCount': FieldValue.increment(1)});
         }
-        batch.update(_db.collection('workers').doc(_uid), {
-          'offeredRequestIds': FieldValue.arrayUnion([request.id])
-        });
+        await WorkerPrivate(_uid!).addQuoted(batch, request.id);
         await batch.commit();
       } on FirebaseException catch (e) {
         if (e.code != 'permission-denied') rethrow;
@@ -1606,11 +1751,6 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
             await request.reference
                 .update({'offerCount': FieldValue.increment(1)});
           }
-        } catch (_) {}
-        try {
-          await _db.collection('workers').doc(_uid).update({
-            'offeredRequestIds': FieldValue.arrayUnion([request.id])
-          });
         } catch (_) {}
       }
       await sendNotification(
@@ -1633,26 +1773,24 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
     }
   }
 
-  /// Declining persists on my own worker doc; the request leaves my
-  /// incoming list immediately and never comes back (v5.1.7).
+  /// Passing on a request has no penalty (FR-PRO-014). It is kept in my
+  /// private record, so it never comes back.
   Future<void> _decline(
       QueryDocumentSnapshot<Map<String, dynamic>> request) async {
     if (_uid == null) return;
     setState(() => _hidden.add(request.id));
     try {
-      await _db.collection('workers').doc(_uid).update({
-        'declinedRequestIds': FieldValue.arrayUnion([request.id])
-      });
-      if (mounted) _snack(context, 'Request declined.');
+      await WorkerPrivate(_uid!).dismiss(request.id);
+      if (mounted) _snack(context, 'Request dismissed.');
     } on FirebaseException catch (_) {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
-        _snack(context, 'Could not decline this request. Please try again.');
+        _snack(context, 'Could not dismiss this request. Please try again.');
       }
     } catch (_) {
       if (mounted) {
         setState(() => _hidden.remove(request.id));
-        _snack(context, 'Could not decline this request. Please try again.');
+        _snack(context, 'Could not dismiss this request. Please try again.');
       }
     }
   }
@@ -1759,6 +1897,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                 worker: workerData,
                                 requestId: d.id,
                                 request: d.data(),
+                                decided: _decided,
                                 now: DateTime.now()))
                         .toList();
                     if (docs.isEmpty) {
@@ -1806,17 +1945,20 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                                     '${r['category'] ?? ''} • ${r['subService'] ?? ''}',
                                                     style: AppType.bodyStrong)),
                                             const SizedBox(width: AppSpace.sm),
-                                            Text(
-                                                pkr((r['proposedPrice']
-                                                        as num?) ??
-                                                    0),
-                                                style: AppType.price),
+                                            Text(budgetLabel(r),
+                                                style:
+                                                    r['proposedPrice'] == null
+                                                        ? AppType.caption
+                                                        : AppType.price),
                                           ]),
                                       const SizedBox(height: AppSpace.xs),
                                       Text(r['description'] as String? ?? '',
                                           style: AppType.body),
                                       const SizedBox(height: AppSpace.sm),
-                                      customerAddressLine(context, r),
+                                      _MetaLine(Icons.place_outlined,
+                                          approximatePlace(r, workerData)),
+                                      _MetaLine(Icons.event_outlined,
+                                          scheduleLabel(r)),
                                       _MetaLine(Icons.gavel_outlined,
                                           '${r['offerCount'] ?? 0} ${r['offerCount'] == 1 ? 'bid' : 'bids'} so far'),
                                       _MetaLine(
@@ -1829,7 +1971,7 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
                                       ActionRow(children: [
                                         OutlinedButton(
                                             onPressed: () => _decline(d),
-                                            child: const Text('Decline')),
+                                            child: const Text('Dismiss')),
                                         FilledButton(
                                             onPressed: () =>
                                                 _offer(context, d, myName),
@@ -1849,38 +1991,20 @@ class _WorkerRequestsState extends State<WorkerRequestsScreen> {
   }
 }
 
-/// Customer exact address + copy, shown to the worker BEFORE accepting
-/// (new request / my bid) per owner rule; booking detail shows it too.
-Widget customerAddressLine(
-    BuildContext context, Map<String, dynamic>? request) {
-  final a = bookingAddressOf(request: request);
-  if (a.address.isEmpty) return const SizedBox.shrink();
-  final text =
-      a.landmark.isEmpty ? a.address : '${a.address}\nLandmark: ${a.landmark}';
-  return Padding(
-    padding: const EdgeInsets.only(top: 2),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Icon(Icons.place_outlined,
-          size: 16, color: AppColors.textSecondary),
-      const SizedBox(width: 6),
-      Expanded(child: Text('Customer address: $text', style: AppType.caption)),
-      IconButton(
-        key: const Key('copy-address'),
-        tooltip: 'Copy address',
-        visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-        icon: const Icon(Icons.content_copy_outlined, size: 18),
-        onPressed: () async {
-          await Clipboard.setData(ClipboardData(
-              text: a.landmark.isEmpty
-                  ? a.address
-                  : '${a.address} (Landmark: ${a.landmark})'));
-          if (context.mounted) _snack(context, 'Address copied.');
-        },
-      ),
-    ]),
-  );
+/// The area of a request and how far it is, never an address
+/// (FR-PRO-013). Both points are rounded, so the distance is too.
+String approximatePlace(
+    Map<String, dynamic> request, Map<String, dynamic> worker) {
+  final place = request['location'];
+  final area = place is Map ? '${place['areaLabel'] ?? ''}'.trim() : '';
+  final a = request['geo'], b = worker['base'];
+  final km = a is GeoPoint && b is GeoPoint
+      ? haversineKm(a.latitude, a.longitude, b.latitude, b.longitude).round()
+      : null;
+  return [
+    if (area.isNotEmpty) area,
+    if (km != null) km < 1 ? 'less than 1 km away' : 'about $km km away',
+  ].join(' • ');
 }
 
 /// Icon + fact line inside a card; hidden when there is nothing to say.
@@ -2131,6 +2255,182 @@ class _MyBidsState extends State<MyBidsScreen> {
     } catch (_) {}
   }
 
+  /// One bid with its true state: the request decides whether it is
+  /// still active, on standby or not selected.
+  Widget _bidCard(
+      BuildContext context,
+      QueryDocumentSnapshot<Map<String, dynamic>> d,
+      Map<String, dynamic> o,
+      Map<String, dynamic>? request) {
+    final status = quoteStatusFor(o, request);
+    final active = bidActive({'status': status});
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+                child:
+                    Text('${o['category'] ?? ''}', style: AppType.bodyStrong)),
+            Text(pkr((o['price'] as num?) ?? 0), style: AppType.price),
+          ]),
+          const SizedBox(height: AppSpace.sm),
+          StatusBadge(label: statusLabel(status), tone: statusTone(status)),
+          if (status == 'standby') ...[
+            const SizedBox(height: AppSpace.sm),
+            const Text(
+                'The customer selected another '
+                'professional, who has not answered '
+                'yet. You may still be chosen.',
+                style: AppType.caption),
+          ],
+          if ('${o['message'] ?? ''}'.isNotEmpty) ...[
+            const SizedBox(height: AppSpace.sm),
+            Text('${o['message']}', style: AppType.body),
+          ],
+          if (status == 'countered') ...[
+            const SizedBox(height: AppSpace.sm),
+            Text(
+                'Customer counter-offer: ${pkr((o['counterPrice'] as num?) ?? 0)}',
+                style: AppType.bodyStrong.copyWith(color: AppColors.primary)),
+          ],
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (status == 'countered') ...[
+              FilledButton(
+                  onPressed: () async {
+                    await d.reference.update({
+                      'price': o['counterPrice'],
+                      'counterAccepted': true,
+                      'status': 'pending',
+                    });
+                    await _notifyCustomerPrice(
+                        {...o, 'price': o['counterPrice']},
+                        'Professional accepted your counter-offer',
+                        '${o['category'] ?? ''} • ${pkr((o['counterPrice'] as num?) ?? 0)}');
+                  },
+                  child: const Text('Accept counter')),
+              OutlinedButton(
+                  onPressed: () async {
+                    await d.reference.update({
+                      'counterPrice': null,
+                      'counterAccepted': false,
+                      'status': 'pending',
+                    });
+                    await _notifyCustomerPrice(
+                        o,
+                        'Professional kept their offer price',
+                        '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)}');
+                  },
+                  child: const Text('Reject counter')),
+            ],
+            if (status == 'standby' || chatAvailableForBid({'status': status}))
+              TextButton.icon(
+                  onPressed: () async {
+                    final req = await _db
+                        .collection('requests')
+                        .doc('${o['requestId']}')
+                        .get();
+                    if (context.mounted) {
+                      openChat(context, '${req.data()?['customerId'] ?? ''}',
+                          otherName: 'Customer',
+                          requestId: '${o['requestId']}');
+                    }
+                  },
+                  icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                  label: const Text('Chat')),
+            if (active) ...[
+              TextButton(
+                  onPressed: () async {
+                    final ctrl =
+                        TextEditingController(text: '${o['price'] ?? ''}');
+                    final form = GlobalKey<FormState>();
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        title: const Text('Edit bid'),
+                        content: Form(
+                            key: form,
+                            child: PriceStepperField(controller: ctrl)),
+                        actions: [
+                          TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, false),
+                              child: const Text('Cancel')),
+                          FilledButton(
+                              onPressed: () {
+                                if (form.currentState!.validate()) {
+                                  Navigator.pop(dialogContext, true);
+                                }
+                              },
+                              child: const Text('Save')),
+                        ],
+                      ),
+                    );
+                    final v = PriceStepperField.parse(ctrl.text);
+                    if (ok == true && v != null && v > 0) {
+                      try {
+                        final oldPrice = (o['price'] as num?)?.toInt();
+                        await d.reference.update({
+                          'price': v,
+                          'counterPrice': null,
+                          'counterAccepted': false,
+                          'status': 'pending',
+                        });
+                        if (oldPrice != v) {
+                          await _notifyCustomerPrice(
+                              {...o, 'price': v},
+                              'Professional updated offer price',
+                              '${o['category'] ?? ''} • ${oldPrice == null ? '' : '${pkr(oldPrice)} → '}${pkr(v)}');
+                        }
+                        if (context.mounted) {
+                          _snack(context, 'Bid updated.');
+                        }
+                      } catch (_) {
+                        if (context.mounted) {
+                          _snack(context,
+                              'Could not update the bid. Please try again.');
+                        }
+                      }
+                    }
+                  },
+                  child: const Text('Edit')),
+              TextButton(
+                  style: TextButton.styleFrom(
+                      foregroundColor: AppColors.dangerText),
+                  onPressed: () async {
+                    if (await confirmAction(context,
+                        title: 'Withdraw this bid?',
+                        message: 'The customer will no '
+                            'longer be able to accept it.',
+                        cancelLabel: 'Keep bid',
+                        confirmLabel: 'Withdraw',
+                        destructive: true)) {
+                      await d.reference.update({'status': 'withdrawn'});
+                      final req = await FirebaseFirestore.instance
+                          .collection('requests')
+                          .doc('${o['requestId']}')
+                          .get();
+                      await sendNotification(
+                        userId: req.data()?['customerId'] as String? ?? '',
+                        type: 'offer_withdrawn',
+                        title: 'Worker withdrew their offer',
+                        body: '${o['category'] ?? ''}',
+                        requestId: '${o['requestId']}',
+                      );
+                      if (context.mounted) {
+                        _snack(context, 'Bid withdrawn.');
+                      }
+                    }
+                  },
+                  child: const Text('Withdraw')),
+            ],
+          ]),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = _uid;
@@ -2189,211 +2489,16 @@ class _MyBidsState extends State<MyBidsScreen> {
                       itemBuilder: (context, i) {
                         final d = docs[i];
                         final o = d.data();
-                        final active = bidActive(o);
-                        return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(children: [
-                                    Expanded(
-                                        child: Text('${o['category'] ?? ''}',
-                                            style: AppType.bodyStrong)),
-                                    Text(pkr((o['price'] as num?) ?? 0),
-                                        style: AppType.price),
-                                  ]),
-                                  const SizedBox(height: AppSpace.sm),
-                                  StatusBadge(
-                                      label: statusLabel(o['status']),
-                                      tone: statusTone(o['status'])),
-                                  if (active)
-                                    StreamBuilder<
-                                        DocumentSnapshot<Map<String, dynamic>>>(
-                                      stream: _db
-                                          .collection('requests')
-                                          .doc('${o['requestId']}')
-                                          .snapshots(),
-                                      builder: (_, rs) => customerAddressLine(
-                                          context, rs.data?.data()),
-                                    ),
-                                  if ('${o['message'] ?? ''}'.isNotEmpty) ...[
-                                    const SizedBox(height: AppSpace.sm),
-                                    Text('${o['message']}',
-                                        style: AppType.body),
-                                  ],
-                                  if (o['status'] == 'countered') ...[
-                                    const SizedBox(height: AppSpace.sm),
-                                    Text(
-                                        'Customer counter-offer: ${pkr((o['counterPrice'] as num?) ?? 0)}',
-                                        style: AppType.bodyStrong.copyWith(
-                                            color: AppColors.primary)),
-                                  ],
-                                  const SizedBox(height: 8),
-                                  Wrap(spacing: 8, runSpacing: 8, children: [
-                                    if (o['status'] == 'countered') ...[
-                                      FilledButton(
-                                          onPressed: () async {
-                                            await d.reference.update({
-                                              'price': o['counterPrice'],
-                                              'counterAccepted': true,
-                                              'status': 'pending',
-                                            });
-                                            await _notifyCustomerPrice({
-                                              ...o,
-                                              'price': o['counterPrice']
-                                            }, 'Professional accepted your counter-offer',
-                                                '${o['category'] ?? ''} • ${pkr((o['counterPrice'] as num?) ?? 0)}');
-                                          },
-                                          child: const Text('Accept counter')),
-                                      OutlinedButton(
-                                          onPressed: () async {
-                                            await d.reference.update({
-                                              'counterPrice': null,
-                                              'counterAccepted': false,
-                                              'status': 'pending',
-                                            });
-                                            await _notifyCustomerPrice(
-                                                o,
-                                                'Professional kept their offer price',
-                                                '${o['category'] ?? ''} • ${pkr((o['price'] as num?) ?? 0)}');
-                                          },
-                                          child: const Text('Reject counter')),
-                                    ],
-                                    if (chatAvailableForBid(o))
-                                      TextButton.icon(
-                                          onPressed: () async {
-                                            final req = await _db
-                                                .collection('requests')
-                                                .doc('${o['requestId']}')
-                                                .get();
-                                            if (context.mounted) {
-                                              openChat(context,
-                                                  '${req.data()?['customerId'] ?? ''}',
-                                                  otherName: 'Customer',
-                                                  requestId:
-                                                      '${o['requestId']}');
-                                            }
-                                          },
-                                          icon: const Icon(
-                                              Icons.chat_bubble_outline,
-                                              size: 18),
-                                          label: const Text('Chat')),
-                                    if (active) ...[
-                                      TextButton(
-                                          onPressed: () async {
-                                            final ctrl = TextEditingController(
-                                                text: '${o['price'] ?? ''}');
-                                            final form = GlobalKey<FormState>();
-                                            final ok = await showDialog<bool>(
-                                              context: context,
-                                              builder: (dialogContext) =>
-                                                  AlertDialog(
-                                                title: const Text('Edit bid'),
-                                                content: Form(
-                                                    key: form,
-                                                    child: PriceStepperField(
-                                                        controller: ctrl)),
-                                                actions: [
-                                                  TextButton(
-                                                      onPressed: () =>
-                                                          Navigator.pop(
-                                                              dialogContext,
-                                                              false),
-                                                      child:
-                                                          const Text('Cancel')),
-                                                  FilledButton(
-                                                      onPressed: () {
-                                                        if (form.currentState!
-                                                            .validate()) {
-                                                          Navigator.pop(
-                                                              dialogContext,
-                                                              true);
-                                                        }
-                                                      },
-                                                      child:
-                                                          const Text('Save')),
-                                                ],
-                                              ),
-                                            );
-                                            final v = PriceStepperField.parse(
-                                                ctrl.text);
-                                            if (ok == true &&
-                                                v != null &&
-                                                v > 0) {
-                                              try {
-                                                final oldPrice =
-                                                    (o['price'] as num?)
-                                                        ?.toInt();
-                                                await d.reference.update({
-                                                  'price': v,
-                                                  'counterPrice': null,
-                                                  'counterAccepted': false,
-                                                  'status': 'pending',
-                                                });
-                                                if (oldPrice != v) {
-                                                  await _notifyCustomerPrice({
-                                                    ...o,
-                                                    'price': v
-                                                  }, 'Professional updated offer price',
-                                                      '${o['category'] ?? ''} • ${oldPrice == null ? '' : '${pkr(oldPrice)} → '}${pkr(v)}');
-                                                }
-                                                if (context.mounted) {
-                                                  _snack(
-                                                      context, 'Bid updated.');
-                                                }
-                                              } catch (_) {
-                                                if (context.mounted) {
-                                                  _snack(context,
-                                                      'Could not update the bid. Please try again.');
-                                                }
-                                              }
-                                            }
-                                          },
-                                          child: const Text('Edit')),
-                                      TextButton(
-                                          style: TextButton.styleFrom(
-                                              foregroundColor:
-                                                  AppColors.dangerText),
-                                          onPressed: () async {
-                                            if (await confirmAction(context,
-                                                title: 'Withdraw this bid?',
-                                                message: 'The customer will no '
-                                                    'longer be able to accept it.',
-                                                cancelLabel: 'Keep bid',
-                                                confirmLabel: 'Withdraw',
-                                                destructive: true)) {
-                                              await d.reference.update(
-                                                  {'status': 'withdrawn'});
-                                              final req =
-                                                  await FirebaseFirestore
-                                                      .instance
-                                                      .collection('requests')
-                                                      .doc('${o['requestId']}')
-                                                      .get();
-                                              await sendNotification(
-                                                userId:
-                                                    req.data()?['customerId']
-                                                            as String? ??
-                                                        '',
-                                                type: 'offer_withdrawn',
-                                                title:
-                                                    'Worker withdrew their offer',
-                                                body: '${o['category'] ?? ''}',
-                                                requestId: '${o['requestId']}',
-                                              );
-                                              if (context.mounted) {
-                                                _snack(
-                                                    context, 'Bid withdrawn.');
-                                              }
-                                            }
-                                          },
-                                          child: const Text('Withdraw')),
-                                    ],
-                                  ]),
-                                ]),
-                          ),
-                        );
+                        return StreamBuilder<
+                                DocumentSnapshot<Map<String, dynamic>>>(
+                            stream: !bidActive(o)
+                                ? null
+                                : _db
+                                    .collection('requests')
+                                    .doc('${o['requestId']}')
+                                    .snapshots(),
+                            builder: (context, rs) =>
+                                _bidCard(context, d, o, rs.data?.data()));
                       },
                     ));
               },

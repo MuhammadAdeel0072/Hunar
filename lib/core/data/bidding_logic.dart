@@ -7,6 +7,7 @@
 library;
 
 import 'journey_logic.dart' show workerOffersCategory;
+import 'trade_approval.dart' show approvedTradesOf;
 
 const defaultBidDurationHours = 24;
 const bidExtensionHours = 24;
@@ -43,7 +44,6 @@ bool requestExpired(Map<String, dynamic> r, DateTime now) {
 /// even though no scheduled job flipped the stored status (Spark).
 String effectiveRequestStatus(Map<String, dynamic> r, DateTime now) =>
     requestExpired(r, now) ? 'expired' : '${r['status'] ?? 'open'}';
-
 
 /// Latest request first: newest [createdAt] on top, older below in
 /// sequence. Missing/invalid timestamps sink to the bottom.
@@ -104,9 +104,11 @@ String? validateBidInput({required int? price, String message = ''}) {
 String offerDocId(String requestId, String workerId) =>
     '${requestId}_$workerId';
 
-/// Deterministic booking id: winner selection can create at most
-/// one booking per request, even under concurrent taps.
-String bookingDocId(String requestId) => 'booking_$requestId';
+/// Deterministic booking id, one per attempt: concurrent taps can
+/// never create two bookings. The first attempt keeps the old form,
+/// which ledger, dispute and review IDs already use.
+String bookingDocId(String requestId, [int attempt = 1]) =>
+    'booking_$requestId${attempt == 1 ? '' : '_$attempt'}';
 
 bool canBid({
   required Map<String, dynamic> worker,
@@ -167,24 +169,8 @@ Map<String, dynamic> counterOfferFields(int price) => {
 /// withdrawn / declined bids close to new negotiation (FR-CHAT-001,
 /// full closure enforced in Phase 6).
 bool chatAvailableForBid(Map<String, dynamic>? o) =>
-    o != null && const {'pending', 'countered', 'accepted'}.contains(o['status']);
-
-/// Winner-selection plan: exactly one accepted, every other active
-/// bid closed as not_selected. Throws on ineligible winner.
-Map<String, String> winnerSelectionPlan({
-  required List<({String id, Map<String, dynamic> data})> offers,
-  required String winnerOfferId,
-}) {
-  final winner = offers.where((o) => o.id == winnerOfferId).firstOrNull;
-  if (winner == null || !bidActive(winner.data)) {
-    throw StateError('Winner bid is not active.');
-  }
-  return {
-    for (final o in offers)
-      if (bidActive(o.data))
-        o.id: o.id == winnerOfferId ? 'accepted' : 'not_selected',
-  };
-}
+    o != null &&
+    const {'pending', 'countered', 'accepted'}.contains(o['status']);
 
 String bidTimeRemaining(DateTime? expiresAt, DateTime now) {
   if (expiresAt == null) return '';
@@ -231,9 +217,10 @@ String? offerEligibilityReason({
   }
   final category = '${request['category'] ?? ''}';
   if (!workerOffersCategory(worker, category)) {
-    return 'Offer not sent: this request is for $category, which is not '
-        'in your profile professions (${[worker['mainTrade'], ...((worker['categories'] as List?) ?? const [])].where((e) => '$e'.trim().isNotEmpty).toSet().join(', ')}). '
-        'Add $category in Worker Profile.';
+    final approved = approvedTradesOf(worker, now: now);
+    return 'Offer not sent: this request is for $category, and you are '
+        '${approved.isEmpty ? 'not approved for any trade yet' : 'approved for ${approved.join(', ')}'}. '
+        'Apply for $category in Worker Profile.';
   }
   final notified = request['notifiedWorkerIds'];
   if (!ignoreNotified && (notified is! List || !notified.contains(workerId))) {
@@ -248,7 +235,8 @@ String? offerEligibilityReason({
 /// request regardless of status; the rest keep their meaning.
 const myRequestTabs = ['All', 'Open', 'Offers', 'Booked', 'Done'];
 
-bool myRequestTabMatches(String tab, Map<String, dynamic> request, DateTime now) {
+bool myRequestTabMatches(
+    String tab, Map<String, dynamic> request, DateTime now) {
   final status = effectiveRequestStatus(request, now);
   final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
   return switch (tab) {
@@ -257,11 +245,22 @@ bool myRequestTabMatches(String tab, Map<String, dynamic> request, DateTime now)
             .contains(status) &&
         (offers > 0 || status == 'offered' || status == 'offers'),
     'Booked' => const {
-        'awaiting_acceptance', 'booked', 'accepted', 'confirmed',
-        'on_the_way', 'in_progress'
+        'awaiting_professional',
+        'awaiting_acceptance',
+        'action_needed',
+        'booked',
+        'accepted',
+        'confirmed',
+        'on_the_way',
+        'in_progress'
       }.contains(status),
     'Done' => const {
-        'completed', 'done', 'disputed', 'declined', 'cancelled', 'expired'
+        'completed',
+        'done',
+        'disputed',
+        'declined',
+        'cancelled',
+        'expired'
       }.contains(status),
     _ => const {'open', 'pending', 'waiting'}.contains(status) && offers == 0,
   };
@@ -272,14 +271,16 @@ bool myRequestTabMatches(String tab, Map<String, dynamic> request, DateTime now)
 String myRequestStatusLabel(Map<String, dynamic> request, DateTime now) {
   final status = effectiveRequestStatus(request, now);
   final offers = (request['offerCount'] as num?)?.toInt() ?? 0;
-  if (const {'open', 'offered', 'offers', 'pending', 'waiting'}.contains(status) &&
+  if (const {'open', 'offered', 'offers', 'pending', 'waiting'}
+          .contains(status) &&
       offers > 0) {
     return 'Offers';
   }
   return switch (status) {
     'open' || 'pending' || 'waiting' => 'Open',
     'completed' || 'done' => 'Done',
-    'awaiting_acceptance' => 'Booked',
+    'awaiting_professional' || 'awaiting_acceptance' => 'Awaiting professional',
+    'action_needed' => 'Action needed',
     'booked' || 'accepted' || 'confirmed' => 'Booked',
     'on_the_way' => 'On the way',
     'in_progress' => 'In progress',
@@ -304,7 +305,7 @@ String? acceptOfferBlockReason({
     return 'This request does not belong to your account.';
   }
   final status = '${request['status'] ?? ''}';
-  if (status != 'open' && status != 'offered') {
+  if (!const {'open', 'offered', 'action_needed'}.contains(status)) {
     return 'This request is already $status, so offers can no longer be accepted.';
   }
   if (requestExpired(request, now)) {

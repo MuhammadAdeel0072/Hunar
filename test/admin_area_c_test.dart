@@ -19,11 +19,11 @@ class _FakeGateway implements AdminAuthGateway {
 
   @override
   Future<Map<String, dynamic>?> signIn(String email, String password) async =>
-      {'adminRole': 'superAdmin'};
+      {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}};
 
   @override
   Future<Map<String, dynamic>?> refreshClaims() async =>
-      {'adminRole': 'superAdmin'};
+      {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}};
 
   @override
   Future<void> changePassword(
@@ -36,13 +36,20 @@ class _FakeGateway implements AdminAuthGateway {
   }
 
   @override
+  Future<SecondFactorSetup> startSecondFactor() => throw UnimplementedError();
+
+  @override
+  Future<Map<String, dynamic>?> finishSecondFactor(String code) =>
+      throw UnimplementedError();
+
+  @override
   Future<void> signOut() async {}
 }
 
 Widget _app(_FakeGateway gateway) => ProviderScope(
       overrides: [
         adminClaimsProvider
-            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+            .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
       ],
       child: MaterialApp(home: AdminChangePasswordScreen(gateway: gateway)),
     );
@@ -149,9 +156,24 @@ void main() {
     final wallet =
         File('lib/features/admin/admin_wallet.dart').readAsStringSync();
 
-    test('approve fallback carries its audit document', () {
-      expect(core, contains('final fallback = db.batch();'));
-      expect(core, contains("db.collection('auditLog').doc('approveWorker_"));
+    test('approval re-checks status and writes its audit atomically', () {
+      final start = core.indexOf("case 'approveWorker':");
+      final end = core.indexOf("case 'requestWorkerInfo':");
+      expect(start, greaterThanOrEqualTo(0));
+      expect(end, greaterThan(start));
+      final segment = core.substring(start, end);
+      final tx = segment.indexOf('await db.runTransaction');
+      final notify = segment.indexOf('await sendNotification(');
+      expect(tx, greaterThanOrEqualTo(0));
+      expect(notify, greaterThan(tx));
+      final body = segment.substring(tx, notify);
+      expect(body, contains('!workerApprovable(current)'));
+      // The entry is part of the transaction and the profile names it.
+      expect(body, contains('addAudit((r, d) => tx.set(r, d)'));
+      expect(body, contains("action: 'approveWorker'"));
+      expect(body, contains("tx.update(ref, {...fields, 'lastAudit': audit})"));
+      // No second, non-transactional approval path.
+      expect(segment, isNot(contains('db.batch()')));
     });
 
     test('payment decision notification is outside the transaction', () {

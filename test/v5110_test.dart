@@ -163,7 +163,7 @@ void main() {
     Widget adminApp(Widget home) => ProviderScope(
           overrides: [
             adminClaimsProvider
-                .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+                .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
           ],
           child: MaterialApp(home: home),
         );

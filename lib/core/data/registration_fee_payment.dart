@@ -4,12 +4,13 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'journey_logic.dart' show notificationDocShape;
 import 'registration_fee.dart';
 import 'wallet_logic.dart';
+import 'transactions.dart';
 
 /// Result of Pay through wallet. [balanceAfterPaisa] is set on paid.
 class RegistrationFeePaymentResult {
   const RegistrationFeePaymentResult(this.outcome,
       {this.feePaisa = 0, this.balanceAfterPaisa});
-  final String outcome; // paid | already-paid | insufficient
+  final String outcome; // paid | already-paid | insufficient | disabled
   final int feePaisa;
   final int? balanceAfterPaisa;
   bool get paid => outcome == 'paid';
@@ -31,7 +32,7 @@ class RegistrationFeePaymentResult {
 Future<RegistrationFeePaymentResult> payRegistrationFeeThroughWallet(
     FirebaseFirestore db, String uid) async {
   final result =
-      await db.runTransaction<RegistrationFeePaymentResult>((tx) async {
+      await db.runTransactionChecked<RegistrationFeePaymentResult>((tx) async {
     final workerRef = db.collection('workers').doc(uid);
     final walletRef = db.collection('wallets').doc(uid);
     final ledgerRef =
@@ -41,6 +42,9 @@ Future<RegistrationFeePaymentResult> payRegistrationFeeThroughWallet(
     final settings =
         (await tx.get(db.collection('settings').doc('fees'))).data();
     final alreadyCharged = (await tx.get(ledgerRef)).exists;
+    if (!registrationFeeEnabled(settings)) {
+      return const RegistrationFeePaymentResult('disabled');
+    }
     final feePaisa = registrationFeePaisa(settings);
     final b = WalletBalances.from(wallet.data());
     if ('${worker['feeStatus'] ?? 'unpaid'}' == 'verified' ||
@@ -139,6 +143,7 @@ String registrationFeePaymentMessage(RegistrationFeePaymentResult r) =>
         'Registration fee paid: Rs. ${r.feePaisa ~/ 100} deducted from your wallet. '
             'Balance: Rs. ${((r.balanceAfterPaisa ?? 0) / 100).toStringAsFixed(2)}.',
       'already-paid' => 'Registration fee is already paid.',
+      'disabled' => 'There is no registration fee to pay right now.',
       _ =>
         'Wallet balance is not enough for the Rs. ${r.feePaisa ~/ 100} fee. Top up first, then pay.',
     };

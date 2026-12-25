@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../core/data/notifications.dart';
 import '../../core/data/registration_fee.dart';
+import '../../core/data/server_operations.dart';
 import '../../core/data/wallet_logic.dart';
 import '../../core/data/journey_logic.dart' show statusLabel;
 import '../../core/theme/app_colors.dart';
@@ -10,6 +11,7 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/ui_kit.dart';
 import 'admin_core.dart';
+import '../../core/data/transactions.dart';
 
 /// Admin funding queue: approve bank transfers exactly once
 /// (transaction re-checks pending + deterministic ledger id).
@@ -91,171 +93,34 @@ class _WalletFundingListState extends State<WalletFundingList> {
       // step-up as fee-payment verify/reject (no re-ask while the
       // step-up is still fresh). This queue previously skipped it.
       if (!c.mounted || !await ensureStepUp(c) || !c.mounted) return;
-      TopUpResult? topUp;
-      String? toppedWorker;
-      String? toppedFeeStatus;
-      var feeMarkedInTx = false;
-      String? decidedWorker;
-      var decidedAmount = 0;
       try {
-        await db.runTransaction((tx) async {
-          // Firestore transactions: ALL reads before ANY write.
-          // The old code updated the funding request first and
-          // then read the wallet, which throws on every approve
-          // ("something went wrong").
-          final ref = db.collection('walletFundingRequests').doc(id);
-          final snap = await tx.get(ref);
-          final m = snap.data() ?? {};
-          if (m['status'] != 'pending' || m['method'] != 'bank_transfer') {
-            throw StateError('already-decided');
-          }
-          final workerIdRaw = m['workerId'];
-          final workerId = workerIdRaw is String ? workerIdRaw : '';
-          if (workerId == adminUid) {
-            throw StateError('self-decide');
-          }
-          // The rules bind the credit/audit to the stored amount
-          // exactly; a non-integer amountPaisa can never be decided
-          // honestly, so refuse it clearly instead of truncating.
-          final amountRaw = m['amountPaisa'];
-          if (amountRaw is! int || amountRaw <= 0) {
-            throw StateError('invalid-funding-request');
-          }
-          final amount = amountRaw;
-          decidedWorker = workerId;
-          decidedAmount = amount;
-          if (workerId.isEmpty) {
-            throw StateError('invalid-funding-request');
-          }
-          DocumentSnapshot<Map<String, dynamic>>? wallet;
-          DocumentSnapshot<Map<String, dynamic>>? ledger;
-          DocumentSnapshot<Map<String, dynamic>>? worker;
-          if (approve) {
-            wallet = await tx.get(db.collection('wallets').doc(workerId));
-            ledger = await tx
-                .get(db.collection('walletTransactions').doc('${id}_credit'));
-            if (ledger.exists) throw StateError('already-decided');
-            worker = await tx.get(db.collection('workers').doc(workerId));
-            toppedFeeStatus = worker.data()?['feeStatus'] as String?;
-          }
-          tx.update(ref, {
-            'status': approve ? 'approved' : 'rejected',
-            'reviewerId': adminUid,
-            'reviewedAt': FieldValue.serverTimestamp(),
-            if (reason != null) 'reason': reason,
-          });
-          if (approve) {
-            final walletRef = db.collection('wallets').doc(workerId);
-            final before = WalletBalances.from(wallet?.data());
-            topUp = applyTopUp(
-                availablePaisa: before.availablePaisa, amountPaisa: amount);
-            toppedWorker = workerId;
-            final b = before.credit(amount);
-            tx.set(
-                walletRef,
-                {
-                  'workerId': workerId,
-                  'availablePaisa': b.availablePaisa,
-                  'reservedPaisa': b.reservedPaisa,
-                  'currency': 'PKR',
-                  'lastOp': 'bank_topup',
-                  'lastOpRef': id,
-                  'updatedAt': FieldValue.serverTimestamp(),
-                },
-                SetOptions(merge: true));
-            tx.set(db.collection('walletTransactions').doc('${id}_credit'), {
-              'workerId': workerId,
-              'type': 'bank_topup',
-              'amountPaisa': amount,
-              'currency': 'PKR',
-              'status': 'completed',
-              'reference': '${m['reference'] ?? ''}',
+        final r = await runCriticalOperation(
+            'decideTopUp',
+            {
               'fundingRequestId': id,
-              'actorId': adminUid,
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-            // Fee covered by this credit while the worker never
-            // marked the fee 'pending' ('unpaid'/'rejected'): mark
-            // it verified in THIS transaction, bound by the rules
-            // to this funding request via feeVerifiedRef
-            // (feeVerifiedBound). 'pending' keeps the post-commit
-            // mark below, which the existing rules already allow.
-            if ((topUp?.feeFullyCovered ?? false) &&
-                worker != null &&
-                worker.exists &&
-                (toppedFeeStatus == null ||
-                    toppedFeeStatus == 'unpaid' ||
-                    toppedFeeStatus == 'rejected')) {
-              tx.update(db.collection('workers').doc(workerId), {
-                'feeStatus': 'verified',
-                'feeVerifiedRef': id,
-                'updatedAt': FieldValue.serverTimestamp(),
-              });
-              feeMarkedInTx = true;
-            }
-          }
-          // Audit record in the SAME transaction, deterministic id:
-          // rules require it (getAfter) for the funding decision and
-          // any wallet credit, so money cannot move unaudited.
-          tx.set(
-              db.collection('auditLog').doc(
-                  approve ? 'wallet_topup_$id' : 'wallet_topup_reject_$id'),
-              {
-                'action':
-                    approve ? 'wallet_topup_approve' : 'wallet_topup_reject',
-                'actorId': adminUid,
-                'workerId': workerId,
-                'amountPaisa': amount,
-                'reference': id,
-                'createdAt': FieldValue.serverTimestamp(),
-              });
-        });
-        var feeMarkFailed = false;
-        if (approve &&
-            !feeMarkedInTx &&
-            toppedFeeStatus == 'pending' &&
-            (topUp?.feeFullyCovered ?? false) &&
-            toppedWorker != null) {
-          try {
-            await db.collection('workers').doc(toppedWorker).update({
-              'feeStatus': 'verified',
-              'updatedAt': FieldValue.serverTimestamp(),
-            });
-          } catch (_) {
-            // The credit itself committed; only the fee-status mark
-            // was refused. Say so honestly instead of swallowing it.
-            feeMarkFailed = true;
-          }
-        }
-        await sendNotification(
-          userId: decidedWorker ?? '',
-          type: 'wallet_update',
-          title: approve ? 'Wallet top-up approved' : 'Wallet top-up rejected',
-          body: approve
-              ? 'Rs. ${decidedAmount ~/ 100} credited to your wallet.'
-              : (reason ?? 'Your top-up request was rejected.'),
-          dedupeEvent: 'topup_$id',
-        );
+              'decision': approve ? 'approve' : 'reject',
+              if (reason != null) 'reason': reason,
+            },
+            direct: () => _decideDirect(db, adminUid, id, reason: reason));
         if (c.mounted) {
-          final t = topUp;
-          final msg = !approve
-              ? 'Rejected.'
-              : t != null && t.feeCoveredPaisa > 0
-                  ? 'Credited. Rs. ${t.feeCoveredPaisa ~/ 100} covered the '
-                      'negative amount; wallet balance '
-                      'Rs. ${t.availablePaisa ~/ 100}.'
-                  : 'Credited once.';
+          final covered = (r['coveredPaisa'] as num?) ?? 0;
+          final balance = (r['availablePaisa'] as num?) ?? 0;
           ScaffoldMessenger.of(c).showSnackBar(SnackBar(
-              content: Text(feeMarkFailed
-                  ? '$msg The registration fee is covered, but the '
-                      'worker fee status could not be marked verified; '
-                      'check the worker in Admin > Workers.'
-                  : msg)));
+              content: Text(r['alreadyApplied'] == true
+                  ? 'This payment was already decided.'
+                  : !approve
+                      ? 'Rejected.'
+                      : covered > 0
+                          ? 'Credited. Rs. ${covered ~/ 100} covered the '
+                              'negative amount; wallet balance '
+                              'Rs. ${balance ~/ 100}.'
+                          : 'Credited once.')));
         }
       } catch (e) {
         if (c.mounted) {
           ScaffoldMessenger.of(c).showSnackBar(SnackBar(
               content: Text(switch (e) {
+            ServerOperationException(:final message) => message,
             StateError(message: 'already-decided') =>
               'This payment was already decided.',
             StateError(message: 'self-decide') =>
@@ -273,6 +138,125 @@ class _WalletFundingListState extends State<WalletFundingList> {
     } finally {
       _deciding.remove(id);
       if (mounted) setState(() {});
+    }
+  }
+
+  /// Free plan: one transaction checked by the rules. It approves when
+  /// [reason] is null and rejects otherwise. It never changes the
+  /// registration fee: clearing a negative balance is not a fee payment.
+  Future<Map<String, dynamic>> _decideDirect(
+      FirebaseFirestore db, String adminUid, String id,
+      {String? reason}) async {
+    final approve = reason == null;
+    final decided = await db.runTransactionChecked((tx) async {
+      // Firestore transactions: ALL reads before ANY write.
+      final ref = db.collection('walletFundingRequests').doc(id);
+      final m = (await tx.get(ref)).data() ?? {};
+      if (m['status'] != 'pending' || m['method'] != 'bank_transfer') {
+        throw StateError('already-decided');
+      }
+      final workerId = m['workerId'];
+      final amount = m['amountPaisa'];
+      if (workerId == adminUid) throw StateError('self-decide');
+      // The rules bind the credit and audit to the stored amount
+      // exactly, so refuse a bad amount instead of truncating it.
+      if (workerId is! String ||
+          workerId.isEmpty ||
+          amount is! int ||
+          amount <= 0) {
+        throw StateError('invalid-funding-request');
+      }
+      final walletRef = db.collection('wallets').doc(workerId);
+      final ledgerRef = db.collection('walletTransactions').doc('${id}_credit');
+      var before = const WalletBalances(0, 0);
+      if (approve) {
+        before = WalletBalances.from((await tx.get(walletRef)).data());
+        if ((await tx.get(ledgerRef)).exists) {
+          throw StateError('already-decided');
+        }
+      }
+      tx.update(ref, {
+        'status': approve ? 'approved' : 'rejected',
+        'reviewerId': adminUid,
+        'reviewedAt': FieldValue.serverTimestamp(),
+        if (!approve) 'reason': reason,
+      });
+      if (approve) {
+        final after = before.credit(amount);
+        tx.set(
+            walletRef,
+            {
+              'workerId': workerId,
+              'availablePaisa': after.availablePaisa,
+              'reservedPaisa': after.reservedPaisa,
+              'currency': 'PKR',
+              'lastOp': 'bank_topup',
+              'lastOpRef': id,
+              'updatedAt': FieldValue.serverTimestamp(),
+            },
+            SetOptions(merge: true));
+        tx.set(ledgerRef, {
+          'workerId': workerId,
+          'type': 'bank_topup',
+          'amountPaisa': amount,
+          'currency': 'PKR',
+          'status': 'completed',
+          'reference': '${m['reference'] ?? ''}',
+          'fundingRequestId': id,
+          'actorId': adminUid,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+      // Audit record in the SAME transaction, deterministic id:
+      // rules require it (getAfter) for the funding decision and
+      // any wallet credit, so money cannot move unaudited.
+      tx.set(
+          db
+              .collection('auditLog')
+              .doc(approve ? 'wallet_topup_$id' : 'wallet_topup_reject_$id'),
+          {
+            'action': approve ? 'wallet_topup_approve' : 'wallet_topup_reject',
+            'actorId': adminUid,
+            'workerId': workerId,
+            'amountPaisa': amount,
+            'reference': id,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+      final topUp = applyTopUp(
+          availablePaisa: before.availablePaisa, amountPaisa: amount);
+      return (workerId: workerId, amount: amount, topUp: topUp);
+    });
+    await sendNotification(
+      userId: decided.workerId,
+      type: 'wallet_update',
+      title: approve ? 'Wallet top-up approved' : 'Wallet top-up rejected',
+      body: approve
+          ? 'Rs. ${decided.amount ~/ 100} credited to your wallet.'
+          : reason,
+      dedupeEvent: 'topup_$id',
+    );
+    return {
+      'coveredPaisa': decided.topUp.feeCoveredPaisa,
+      'availablePaisa': decided.topUp.availablePaisa,
+    };
+  }
+
+  /// Extra wording for the approval question when the same transfer
+  /// reference was sent by another professional.
+  Future<String> _referenceWarning(Map<String, dynamic> m) async {
+    try {
+      final same = await FirebaseFirestore.instance
+          .collection('walletFundingRequests')
+          .where('reference', isEqualTo: m['reference'])
+          .limit(20)
+          .get();
+      return referenceUsedByAnother(
+              same.docs.map((d) => d.data()), m['workerId'])
+          ? ' Warning: another professional sent the same reference.'
+          : '';
+    } catch (e) {
+      logLoadError('top-up reference check', e);
+      return ' Could not check whether this reference was used before.';
     }
   }
 
@@ -373,13 +357,16 @@ class _WalletFundingListState extends State<WalletFundingList> {
                                 onPressed: busy
                                     ? null
                                     : () async {
+                                        final warning =
+                                            await _referenceWarning(m);
+                                        if (!context.mounted) return;
                                         if (await confirmAction(context,
                                                 title: 'Approve $amount?',
                                                 message:
                                                     'This adds $amount to the '
                                                     'professional\'s wallet. '
                                                     'Check the payment reference '
-                                                    'first.',
+                                                    'first.$warning',
                                                 confirmLabel: 'Approve') &&
                                             context.mounted) {
                                           await _decide(context, d.id, true);

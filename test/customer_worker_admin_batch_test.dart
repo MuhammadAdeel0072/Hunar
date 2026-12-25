@@ -164,7 +164,7 @@ void main() {
     test('waiting screen scrollable, fare edit, age, prompt', () {
       final src =
           File('lib/features/request/request_screens.dart').readAsStringSync();
-      expect(src, contains('Change fare offer'));
+      expect(src, contains('Change budget ('));
       expect(src, contains("'proposedPrice': price"));
       expect(src, contains('waitingAgeLabel'));
       expect(src, contains('No one accepted your request — increase the amount'));

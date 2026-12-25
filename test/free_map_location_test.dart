@@ -43,7 +43,7 @@ void main() {
           .whereType<File>()
           .where((f) => f.path.endsWith('.dart'))
           .where((f) => f.readAsStringSync().contains('tile.openstreetmap.org'))
-          .map((f) => f.path)
+          .map((f) => f.path.replaceAll(r'\', '/'))
           .toList();
       expect(hits, ['lib/core/location/free_map.dart']);
     });

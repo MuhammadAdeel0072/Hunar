@@ -211,6 +211,9 @@ class _WalletState extends State<WalletScreen> {
                                 .doc(registrationFeeLedgerId(uid))
                                 .snapshots(),
                             builder: (_, ls) {
+                              if (!registrationFeeEnabled(ss.data?.data())) {
+                                return const SizedBox.shrink();
+                              }
                               final worker = ws.data?.data() ?? {};
                               final fee = feeStatusInfo(worker);
                               final feePaisa =
@@ -265,7 +268,7 @@ class _WalletState extends State<WalletScreen> {
                             fontSize: 16, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     const Text(
-                        'Top up here. Admin approves the top-up, then you can pay the registration fee through wallet yourself.',
+                        'Top up here. Admin checks the transfer, then adds it to your balance.',
                         style: TextStyle(
                             color: AppColors.textSecondary, height: 1.35)),
                     const SizedBox(height: 16),

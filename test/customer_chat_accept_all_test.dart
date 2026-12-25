@@ -125,9 +125,11 @@ void main() {
 
     test('accept does not tx.get the not-yet-existing booking', () {
       final src =
-          File('lib/features/journey/journey_screens.dart').readAsStringSync();
-      expect(src, isNot(contains('(await tx.get(bookingRef))')));
-      expect(src, contains('acceptOfferBlockReason'));
+          File('lib/core/data/booking_repository.dart').readAsStringSync();
+      final select = src.substring(
+          src.indexOf('Future<String> select('), src.indexOf('Moves a booking'));
+      expect(select, isNot(contains('tx.get(_booking(')));
+      expect(select, contains('acceptOfferBlockReason'));
       expect(src, isNot(contains('may have expired or already been decided')));
     });
 

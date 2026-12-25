@@ -183,22 +183,51 @@ void main() {
     test('ADMIN_BUILD defaults true (owner: Admin on Pages/APK)', () {
       expect(kAdminBuild, isTrue);
     });
-    test('workflows pin Flutter, gate, and pass ADMIN_BUILD=true', () {
-      for (final f in [
-        '.github/workflows/ci.yml',
-        '.github/workflows/pages.yml',
-        '.github/workflows/build-apk.yml',
-      ]) {
-        final y = src(f);
-        expect(y, contains('3.50.1'), reason: f);
-        expect(y, contains('flutter analyze'), reason: f);
-        expect(y, contains('flutter test'), reason: f);
+    // Workflow text without comments, so a comment cannot satisfy a check.
+    String workflow(String name) => src('.github/workflows/$name')
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .where((l) => !l.trimLeft().startsWith('#'))
+        .join('\n');
+
+    test('CI runs on pull requests and can gate other workflows', () {
+      final ci = workflow('ci.yml');
+      expect(ci, contains('\n  pull_request:'));
+      expect(ci, contains('\n  workflow_call:'));
+      expect(ci, contains('- run: flutter analyze --no-fatal-infos'));
+      expect(ci, contains('- run: flutter test\n'));
+      expect(ci, contains('working-directory: rules-tests'));
+      expect(ci, isNot(contains('continue-on-error')));
+    });
+    test('publishing workflows build only after the CI checks pass', () {
+      for (final f in ['pages.yml', 'build-apk.yml']) {
+        final y = workflow(f);
+        expect(
+            y, contains('  checks:\n    uses: ./.github/workflows/ci.yml\n'),
+            reason: f);
+        expect(y, contains('  build:\n    needs: checks\n'), reason: f);
+        expect(y, contains('ADMIN_BUILD=true'), reason: f);
+        expect(y, isNot(contains('continue-on-error')), reason: f);
+        expect(y, isNot(contains('always()')), reason: f);
       }
-      expect(src('.github/workflows/pages.yml'), contains('ADMIN_BUILD=true'));
-      expect(src('.github/workflows/build-apk.yml'),
-          contains('ADMIN_BUILD=true'));
-      expect(src('.github/workflows/build-apk.yml'),
-          contains('HUNAR_REQUIRE_RELEASE_SIGNING'));
+      expect(workflow('pages.yml'), contains('  deploy:\n    needs: build\n'));
+    });
+    test('every workflow uses the pinned Flutter version', () {
+      for (final f in ['ci.yml', 'pages.yml', 'build-apk.yml']) {
+        final y = workflow(f);
+        expect('subosito/flutter-action@'.allMatches(y).length,
+            'flutter-version: 3.50.1'.allMatches(y).length,
+            reason: f);
+        expect(y, contains('flutter-version: 3.50.1'), reason: f);
+      }
+    });
+    test('APK build is manual and publishes only a release-signed APK', () {
+      final apk = workflow('build-apk.yml');
+      expect(apk, contains('\non:\n  workflow_dispatch:\npermissions:'));
+      expect(
+          apk,
+          contains('- name: Publish release\n'
+              "        if: env.HUNAR_REQUIRE_RELEASE_SIGNING == 'true'\n"));
     });
     test('firebase config targets hunar-near-me-2026', () {
       expect(src('.firebaserc'), contains('hunar-near-me-2026'));

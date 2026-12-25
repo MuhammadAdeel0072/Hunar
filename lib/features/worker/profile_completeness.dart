@@ -142,6 +142,8 @@ List<String> missingProfileFields({
   required double? radiusKm,
   required int? baseFee,
   required List<Map<String, dynamic>> services,
+  bool hasBasePoint = true,
+  List<String> tradesToApplyFor = const [],
 }) {
   final missing = <String>[];
   if (!isValidContactPhone(contactPhone)) {
@@ -154,8 +156,14 @@ List<String> missingProfileFields({
   if (categories.where((c) => c.trim().isNotEmpty).isEmpty) {
     missing.add('At least one category');
   }
+  for (final trade in tradesToApplyFor) {
+    missing.add('References for $trade');
+  }
   if (areaLabel.trim().isEmpty) {
     missing.add('Base area');
+  }
+  if (!hasBasePoint) {
+    missing.add('Base location on the map');
   }
   if (bio.trim().length < minBioLength) {
     missing.add('About your work description in Worker Profile '
@@ -233,5 +241,6 @@ List<String> missingWorkerFieldsFromDocs(
         .whereType<Map>()
         .map((s) => s.map((k, v) => MapEntry('$k', v)))
         .toList(),
+    hasBasePoint: worker['base'] != null,
   );
 }

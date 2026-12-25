@@ -88,27 +88,12 @@ void main() {
     });
   });
 
-  group('atomic one winner (FR-BID-008/009)', () {
-    test('exactly one accepted, others not_selected', () {
-      final plan = winnerSelectionPlan(offers: [
-        (id: 'a', data: {'status': 'pending'}),
-        (id: 'b', data: {'status': 'countered'}),
-        (id: 'c', data: {'status': 'withdrawn'}),
-      ], winnerOfferId: 'b');
-      expect(plan, {'a': 'not_selected', 'b': 'accepted'});
-    });
-    test('withdrawn/unknown winner rejected', () {
-      expect(() => winnerSelectionPlan(offers: [(id: 'a', data: {'status': 'withdrawn'})], winnerOfferId: 'a'), throwsStateError);
-      expect(() => winnerSelectionPlan(offers: const [], winnerOfferId: 'x'), throwsStateError);
-    });
-  });
-
   group('source and rules guards', () {
     final rules = File('firestore.rules').readAsStringSync();
     test('rules enforce extension, deterministic bid/booking, expiry', () {
       expect(rules, contains("duration.value(24, 'h')"));
       expect(rules, contains("id == request.resource.data.requestId + '_' + request.auth.uid"));
-      expect(rules, contains("id == 'booking_' + request.resource.data.requestId"));
+      expect(rules, contains('id == bookingIdFor(request.resource.data.requestId'));
       expect(rules, contains("'not_selected'"));
       expect(rules, contains('counterAccepted'));
     });
@@ -116,9 +101,9 @@ void main() {
       final reqSrc = File('lib/features/request/request_screens.dart').readAsStringSync();
       expect(reqSrc, isNot(contains('a demo request is running')));
       expect(reqSrc, contains('bidDurationPresets'));
-      final journey = File('lib/features/journey/journey_screens.dart').readAsStringSync();
-      expect(journey, contains('runTransaction'));
-      expect(journey, contains('agreedBidPrice'));
+      final bookings = File('lib/core/data/booking_repository.dart').readAsStringSync();
+      expect(bookings, contains('runTransaction'));
+      expect(bookings, contains('agreedBidPrice'));
       final workerSrc = File('lib/features/worker/worker_screens.dart').readAsStringSync();
       expect(workerSrc, contains('MyBidsScreen'));
       expect(workerSrc, contains('offerDocId'));

@@ -144,7 +144,19 @@ Future<void> deleteMyAccount({required String password}) async {
     await t.reference.delete();
   }
   await db.collection('presence').doc(uid).delete().catchError((_) {});
-  if (worker != null) await workerRef.delete();
+  if (worker != null) {
+    for (final d in ['location', 'requests', 'identity']) {
+      await workerRef.collection('private').doc(d).delete();
+    }
+    final trades = await db
+        .collection('tradeApplications')
+        .where('workerId', isEqualTo: uid)
+        .get();
+    for (final t in trades.docs) {
+      await t.reference.delete();
+    }
+    await workerRef.delete();
+  }
   if (profile != null) await userRef.delete();
 
   // 5. On-device data.

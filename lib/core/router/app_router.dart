@@ -300,6 +300,9 @@ List<RouteBase> _baseRoutes() => [
               targeted: s.uri.queryParameters['targeted'] == '1')),
       GoRoute(path: '/request/price', builder: (_, __) => const PriceScreen()),
       GoRoute(
+          path: '/request/review',
+          builder: (_, __) => const ReviewRequestScreen()),
+      GoRoute(
           path: '/request/waiting/:id',
           builder: (_, s) => WaitingScreen(requestId: s.pathParameters['id']!)),
       GoRoute(

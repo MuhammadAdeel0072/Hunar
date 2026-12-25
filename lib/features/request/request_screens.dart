@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/data/bidding_logic.dart';
+import '../../core/data/booking_repository.dart';
 import '../../core/data/journey_logic.dart';
 import '../../core/data/notifications.dart';
 import '../../core/data/providers.dart';
-import '../../core/data/request_options.dart';
+import '../../core/data/request_details.dart';
 import '../../core/data/request_age.dart';
 import 'dart:async';
 import '../../core/models/models.dart';
@@ -18,6 +19,10 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
 import '../home/home_screens.dart' show CustomerNav;
 import '../../core/widgets/pull_to_refresh.dart';
+import 'request_recovery.dart';
+import 'schedule_editor.dart';
+
+export 'request_form_screens.dart';
 
 class RequestRepository {
   /// Approved + available workers this request should be shown to.
@@ -28,14 +33,23 @@ class RequestRepository {
   Future<List<String>> eligibleWorkerIds(
       RequestDraft d, String customerId) async {
     try {
-      final snap = await FirebaseFirestore.instance
+      final available = FirebaseFirestore.instance
           .collection('workers')
           .where('status', isEqualTo: 'approved')
-          .limit(200)
-          .get()
-          .timeout(const Duration(seconds: 8));
+          .where('available', isEqualTo: true)
+          .limit(200);
+      // Approved for the trade, and profiles from before separate trade
+      // approval, whose main trade counts (decision D2).
+      final found = await Future.wait([
+        available.where('approvedTrades', arrayContains: d.category).get(),
+        available.where('mainTrade', isEqualTo: d.category).get(),
+      ]).timeout(const Duration(seconds: 8));
+      final docs = {
+        for (final snap in found)
+          for (final doc in snap.docs) doc.id: doc
+      };
       return eligibleNotifiedWorkerIds(
-        workers: snap.docs.map((doc) {
+        workers: docs.values.map((doc) {
           final data = {...doc.data()};
           final base = data['base'];
           if (base is GeoPoint) {
@@ -62,7 +76,7 @@ class RequestRepository {
   /// returns the request id. Push (FCM) needs Cloud Functions/Blaze;
   /// the worker's live Requests list + notification centre are the
   /// Spark-plan channel (SRS 9.4, FR-NOT-01).
-  Future<String> create(RequestDraft d, int minGuide) async {
+  Future<String> create(RequestDraft d) async {
     final u = FirebaseAuth.instance.currentUser!;
     final notified = await eligibleWorkerIds(d, u.uid);
     // FR-BID-010/FR-CONFIG-001: admin presets, default 24h.
@@ -78,35 +92,67 @@ class RequestRepository {
       hours = defaultBidHours(sys.data()?['defaultBidDurationHours'], presets);
     } catch (_) {/* default 24h */}
     final now = DateTime.now();
-    final ref = await FirebaseFirestore.instance.collection('requests').add(
+    final ref = FirebaseFirestore.instance.collection('requests').doc();
+    final shared = sharedPlace(d.location!);
+    // The request and its private address are saved together or not
+    // at all; professionals can read only the first one.
+    final batch = FirebaseFirestore.instance.batch();
+    batch.set(
+      ref,
       {
         ...requestDocShape(
           customerId: u.uid,
           category: d.category,
           subService: d.subService,
           description: d.description,
-          location: d.location!.toMap(),
-          geo: GeoPoint(d.location!.lat, d.location!.lng),
+          location: shared['location'] as Object,
+          geo: shared['geo'] as Object,
           proposedPrice: d.price,
           notifiedWorkerIds: notified,
           targetWorkerId: d.targetWorkerId,
-          scheduledAt: d.scheduledAt,
           expiresAt: Timestamp.fromDate(bidDeadline(now, hours)),
           createdAt: FieldValue.serverTimestamp(),
         ),
+        ...scheduleFields(d.scheduledAt, d.windowHours),
         'bidDurationHours': hours,
         'extensionUsed': false,
         'publishedAt': FieldValue.serverTimestamp()
       },
     );
+    batch.set(ref.collection('private').doc('location'),
+        privatePlace(d.location!, FieldValue.serverTimestamp()));
+    await batch.commit();
     await sendNotifications(
       notified,
       type: 'new_request',
       title: 'New ${d.category} request near you',
-      body: '${d.description} • ${pkr(d.price)}',
+      body: '${d.description} • ${budgetLabel({'proposedPrice': d.price})}',
       requestId: ref.id,
     );
     return ref.id;
+  }
+
+  /// Professionals who match a stored request now, used when it is
+  /// reopened.
+  Future<List<String>> matchesFor(
+      String requestId, Map<String, dynamic> request) async {
+    Object? geo = request['geo'];
+    try {
+      final place = await FirebaseFirestore.instance
+          .doc('requests/$requestId/private/location')
+          .get();
+      geo = place.data()?['geo'] ?? geo;
+    } catch (_) {/* the rounded point still finds everyone in range */}
+    return eligibleWorkerIds(
+      RequestDraft(
+        category: request['category'] as String? ?? '',
+        targetWorkerId: request['targetWorkerId'] as String?,
+        location: geo is GeoPoint
+            ? LocationPoint(lat: geo.latitude, lng: geo.longitude)
+            : null,
+      ),
+      FirebaseAuth.instance.currentUser?.uid ?? '',
+    );
   }
 
   /// While the customer waits, add workers who became available
@@ -127,16 +173,11 @@ class RequestRepository {
       final existing = ((r['notifiedWorkerIds'] as List?) ?? const [])
           .map((e) => '$e')
           .toList();
-      final geo = r['geo'];
-      final draft = RequestDraft(
-        category: r['category'] as String? ?? '',
-        targetWorkerId: r['targetWorkerId'] as String?,
-        location: geo is GeoPoint
-            ? LocationPoint(lat: geo.latitude, lng: geo.longitude)
-            : null,
-      );
-      final eligible = await eligibleWorkerIds(draft, u.uid);
-      final added = eligible.where((id) => !existing.contains(id)).toList();
+      final eligible = await matchesFor(requestId, r);
+      final declined = (r['declinedWorkerIds'] as List?) ?? const [];
+      final added = eligible
+          .where((id) => !existing.contains(id) && !declined.contains(id))
+          .toList();
       if (added.isEmpty) return;
       final merged = [...existing, ...added].take(50).toList();
       await ref.update({
@@ -146,327 +187,14 @@ class RequestRepository {
       await sendNotifications(
         added,
         type: 'new_request',
-        title: 'New ${draft.category} request near you',
-        body:
-            '${r['description'] ?? ''} • ${pkr((r['proposedPrice'] as num?) ?? 0)}',
+        title: 'New ${r['category'] ?? ''} request near you',
+        body: '${r['description'] ?? ''} • ${budgetLabel(r)}',
         requestId: requestId,
       );
     } catch (e) {
       logLoadError('refresh notified workers', e);
     }
   }
-}
-
-Widget _top(BuildContext c, int step, String label, {double inset = 16}) =>
-    Padding(
-      padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Step $step of 5 • $label',
-            style:
-                const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-        const SizedBox(height: 6),
-        StepBar(current: step, total: 5),
-      ]),
-    );
-
-/// SCR-042 Create request: category and details
-class CreateRequestScreen extends ConsumerStatefulWidget {
-  const CreateRequestScreen({super.key, this.targeted = false});
-
-  /// True only when entered from a specific worker's profile/map
-  /// card. A generic entry clears any stale targeted worker left
-  /// in the draft by an abandoned targeted flow.
-  final bool targeted;
-  @override
-  ConsumerState<CreateRequestScreen> createState() => _CreateState();
-}
-
-class _CreateState extends ConsumerState<CreateRequestScreen> {
-  final _desc = TextEditingController();
-  String _sub = '';
-  DateTime? _when;
-  @override
-  void initState() {
-    super.initState();
-    if (!widget.targeted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final draft = ref.read(requestDraftProvider);
-        if (draft.isTargeted) {
-          ref.read(requestDraftProvider.notifier).state = draft.clearedTarget();
-        }
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final rawCat = ref.watch(selectedCategoryProvider);
-    final cat = rawCat == 'All' ? 'Electrician' : rawCat;
-    // Options belong to the chosen trade (Cook != Painter); a pick
-    // from a previous category never carries over.
-    final liveOptions = ref.watch(categorySubOptionsProvider).valueOrNull;
-    final key = cat.trim().toLowerCase();
-    final subs = liveOptions == null
-        ? requestOptionsForCategory(cat)
-        : resolveRequestOptions(cat, liveOptions[key],
-            hasStoredField: liveOptions[key] != null);
-    final sub = effectiveRequestOptionFrom(subs, _sub);
-    final loc = ref.watch(selectedLocationProvider);
-    return Scaffold(
-      appBar: AppBar(
-          leading: const AppBackButton(fallback: '/requests'),
-          title: const Text('New request',
-              style: TextStyle(fontWeight: FontWeight.w700))),
-      body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-        _top(context, 1, 'Details'),
-        Padding(
-            padding: const EdgeInsets.all(16),
-            child: Card(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: const BorderSide(color: AppColors.border)),
-                child: ListTile(
-                    title: Text(cat,
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: const Text(
-                        'Negotiable price • guide Rs. 300 to Rs. 800'),
-                    trailing: const Text('Change',
-                        style: TextStyle(
-                            fontSize: 14,
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w700)),
-                    onTap: () => context.push('/categories')))),
-        const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Text('What do you need?',
-                style: TextStyle(fontWeight: FontWeight.w700))),
-        Padding(
-            padding: const EdgeInsets.all(16),
-            child: DropdownButtonFormField<String>(
-              // One field; tapping opens the full option list for
-              // the chosen trade. Keyed by category so changing
-              // trade resets to that trade's first option.
-              key: ValueKey('what-do-you-need-$cat-${subs.join('|')}'),
-              initialValue: sub,
-              isExpanded: true,
-              icon: const Icon(Icons.keyboard_arrow_down,
-                  color: AppColors.primary),
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: Colors.white,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.border)),
-                enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.border)),
-                focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide:
-                        const BorderSide(color: AppColors.primary, width: 1.5)),
-              ),
-              items: [
-                for (final s in subs)
-                  DropdownMenuItem(value: s, child: Text(s)),
-              ],
-              onChanged: (v) {
-                if (v != null) setState(() => _sub = v);
-              },
-            )),
-        const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Text('Describe the problem',
-                style: TextStyle(fontWeight: FontWeight.w700))),
-        Padding(
-            padding: const EdgeInsets.all(16),
-            child: TextField(
-                controller: _desc,
-                maxLines: 4,
-                maxLength: 500,
-                decoration: const InputDecoration(
-                    hintText: 'Mention brand, size and when it started'))),
-        ListTile(
-          leading: const Icon(Icons.place_outlined, color: AppColors.primary),
-          title: Text(
-              loc?.address.isNotEmpty == true
-                  ? loc!.address
-                  : 'Choose job location',
-              style: const TextStyle(fontWeight: FontWeight.w600)),
-          trailing: const Text('Change',
-              style: TextStyle(
-                  color: AppColors.primary, fontWeight: FontWeight.w600)),
-          onTap: () => context.push(
-              '/location-picker?returnTo=${Uri.encodeComponent(widget.targeted ? '/request/new?targeted=1' : '/request/new')}'),
-        ),
-        ListTile(
-          leading:
-              const Icon(Icons.schedule_outlined, color: AppColors.primary),
-          title: Text(
-              _when == null
-                  ? 'When do you need it? (optional)'
-                  : 'Scheduled: ${_when!.day}/${_when!.month}/${_when!.year} ${_when!.hour}:${_when!.minute.toString().padLeft(2, '0')}',
-              style: const TextStyle(fontWeight: FontWeight.w600)),
-          trailing: const Text('Choose',
-              style: TextStyle(
-                  color: AppColors.primary, fontWeight: FontWeight.w600)),
-          onTap: () async {
-            final date = await showDatePicker(
-                context: context,
-                firstDate: DateTime.now(),
-                lastDate: DateTime.now().add(const Duration(days: 30)),
-                initialDate: DateTime.now());
-            if (date == null || !context.mounted) return;
-            final time = await showTimePicker(
-                context: context, initialTime: TimeOfDay.now());
-            if (time == null) return;
-            setState(() => _when = DateTime(
-                date.year, date.month, date.day, time.hour, time.minute));
-          },
-        ),
-      ]),
-      bottomNavigationBar: BottomBarButton(
-          child: PrimaryButton(
-              label: 'Continue',
-              trailing: Icons.arrow_forward,
-              onPressed: () {
-                if (loc == null || _desc.text.trim().length < 5) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content:
-                          Text('Add a location and describe the problem')));
-                  return;
-                }
-                ref.read(requestDraftProvider.notifier).state = ref
-                    .read(requestDraftProvider)
-                    .copyWith(
-                        category: cat,
-                        subService: sub,
-                        description: _desc.text.trim(),
-                        location: loc,
-                        scheduledAt: _when);
-                context.push('/request/price');
-              })),
-    );
-  }
-}
-
-/// SCR-046 Propose price
-class PriceScreen extends ConsumerStatefulWidget {
-  const PriceScreen({super.key});
-  @override
-  ConsumerState<PriceScreen> createState() => _PriceState();
-}
-
-class _PriceState extends ConsumerState<PriceScreen> {
-  int _price = 400;
-  final _priceCtrl = TextEditingController(text: '400');
-  final _priceForm = GlobalKey<FormState>();
-  bool _busy = false;
-  static const min = 300, max = 800;
-
-  @override
-  void dispose() {
-    _priceCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    if (!_priceForm.currentState!.validate()) return;
-    _price = PriceStepperField.parse(_priceCtrl.text) ?? _price;
-    setState(() => _busy = true);
-    try {
-      final draft = ref.read(requestDraftProvider).copyWith(price: _price);
-      final id = await RequestRepository().create(draft, min);
-      // Submitted: the draft (incl. any targeted worker) must not
-      // leak into the next request.
-      ref.read(requestDraftProvider.notifier).state = const RequestDraft();
-      if (mounted) context.go('/request/waiting/$id');
-    } catch (e) {
-      logLoadError('create request', e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'Request could not be published. Nothing was sent — check your connection and try again.')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-            leading: const AppBackButton(fallback: '/requests'),
-            title: const Text('New request',
-                style: TextStyle(fontWeight: FontWeight.w700))),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          _top(context, 4, 'Your price', inset: 0),
-          const SizedBox(height: 16),
-          const Center(
-              child: Text('What price do you offer?',
-                  style: TextStyle(fontWeight: FontWeight.w600))),
-          const SizedBox(height: 12),
-          Center(
-              child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(pkr(_price),
-                      style: const TextStyle(
-                          fontSize: 40,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primary)))),
-          const SizedBox(height: 16),
-          Form(
-              key: _priceForm,
-              child: PriceStepperField(
-                controller: _priceCtrl,
-                label: 'Enter your price manually (Rs.)',
-                onChanged: (value) {
-                  if (value != null && value > 0) {
-                    setState(() => _price = value);
-                  }
-                },
-              )),
-          const SizedBox(height: 24),
-          Card(
-              child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Price guide for this service',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 14),
-                        LinearProgressIndicator(
-                            value: ((_price - min) / (max - min))
-                                .clamp(0, 1)
-                                .toDouble(),
-                            minHeight: 8,
-                            borderRadius: BorderRadius.circular(4),
-                            color: AppColors.primary,
-                            backgroundColor: AppColors.tint),
-                        const SizedBox(height: 6),
-                        Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [Text(pkr(min)), Text(pkr(max))]),
-                      ]))),
-          if (_price < min)
-            const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Text(
-                    'This is below the usual minimum. You may get fewer offers.',
-                    style: TextStyle(
-                        color: AppColors.warningText,
-                        fontWeight: FontWeight.w600))),
-          const SizedBox(height: 12),
-          const Text(
-              'Workers can accept your price or send a counter-offer. If no one accepts within 15 minutes, you can increase the amount.',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-        ]),
-        bottomNavigationBar: BottomBarButton(
-            child: PrimaryButton(
-                label: 'Send request', loading: _busy, onPressed: _submit)),
-      );
 }
 
 /// SCR-049 Request sent: waiting for offers (live counter from Firestore)
@@ -532,16 +260,16 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
   }
 
   Future<void> _editFare(BuildContext context, int current) async {
-    final ctrl = TextEditingController(text: '$current');
+    final ctrl = TextEditingController(text: current > 0 ? '$current' : '');
     final form = GlobalKey<FormState>();
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Change your fare offer'),
+        title: const Text('Change your budget'),
         content: Form(
             key: form,
-            child: PriceStepperField(
-                controller: ctrl, label: 'New fare offer (Rs.)')),
+            child:
+                PriceStepperField(controller: ctrl, label: 'New budget (Rs.)')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -552,7 +280,7 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                   Navigator.pop(context, true);
                 }
               },
-              child: const Text('Update price')),
+              child: const Text('Update budget')),
         ],
       ),
     );
@@ -569,10 +297,12 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
         'proposedPrice': price,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      await BookingRepository().notifyQuoting(widget.requestId,
+          'The customer changed the budget', 'New budget: ${pkr(price)}');
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Fare offer updated to ${pkr(price)}. '
-                'Professionals now see the new price.')));
+            content: Text('Budget updated to ${pkr(price)}. '
+                'Professionals now see it.')));
       }
     } catch (e) {
       logLoadError('edit fare', e);
@@ -580,6 +310,63 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text(
                 'Price could not be updated. Check your connection and try again.')));
+      }
+    }
+  }
+
+  /// A new time is a material change, so everyone who quoted is told
+  /// (FR-CUS-019).
+  Future<void> _editSchedule(Map<String, dynamic> m) async {
+    final start = (m['scheduledAt'] as Timestamp?)?.toDate();
+    final end = (m['scheduledUntil'] as Timestamp?)?.toDate();
+    var from = start;
+    var hours =
+        start == null || end == null ? 2 : end.difference(start).inHours;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('When do you need it?'),
+        scrollable: true,
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ScheduleEditor(
+              from: from,
+              hours: hours,
+              onChanged: (f, h) {
+                from = f;
+                hours = h;
+              }),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final late = scheduleError(from, DateTime.now());
+    if (late != null) return showAppMessage(context, late);
+    final fields = scheduleFields(from, hours);
+    if (scheduleLabel(fields) == scheduleLabel(m)) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('requests')
+          .doc(widget.requestId)
+          .update({...fields, 'updatedAt': FieldValue.serverTimestamp()});
+      await BookingRepository().notifyQuoting(
+          widget.requestId,
+          'The customer changed the time',
+          'New time: ${scheduleLabel(fields)}');
+      if (mounted) showAppMessage(context, 'Time updated.');
+    } catch (e) {
+      logLoadError('edit schedule', e);
+      if (mounted) {
+        showAppMessage(context,
+            'Time could not be saved. Check your connection and try again.');
       }
     }
   }
@@ -681,6 +468,24 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                       );
                     }
                     final m = snap.data!.data() ?? <String, dynamic>{};
+                    Future<void> cancelRequest() async {
+                      if (await cancelOwnRequest(context, widget.requestId)) {
+                        // Clear any draft target so it cannot leak into
+                        // the next request.
+                        ref.read(requestDraftProvider.notifier).state =
+                            const RequestDraft();
+                        if (context.mounted) context.go('/requests');
+                      }
+                    }
+
+                    if (!biddingOpen(m, DateTime.now()) &&
+                        m['status'] != 'open' &&
+                        m['status'] != 'offered') {
+                      return RequestStatusView(
+                          requestId: widget.requestId,
+                          request: m,
+                          onCancelRequest: cancelRequest);
+                    }
                     final offers = ((m['offerCount'] as num?) ?? 0).toInt();
                     final notified =
                         ((m['notifiedCount'] as num?) ?? 0).toInt();
@@ -759,8 +564,8 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                                       style: const TextStyle(
                                           fontWeight: FontWeight.w700)),
                                   subtitle: Text(
-                                      '${pkr(m['proposedPrice'] ?? 0)} • ${m['description'] ?? ''}',
-                                      maxLines: 1,
+                                      '${budgetLabel(m)} • ${scheduleLabel(m)}\n${m['description'] ?? ''}',
+                                      maxLines: 3,
                                       overflow: TextOverflow.ellipsis),
                                   trailing: StatusBadge(
                                       label:
@@ -819,13 +624,19 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                           ],
                           if (biddingOpen(m, DateTime.now())) ...[
                             OutlineButtonX(
-                                label: 'Change fare offer '
-                                    '(${pkr(m['proposedPrice'] ?? 0)})',
+                                label: m['proposedPrice'] == null
+                                    ? 'Add a budget'
+                                    : 'Change budget (${budgetLabel(m)})',
                                 icon: Icons.payments_outlined,
                                 onPressed: () => _editFare(
                                     context,
                                     ((m['proposedPrice'] as num?) ?? 0)
                                         .toInt())),
+                            const SizedBox(height: 10),
+                            OutlineButtonX(
+                                label: 'Change time',
+                                icon: Icons.schedule_outlined,
+                                onPressed: () => _editSchedule(m)),
                             const SizedBox(height: 10),
                             OutlineButtonX(
                                 label: 'Edit description',
@@ -839,7 +650,7 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                                       content: TextField(
                                           controller: ctrl,
                                           maxLines: 4,
-                                          maxLength: 500),
+                                          maxLength: 3000),
                                       actions: [
                                         TextButton(
                                             onPressed: () =>
@@ -863,6 +674,11 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                                         'updatedAt':
                                             FieldValue.serverTimestamp(),
                                       });
+                                      await BookingRepository().notifyQuoting(
+                                          widget.requestId,
+                                          'The customer changed the request',
+                                          'Read the new description before you '
+                                              'confirm your price.');
                                     } catch (e) {
                                       logLoadError('edit request', e);
                                       if (context.mounted) {
@@ -915,80 +731,8 @@ class _WaitingState extends ConsumerState<WaitingScreen> {
                           TextButton(
                               style: TextButton.styleFrom(
                                   foregroundColor: AppColors.dangerText),
-                              child: const Text('Cancel request'),
-                              onPressed: () async {
-                                if (!await confirmAction(context,
-                                    title: 'Cancel this request?',
-                                    message: 'Professionals will no longer '
-                                        'see it and current offers will close.',
-                                    cancelLabel: 'Keep request',
-                                    confirmLabel: 'Cancel request',
-                                    destructive: true)) {
-                                  return;
-                                }
-                                {
-                                  try {
-                                    final db = FirebaseFirestore.instance;
-                                    final offers = await db
-                                        .collection('offers')
-                                        .where('requestId',
-                                            isEqualTo: widget.requestId)
-                                        .limit(400)
-                                        .get();
-                                    final batch = db.batch();
-                                    batch.update(
-                                        db
-                                            .collection('requests')
-                                            .doc(widget.requestId),
-                                        {'status': 'cancelled'});
-                                    for (final o in offers.docs) {
-                                      if (bidActive(o.data())) {
-                                        batch.update(o.reference,
-                                            {'status': 'cancelled'});
-                                      }
-                                    }
-                                    final activeWorkers = offers.docs
-                                        .where((o) => bidActive(o.data()))
-                                        .map((o) =>
-                                            '${o.data()['workerId'] ?? ''}')
-                                        .where((id) => id.isNotEmpty)
-                                        .toList();
-                                    await batch.commit();
-                                    for (final wid in activeWorkers) {
-                                      await sendNotification(
-                                        userId: wid,
-                                        type: 'offer_declined',
-                                        title: 'Request cancelled by customer',
-                                        body: 'The customer cancelled this request.',
-                                        requestId: widget.requestId,
-                                        dedupeEvent: 'request_cancelled',
-                                      );
-                                    }
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(const SnackBar(
-                                              content:
-                                                  Text('Request cancelled.')));
-                                    }
-                                    // Cancelled: clear any draft
-                                    // target so it cannot leak into
-                                    // the next generic request.
-                                    ref
-                                        .read(requestDraftProvider.notifier)
-                                        .state = const RequestDraft();
-                                  } catch (e) {
-                                    logLoadError('cancel request', e);
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(const SnackBar(
-                                              content: Text(
-                                                  'Request could not be cancelled. Check your connection and try again.')));
-                                    }
-                                    return;
-                                  }
-                                }
-                                if (context.mounted) context.go('/home');
-                              }),
+                              onPressed: cancelRequest,
+                              child: const Text('Cancel request')),
                         ]);
                   },
                 ),
@@ -1004,6 +748,12 @@ class MyRequestsScreen extends StatefulWidget {
 }
 
 class _MyRequestsScreenState extends State<MyRequestsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    if (firebaseReady) BookingRepository().tidyAll();
+  }
+
   // "All" first: every request with its status chip, then the
   // existing Open / Offers / Booked / Done filters.
   static const _tabs = myRequestTabs;
@@ -1172,9 +922,6 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                   'Service request';
                               final description =
                                   request['description'] as String? ?? '';
-                              final price =
-                                  (request['proposedPrice'] as num?)?.toInt() ??
-                                      0;
                               final offers =
                                   (request['offerCount'] as num?)?.toInt() ?? 0;
                               final bookingId = request['bookingId'] as String?;
@@ -1193,7 +940,9 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                     StatusBadge(
                                         label: status,
                                         tone: switch (status) {
-                                          'Offers' => AppTone.warning,
+                                          'Offers' ||
+                                          'Action needed' =>
+                                            AppTone.warning,
                                           'Done' => AppTone.success,
                                           'Open' || 'Booked' => AppTone.info,
                                           _ => AppTone.neutral,
@@ -1211,7 +960,7 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                       ],
                                       const SizedBox(height: AppSpace.sm),
                                       Text.rich(TextSpan(
-                                          text: pkr(price),
+                                          text: budgetLabel(request),
                                           style: const TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w700,
@@ -1225,9 +974,12 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                     ],
                                   ),
                                   onTap: () {
-                                    if (bookingId != null) {
+                                    if (bookingId != null &&
+                                        request['status'] != 'action_needed' &&
+                                        request['status'] != 'open') {
                                       context.push('/booking/$bookingId');
-                                    } else if (offers > 0) {
+                                    } else if (offers > 0 &&
+                                        request['status'] == 'open') {
                                       context.push('/request/${doc.id}/offers');
                                     } else {
                                       context

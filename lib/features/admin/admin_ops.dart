@@ -6,9 +6,12 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/widgets.dart';
+import '../../core/data/audit.dart';
+import '../../core/data/server_operations.dart';
 import '../../core/data/journey_logic.dart' show notificationDocShape;
 import 'admin_core.dart';
 import '../../core/widgets/pull_to_refresh.dart';
+import '../../core/data/request_details.dart';
 
 /// Operations admin modules (v5.1.2): requests, bookings, locations,
 /// announcements, review moderation, reports, reported chats, admin
@@ -167,7 +170,7 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
     final status = adminStr(m, 'status', 'open');
     return Card(
       child: ListTile(
-        title: Text('$category • ${pkr(adminNum(m, 'proposedPrice'))}',
+        title: Text('$category • ${budgetLabel(m)}',
             style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text([
           adminStr(m, 'description'),
@@ -180,7 +183,8 @@ class _AdminRequestsState extends State<AdminRequestsScreen> {
         onTap: () => _detailSheet(context, category, [
           ('Status', status),
           ('Description', adminStr(m, 'description')),
-          ('Proposed price', pkr(adminNum(m, 'proposedPrice'))),
+          ('Budget', budgetLabel(m)),
+          ('When', scheduleLabel(m)),
           ('Area', _area(m)),
           ('Offers', '${adminNum(m, 'offerCount').toInt()}'),
           ('Customer ID', adminStr(m, 'customerId')),
@@ -279,6 +283,8 @@ Widget adminBookingCard({
   required VoidCallback onDetails,
   VoidCallback? onForceComplete,
   VoidCallback? onCancel,
+  // Shows Force complete switched off, with this explanation.
+  String? forceCompleteNote,
 }) {
   final category = adminStr(booking, 'category', 'Booking');
   final date = fmtAdminDate(booking['createdAt']);
@@ -294,7 +300,8 @@ Widget adminBookingCard({
         padding: EdgeInsets.fromLTRB(10, 6, last ? 0 : 10, 6),
         textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
       );
-  final hasExtraActions = onForceComplete != null || onCancel != null;
+  final hasExtraActions =
+      onForceComplete != null || onCancel != null || forceCompleteNote != null;
   return Card(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
@@ -349,7 +356,7 @@ Widget adminBookingCard({
           SizedBox(
               width: double.infinity,
               child: Wrap(alignment: WrapAlignment.end, children: [
-                if (onForceComplete != null)
+                if (onForceComplete != null || forceCompleteNote != null)
                   TextButton(
                       style: actionStyle(last: onCancel == null),
                       onPressed: onForceComplete,
@@ -360,6 +367,11 @@ Widget adminBookingCard({
                       onPressed: onCancel,
                       child: const Text('Cancel')),
               ])),
+          if (forceCompleteNote != null)
+            Text(forceCompleteNote,
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                    fontSize: 12, color: AppColors.textSecondary)),
         ],
       ]),
     ),
@@ -417,6 +429,7 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
         _statusOverride['${m['id']}'] ?? adminStr(m, 'status', 'booked');
     final active =
         status == 'booked' || status == 'on_the_way' || status == 'in_progress';
+    final serverReady = criticalBackend == CriticalBackend.functions;
     return adminBookingCard(
       booking: m,
       status: status,
@@ -430,8 +443,14 @@ class _AdminBookingsState extends State<AdminBookingsScreen> {
         ('Created', fmtAdminDate(m['createdAt'])),
         ('Booking ID', '${m['id']}'),
       ]),
-      onForceComplete: active ? () => _action(m, 'forceComplete') : null,
-      onCancel: active ? () => _action(m, 'cancel') : null,
+      onForceComplete:
+          active && serverReady ? () => _action(m, 'forceComplete') : null,
+      forceCompleteNote:
+          active && !serverReady ? forceCompleteUnavailable : null,
+      // Before acceptance nothing is reserved, so cancelling is safe.
+      onCancel: active || status == 'awaiting_acceptance'
+          ? () => _action(m, 'cancel')
+          : null,
     );
   }
 
@@ -579,10 +598,9 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
     }
     if (!await ensureStepUp(context) || !mounted) return;
     try {
-      await FirebaseFirestore.instance
-          .collection('settings')
-          .doc('popularAreas')
-          .set({
+      await auditedWrite(
+          FirebaseFirestore.instance.collection('settings').doc('popularAreas'),
+          {
         'areas': [
           for (final a in areas)
             {
@@ -593,8 +611,7 @@ class _AdminLocationsState extends State<AdminLocationsScreen> {
             }
         ],
         'updatedAt': FieldValue.serverTimestamp(),
-      });
-      await auditAdmin('popular_areas_change');
+      }, action: 'popular_areas_change');
       if (mounted) {
         adminSnack(context, 'Popular areas saved.');
       }
@@ -945,7 +962,7 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
         selfId: me,
       );
       final announcementRef = db.collection('announcements').doc();
-      await announcementRef.set({
+      await auditedWrite(announcementRef, {
         'segment': _segment,
         'segmentValue': null,
         'title': title,
@@ -953,7 +970,7 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
         'sentBy': me,
         'sentCount': recipients.length,
         'createdAt': FieldValue.serverTimestamp(),
-      });
+      }, action: 'announcement_send');
       saved = true;
       // Individual writes, NOT a batch (see announcementFanoutGroups):
       // a batch fan-out exceeds the rules access/expression budget
@@ -986,7 +1003,6 @@ class _AdminAnnouncementsState extends State<AdminAnnouncementsScreen> {
         throw firstError ??
             StateError('Announcement notifications were not delivered.');
       }
-      await auditAdmin('announcement_send');
       if (mounted) {
         adminSnack(
             context,

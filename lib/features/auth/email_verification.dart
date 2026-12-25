@@ -64,6 +64,10 @@ class Emails {
 /// email-already-in-use) are translated for the e-mail context.
 String mapEmailError(String? code, [String? message]) {
   switch (code) {
+    // An account with an authenticator can only finish in Admin login.
+    case 'second-factor-required':
+    case 'multi-factor-auth-required':
+      return 'This is an administrator account. Use Admin login.';
     case 'invalid-email':
     case 'missing-email':
       return 'This e-mail address is not valid. Check it and try again.';

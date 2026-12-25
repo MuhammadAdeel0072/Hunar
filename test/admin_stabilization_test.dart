@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hunar_near_me/features/admin/admin_core.dart';
 
 void main() {
-  group('no repeated password prompt', () {
+  group('admin session and password step-up', () {
     test('one login + claims allows actions', () {
       expect(
           adminSessionActionAllowed(
@@ -24,12 +24,21 @@ void main() {
               signedIn: false, role: 'superAdmin', expired: false),
           isFalse);
     });
-    test('step-up has no password dialog or reauthentication', () {
+    test('step-up asks again only after the freshness window', () {
+      final now = DateTime(2026, 12, 16, 12);
+      bool freshAfter(Duration age) =>
+          AdminSession.stepUpFreshAt(now, now.subtract(age));
+      expect(freshAfter(const Duration(minutes: 5)), isTrue);
+      expect(freshAfter(const Duration(minutes: 5, seconds: 1)), isFalse);
+      expect(AdminSession.stepUpFreshAt(now, null), isFalse);
+
       final core =
           File('lib/features/admin/admin_core.dart').readAsStringSync();
-      expect(core, isNot(contains('reauthenticateWithCredential')));
-      expect(core, isNot(contains('Confirm it is you')));
-      // Change-password is the only reauthentication left.
+      final skip = core.indexOf('if (AdminSession.stepUpFresh) return true;');
+      final ask = core.indexOf('reauthenticateWithCredential');
+      expect(skip, greaterThanOrEqualTo(0));
+      expect(ask, greaterThan(skip),
+          reason: 'a fresh proof must be checked before asking again');
       final auth =
           File('lib/features/admin/admin_auth_screens.dart').readAsStringSync();
       expect(auth, contains('reauthenticateWithCredential'));

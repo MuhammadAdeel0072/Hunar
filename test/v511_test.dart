@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hunar_near_me/core/data/bidding_logic.dart';
 import 'package:hunar_near_me/core/data/journey_logic.dart';
+import 'package:hunar_near_me/core/data/lifecycle.dart';
 import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/models/models.dart';
 import 'package:hunar_near_me/core/location/place_suggestions.dart';
@@ -52,23 +53,10 @@ void main() {
       (id: 'req1_worker3', data: {'status': 'declined', 'price': 450}),
     ];
 
-    test('winner selection: one accepted, other active bids closed', () {
-      final plan =
-          winnerSelectionPlan(offers: offers, winnerOfferId: 'req1_worker1');
-      expect(plan, {
-        'req1_worker1': 'accepted',
-        'req1_worker2': 'not_selected',
-      });
-      // Applying the plan leaves no active bid behind.
-      for (final o in offers) {
-        final status = plan[o.id] ?? o.data['status'];
-        expect(bidActive({'status': status}), isFalse, reason: o.id);
-      }
-      expect(
-          () => winnerSelectionPlan(
-              offers: offers, winnerOfferId: 'req1_worker3'),
-          throwsStateError,
-          reason: 'a declined bid can never become the winner');
+    test('a declined bid can never be selected', () {
+      const request = {'status': 'open'};
+      expect(offers.map((o) => quoteSelectable(o.data, request)),
+          [true, true, false]);
     });
 
     test('booking shape freezes the agreed price, one per request', () {
@@ -83,12 +71,21 @@ void main() {
         offerId: 'req1_worker2',
       );
       // A pending counter-offer never silently becomes the price:
-      // only an explicitly accepted counter does.
+      // only an explicitly accepted counter does, and accepting it also
+      // moves the professional's own price to the counter.
       expect(booking['agreedPrice'], 600);
+      expect(
+          agreedBidPrice({
+            'price': 550,
+            'counterPrice': 550,
+            'counterAccepted': true,
+            'status': 'pending',
+          }),
+          550);
       expect(
           agreedBidPrice(
               {'price': 600, 'counterPrice': 550, 'counterAccepted': true}),
-          550);
+          600);
       expect(booking['status'], 'awaiting_acceptance');
       expect(bookingDocId('req1'), 'booking_req1');
       expect(offerDocId('req1', 'worker1'), 'req1_worker1');

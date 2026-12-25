@@ -107,18 +107,13 @@ void main() {
     expect(rules, contains('!exists(/databases/\$(db)/documents/offers/\$(id))'));
   });
 
-  test('category case/spaces: cook matches Cook, spelling repaired', () {
+  test('category case/spaces: cook matches Cook', () {
     final worker = {
       'status': 'approved',
       'mainTrade': 'cook',
       'categories': ['cook'],
     };
     expect(workerOffersCategory(worker, 'Cook'), isTrue);
-    expect(workerCategorySpellingDiffers(worker, 'Cook'), isTrue);
-    expect(
-        workerCategorySpellingDiffers(
-            {'mainTrade': 'Cook', 'categories': ['Cook']}, 'Cook'),
-        isFalse);
     expect(
         offerEligibilityReason(
           worker: worker,

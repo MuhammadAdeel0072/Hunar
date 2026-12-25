@@ -22,7 +22,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         adminClaimsProvider.overrideWith((ref) async => {
-              'adminRole': 'superAdmin',
+              'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'},
               'adminModules': ['users', 'workers', 'payments'],
             }),
       ],
@@ -36,7 +36,7 @@ void main() {
     await tester.scrollUntilVisible(find.text('Adding another Admin'), 200,
         scrollable: find.byType(Scrollable).first);
     expect(find.text('Adding another Admin'), findsOneWidget);
-    expect(find.textContaining('assign-admin-claims.js', skipOffstage: false),
+    expect(find.textContaining('scripts/r1/admin_roles.mjs', skipOffstage: false),
         findsOneWidget);
     expect(find.textContaining('Something went wrong'), findsNothing);
     expect(find.text('New admin'), findsNothing);

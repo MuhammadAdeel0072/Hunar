@@ -24,8 +24,11 @@ bool canDecideDispute(String status, String outcome, String reason) =>
 bool reviewEligible(
         {required String status,
         required bool isCustomer,
-        required bool alreadyReviewed}) =>
-    isCustomer && status == 'completed' && !alreadyReviewed;
+        required bool alreadyReviewed,
+        bool disputeDecided = false}) =>
+    isCustomer &&
+    (status == 'completed' || (status == 'disputed' && disputeDecided)) &&
+    !alreadyReviewed;
 bool validReview(int rating, String text) =>
     rating >= 1 && rating <= 5 && text.trim().length <= 500;
 double averageRating(List<num> ratings) => ratings.isEmpty

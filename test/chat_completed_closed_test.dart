@@ -65,12 +65,17 @@ void main() {
     });
 
     test('rules deny sends for a completed booking', () {
-      final rules = File('firestore.rules').readAsStringSync();
+      final rules = File('firestore.rules')
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n');
       expect(rules, contains('function bookingChatOpen'));
       expect(rules,
           contains("in ['completed', 'disputed', 'cancelled', 'declined',"));
       // Winning offer must not resurrect the closed chat.
-      expect(rules, contains("!= parentChat().requestId"));
+      expect(
+          rules,
+          contains("in ['open', 'offered', 'awaiting_professional',\n"
+              "                           'action_needed']"));
     });
 
     test('client hides room/inbox/badge and booking Chat button', () {

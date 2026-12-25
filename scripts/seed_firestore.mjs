@@ -64,18 +64,19 @@ if (args.includes('--help') || args.includes('-h')) {
 // not seeded. pricingMode follows the admin demo rows (AC Repair and
 // Cleaning are fixed-price, the rest negotiable). baseFee is the typical
 // starting fee in PKR shown for that trade; workers set their own fee.
+// riskLevel (proposed, OD-24) decides which checks a professional needs.
+// Tutor is not offered: work with children needs checks we do not have.
 const categories = [
-  ['electrician', 'Electrician', 'assets/images/cat_electrician.png', 'negotiable', 500],
-  ['plumber', 'Plumber', 'assets/images/cat_plumber.png', 'negotiable', 600],
-  ['ac-repair', 'AC Repair', 'assets/images/cat_acrepair.png', 'fixed', 1000],
-  ['mechanic', 'Mechanic', 'assets/images/cat_mechanic.png', 'negotiable', 700],
-  ['painter', 'Painter', 'assets/images/cat_painter.png', 'negotiable', 800],
-  ['carpenter', 'Carpenter', 'assets/images/cat_carpenter.png', 'negotiable', 650],
-  ['cleaning', 'Cleaning', 'assets/images/cat_cleaning.png', 'fixed', 1500],
-  ['tutor', 'Tutor', 'assets/images/cat_tutor.png', 'negotiable', 1200],
-  ['tailor', 'Tailor', 'assets/images/cat_tailor.png', 'negotiable', 400],
-  ['cook', 'Cook', 'assets/images/cat_cook.png', 'negotiable', 2000],
-  ['gardener', 'Gardener', 'assets/images/cat_gardener.png', 'negotiable', 600],
+  ['electrician', 'Electrician', 'assets/images/cat_electrician.png', 'negotiable', 500, 'high'],
+  ['plumber', 'Plumber', 'assets/images/cat_plumber.png', 'negotiable', 600, 'medium'],
+  ['ac-repair', 'AC Repair', 'assets/images/cat_acrepair.png', 'fixed', 1000, 'high'],
+  ['mechanic', 'Mechanic', 'assets/images/cat_mechanic.png', 'negotiable', 700, 'medium'],
+  ['painter', 'Painter', 'assets/images/cat_painter.png', 'negotiable', 800, 'standard'],
+  ['carpenter', 'Carpenter', 'assets/images/cat_carpenter.png', 'negotiable', 650, 'medium'],
+  ['cleaning', 'Cleaning', 'assets/images/cat_cleaning.png', 'fixed', 1500, 'standard'],
+  ['tailor', 'Tailor', 'assets/images/cat_tailor.png', 'negotiable', 400, 'standard'],
+  ['cook', 'Cook', 'assets/images/cat_cook.png', 'negotiable', 2000, 'standard'],
+  ['gardener', 'Gardener', 'assets/images/cat_gardener.png', 'negotiable', 600, 'standard'],
 ];
 
 // Popular-area shortcuts the location UI offers (suggestion dropdown /
@@ -94,13 +95,14 @@ const now = new Date().toISOString();
 // forceable: --force may overwrite it. Everything else is always
 // create-if-missing so live admin values are never clobbered.
 const documents = [
-  ...categories.map(([slug, name, icon, pricingMode, baseFee], i) => ({
+  ...categories.map(([slug, name, icon, pricingMode, baseFee, riskLevel], i) => ({
     path: `categories/${slug}`,
     forceable: true,
     data: {
       name,
       active: true,
       pricingMode,
+      riskLevel,
       sortOrder: i + 1,
       icon,
       baseFee,
@@ -128,6 +130,8 @@ const documents = [
     path: 'settings/fees',
     forceable: false,
     data: {
+      // Off during the pilot; Admin > Fee settings switches it on.
+      registrationFeeEnabled: false,
       registrationFee: 500,
       easypaisaNumber: '',
       jazzcashNumber: '',

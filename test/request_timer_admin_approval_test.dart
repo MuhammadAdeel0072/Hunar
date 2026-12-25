@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hunar_near_me/core/data/bidding_logic.dart';
 import 'package:hunar_near_me/core/data/request_age.dart';
 
 void main() {
@@ -17,12 +18,27 @@ void main() {
       expect(
           waitingAgeLabel(t0, t0.add(const Duration(hours: 23))), 'No one accepted this request');
     });
-    test('customer request screens show no countdown', () {
+    test('bidding deadline label counts down to Expired', () {
+      expect(bidTimeRemaining(null, t0), '');
+      expect(
+          bidTimeRemaining(
+              t0.add(const Duration(days: 1, hours: 2)), t0),
+          '1d 2h left');
+      expect(
+          bidTimeRemaining(
+              t0.add(const Duration(hours: 3, minutes: 5)), t0),
+          '3h 5m left');
+      expect(bidTimeRemaining(t0.add(const Duration(minutes: 9)), t0),
+          '9m left');
+      expect(bidTimeRemaining(t0.subtract(const Duration(seconds: 1)), t0),
+          'Expired');
+    });
+    test('customer screen shows deadline, extension and waiting age', () {
       final src =
           File('lib/features/request/request_screens.dart').readAsStringSync();
-      expect(src, isNot(contains('bidTimeRemaining')));
-      expect(src, isNot(contains('Extend bidding')));
-      expect(src, isNot(contains('h left')));
+      expect(src, contains('bidTimeRemaining('));
+      expect(src, contains('Extend bidding by 24 hours'));
+      expect(src, contains('canExtendRequest('));
       expect(src, contains('waitingAgeLabel'));
       expect(
           src, contains('No one accepted your request — increase the amount'));

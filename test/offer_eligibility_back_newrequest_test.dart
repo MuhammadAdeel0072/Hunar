@@ -82,7 +82,8 @@ void main() {
     final src = File('lib/features/admin/admin_wallet.dart').readAsStringSync();
     final tx = src.indexOf('runTransaction');
     final firstWrite = src.indexOf('tx.update(ref', tx);
-    final walletRead = src.indexOf("tx.get(db.collection('wallets')", tx);
+    final walletRead = src.indexOf('tx.get(walletRef)', tx);
+    expect(src.indexOf('tx.get(ledgerRef)', tx), inExclusiveRange(tx, firstWrite));
     expect(walletRead, greaterThan(tx));
     expect(walletRead, lessThan(firstWrite),
         reason: 'Firestore transactions require reads before writes');

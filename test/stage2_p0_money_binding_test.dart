@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hunar_near_me/core/data/bidding_logic.dart';
 import 'package:hunar_near_me/core/data/journey_logic.dart'
     show bookingDocShape;
+import 'package:hunar_near_me/core/data/registration_fee.dart';
 import 'package:hunar_near_me/core/data/wallet_logic.dart';
 
 /// Stage 2 P0 regression tests: commission formula, wallet/ledger
@@ -14,6 +15,8 @@ void main() {
   final rules = File('firestore.rules').readAsStringSync();
   final journey =
       File('lib/features/journey/journey_screens.dart').readAsStringSync();
+  final bookings =
+      File('lib/core/data/booking_repository.dart').readAsStringSync();
   final worker =
       File('lib/features/worker/worker_screens.dart').readAsStringSync();
   final adminCore =
@@ -115,7 +118,7 @@ void main() {
       expect(rules, contains('function settingsBps()'));
       expect(rules, contains('commissionBps == settingsBps()'));
       expect(rules, contains('100 * paisa - 50 <= price * bps'));
-      expect(journey, contains("collection('settings').doc('system')"));
+      expect(bookings, contains("collection('settings').doc('system')"));
     });
   });
 
@@ -124,7 +127,7 @@ void main() {
       expect(rules, contains('function walletAfterOk('));
       expect(rules, contains('function ledgerAfterOk('));
       expect(rules, contains("'lastOpRef'"));
-      expect(journey, contains("'lastOp': ledgerType"));
+      expect(bookings, contains("'lastOp': type"));
       expect(rules, contains("id == request.resource.data.bookingId + '_commission_reserve'"));
       expect(rules, contains("id == request.resource.data.bookingId + '_commission_deduction'"));
       expect(rules, contains("id == request.resource.data.bookingId + '_commission_release'"));
@@ -134,9 +137,9 @@ void main() {
     });
 
     test('zero-commission completion still settles exactly once', () {
-      expect(journey, contains("if (b['commissionState'] != 'reserved')"));
-      expect(journey, contains("ledgerType == 'commission_deduction'"));
-      expect(journey, isNot(contains("status == 'completed' && commission > 0")));
+      expect(bookings, contains("if (to == 'completed' && !reserved)"));
+      expect(bookings, contains("'completed' => 'commission_deduction'"));
+      expect(bookings, isNot(contains('commission > 0')));
     });
 
     test('-Rs.250 reserve floor preserved in rules and logic', () {
@@ -166,8 +169,17 @@ void main() {
     test('deterministic audit required for admin money actions', () {
       expect(rules, contains('function auditAfterOk('));
       expect(adminWallet, contains("'wallet_topup_\$id'"));
-      expect(adminCore, contains("'regfee_\$workerId'"));
-      expect(adminCore, contains("'approveWorker_\$workerId'"));
+      // The fee is no longer charged at approval: only the worker's own
+      // wallet payment writes the regfee_ ledger entry.
+      expect(adminCore, isNot(contains('regfee_')));
+      expect(adminCore, isNot(contains('registrationFeeLedgerId')));
+      expect(registrationFeeLedgerId('w1'), 'regfee_w1');
+      expect(
+          File('lib/core/data/registration_fee_payment.dart')
+              .readAsStringSync(),
+          contains('registrationFeeLedgerId(uid)'));
+      expect(adminCore, contains("action: 'approveWorker'"));
+      expect(rules, contains("['approveWorker']"));
       expect(adminCore, contains('booking_admin_cancel'));
     });
   });

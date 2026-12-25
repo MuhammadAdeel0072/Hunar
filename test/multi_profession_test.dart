@@ -8,8 +8,10 @@ import 'package:hunar_near_me/features/auth/profile_sync.dart';
 void main() {
   test('worker with multiple professions matches each one', () {
     final w = {
+      'status': 'approved',
       'mainTrade': 'Electrician',
       'categories': ['Electrician', 'AC Repair', 'Carpenter'],
+      'approvedTrades': ['Electrician', 'AC Repair', 'Carpenter'],
     };
     expect(workerOffersCategory(w, 'Electrician'), isTrue);
     expect(workerOffersCategory(w, 'AC Repair'), isTrue);

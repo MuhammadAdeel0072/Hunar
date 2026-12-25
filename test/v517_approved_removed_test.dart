@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:hunar_near_me/core/data/bidding_logic.dart';
 import 'package:hunar_near_me/core/data/journey_logic.dart';
+import 'package:hunar_near_me/core/data/lifecycle.dart';
 import 'package:hunar_near_me/core/data/providers.dart';
 import 'package:hunar_near_me/core/data/support_logic.dart';
 import 'package:hunar_near_me/features/admin/admin_ops2.dart';
@@ -37,7 +38,7 @@ void _phoneSize(WidgetTester tester) {
 Widget _adminApp(Widget home) => ProviderScope(
       overrides: [
         adminClaimsProvider
-            .overrideWith((ref) async => {'adminRole': 'superAdmin'}),
+            .overrideWith((ref) async => {'adminRole': 'superAdmin', 'firebase': {'sign_in_second_factor': 'totp'}}),
       ],
       child: MaterialApp(home: home),
     );
@@ -202,14 +203,13 @@ void main() {
         (id: 'req1_w2', data: {'status': 'pending', 'price': 600}),
         (id: 'req1_w3', data: {'status': 'countered', 'price': 650}),
       ];
-      final plan =
-          winnerSelectionPlan(offers: offers, winnerOfferId: 'req1_w1');
-      final after = [
-        for (final o in offers)
-          {'status': plan[o.id] ?? o.data['status']},
-      ];
-      expect(after.where(bidActive), isEmpty,
-          reason: 'accepted offer and the rest leave the pending list');
+      // After selection the others wait on standby; after acceptance
+      // they are not selected. Neither is on the customer's list.
+      for (final status in ['awaiting_professional', 'booked']) {
+        final request = {'status': status, 'selectedOfferId': 'req1_w1'};
+        expect(offers.where((o) => quoteSelectable(o.data, request)), isEmpty,
+            reason: status);
+      }
     });
 
     test('customer offer decline removes only that offer', () {
@@ -313,20 +313,25 @@ void main() {
   group('real-data queues are pending-only (source guards)', () {
     String read(String path) => File(path).readAsStringSync();
 
-    test('admin queues query/filter pending statuses only', () {
+    test('admin queues show pending statuses only by default', () {
       final screens = read('lib/features/admin/admin_screens.dart');
       expect(screens, contains(".where('status', isEqualTo: 'under_review')"));
       expect(screens, contains(".where('status', isEqualTo: 'pending')"));
       expect(screens, contains(".where('status', isEqualTo: 'open')"));
       final ops2 = read('lib/features/admin/admin_ops2.dart');
-      expect(ops2, contains(".where('status', isEqualTo: 'open')"),
-          reason: 'reports must query open reports only');
+      // Reports and disputes load all statuses and filter on screen, so
+      // staff can also open decided ones; both start on Open.
+      expect("String _filter = 'open';".allMatches(ops2).length, 2);
+      expect(ops2,
+          contains("if (_filter != 'all' && m['status'] != _filter)"));
+      expect(ops2,
+          contains("_filter == 'all' || d.data()['status'] == _filter"));
     });
 
     test('customer offers filter pending/countered and booked request', () {
       final journey = read('lib/features/journey/journey_screens.dart');
-      expect(journey, contains("{'pending', 'countered'}"));
-      expect(journey, contains("'booked', 'cancelled', 'completed'"));
+      expect(journey, contains('quoteSelectable(d.data(), request)'));
+      expect(journey, contains("{'open', 'offered', 'action_needed'}"));
     });
 
     test('worker incoming filters decided requests', () {

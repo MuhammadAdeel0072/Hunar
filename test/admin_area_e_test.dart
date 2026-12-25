@@ -77,20 +77,20 @@ void main() {
   });
 
   group('fee verification binding', () {
-    test('rules bind unpaid/rejected -> verified to payment/credit', () {
+    test('rules bind unpaid/rejected -> verified to a fee payment only', () {
       final rules = File('firestore.rules').readAsStringSync();
       expect(rules, contains('function feeVerifiedBound(uid, ref)'));
       expect(rules, contains("in ['unpaid', 'rejected']"));
       expect(rules, contains('feePayments/\$(ref)'));
-      expect(rules, contains('walletFundingRequests/\$(ref)'));
-      expect(rules, contains('walletBeforeAvail(uid) < 0'));
+      // A top-up is not a fee payment (rules-tests/money.test.mjs).
+      expect(rules, isNot(contains('walletFundingRequests/\$(ref)')));
       final core =
           File('lib/features/admin/admin_core.dart').readAsStringSync();
       expect(core, contains("'feeVerifiedRef': paymentId"));
       final wallet =
           File('lib/features/admin/admin_wallet.dart').readAsStringSync();
-      expect(wallet, contains("'feeVerifiedRef': id"));
-      expect(wallet, contains('feeMarkedInTx'));
+      expect(wallet, isNot(contains('feeStatus')));
+      expect(wallet, isNot(contains('feeVerifiedRef')));
     });
 
     test('announcement direct action excludes deleted recipients', () {

@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'trade_approval.dart';
+
 /// Pure customer/worker journey logic (v5.1.8): worker visibility,
 /// request notification eligibility, document shapes that must match
 /// firestore.rules, profile repair and saved-address/favourite
@@ -138,6 +140,8 @@ Map<String, dynamic> approveWorkerFields(
     'feeOverride': fee.needsOverride,
     'feeStatusAtApproval': '${worker['feeStatus'] ?? 'unpaid'}',
     if (approvedBy != null && approvedBy.isNotEmpty) 'approvedBy': approvedBy,
+    // The profile alone gives no trade: each one has its own decision.
+    'approvedTrades': worker['approvedTrades'] ?? const <String>[],
   };
 }
 
@@ -189,6 +193,8 @@ String statusLabel(Object? status) {
     'no_show' => 'No show',
     'done_by_worker' => 'Done by worker',
     'awaiting_acceptance' => 'Awaiting professional acceptance',
+    'awaiting_professional' => 'Awaiting professional',
+    'standby' => 'On standby',
     _ => s
         .replaceAll('_', ' ')
         .split(' ')
@@ -209,35 +215,13 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
   return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 }
 
-/// True when [worker] offers [category]: the multi-category list
-/// (Phase 3, FR-PROF-002 / FR-CAT-004) contains it, or the legacy
-/// single `mainTrade` equals it. Legacy documents written before
-/// `categories[]` existed keep matching through `mainTrade`, and
-/// new documents always store `mainTrade` = first category, so
-/// both checks agree for them.
-bool workerOffersCategory(Map<String, dynamic> worker, String category) {
-  final wanted = category.trim().toLowerCase();
-  if (wanted.isEmpty) return false;
-  bool matches(Object? v) => '$v'.trim().toLowerCase() == wanted;
-  if (matches(worker['mainTrade'])) return true;
-  final categories = worker['categories'];
-  return categories is List && categories.any(matches);
-}
+/// True when [worker] is approved for [category] and has not switched it
+/// off. Choosing a trade in the profile gives no right to work in it.
+bool workerOffersCategory(Map<String, dynamic> worker, String category) =>
+    worksInTrade(worker, category);
 
-/// True when the stored category spelling differs from the request
-/// category only by case/spaces. Firestore rules compare category
-/// strings exactly, so the client repairs the worker's stored
-/// spelling to the request's before offering (own-profile update).
-bool workerCategorySpellingDiffers(
-    Map<String, dynamic> worker, String category) {
-  if (!workerOffersCategory(worker, category)) return false;
-  if (worker['mainTrade'] == category) return false;
-  final categories = worker['categories'];
-  return !(categories is List && categories.contains(category));
-}
-
-/// Workers a new request is shown to: approved + available, matching
-/// category (or the one targeted worker), inside their service radius
+/// Workers a new request is shown to: approved + available, approved for
+/// the trade (also when asked by name), inside their service radius
 /// when both points are known. A worker with no base point yet is
 /// still notified (their area label matched the trade search), so a
 /// missing map pin never silently hides a real worker. The customer
@@ -257,17 +241,20 @@ List<String> eligibleNotifiedWorkerIds({
     if (out.length >= cap) break;
     if (w.id == customerId) continue;
     if (!workerVisibleToCustomers(w.data)) continue;
-    if (targetWorkerId != null && targetWorkerId.isNotEmpty) {
-      if (w.id != targetWorkerId) continue;
-    } else if (!workerOffersCategory(w.data, category)) {
+    if (targetWorkerId != null &&
+        targetWorkerId.isNotEmpty &&
+        w.id != targetWorkerId) {
       continue;
     }
+    if (!workerOffersCategory(w.data, category)) continue;
     final base = w.data['base'];
     final baseLat = base is Map ? (base['lat'] as num?)?.toDouble() : null;
     final baseLng = base is Map ? (base['lng'] as num?)?.toDouble() : null;
     if (lat != null && lng != null && baseLat != null && baseLng != null) {
       final radius = (w.data['radiusKm'] as num?)?.toDouble() ?? 10;
-      if (haversineKm(lat, lng, baseLat, baseLng) > radius) continue;
+      // The public base point is rounded, so 1 km is added: nobody
+      // whose area covers the job is left out (FR-CUS-006).
+      if (haversineKm(lat, lng, baseLat, baseLng) > radius + 1) continue;
     }
     out.add(w.id);
   }
@@ -286,7 +273,7 @@ Map<String, dynamic> requestDocShape({
   required String description,
   required Object location,
   required Object geo,
-  required int proposedPrice,
+  required int? proposedPrice,
   required List<String> notifiedWorkerIds,
   String? targetWorkerId,
   Object? scheduledAt,
@@ -323,9 +310,11 @@ Map<String, dynamic> offerDocShape({
   int? etaMinutes,
   String message = '',
   required Object createdAt,
+  int round = 1,
 }) =>
     {
       'requestId': requestId,
+      'round': round,
       'workerId': workerId,
       'workerName': workerName,
       'category': category,
@@ -353,6 +342,7 @@ Map<String, dynamic> bookingDocShape({
   Object? scheduledAt,
   int? commissionPaisa,
   int? commissionBps,
+  int attempt = 1,
 }) =>
     {
       'requestId': requestId,
@@ -364,6 +354,7 @@ Map<String, dynamic> bookingDocShape({
       if (offerId != null) 'offerId': offerId,
       'scheduledAt': scheduledAt,
       'status': 'awaiting_acceptance',
+      'attempt': attempt,
       // Commission stamped at booking creation from
       // settings/system (rules recompute the formula, so a
       // modified client cannot plant zero/negative commission).
@@ -376,11 +367,10 @@ Map<String, dynamic> bookingDocShape({
       'createdAt': createdAt,
     };
 
-/// Owner rule: worker sees the exact customer address BEFORE accepting
-/// (new-request / bid view and awaiting_acceptance booking) and after
-/// acceptance. Declined/cancelled bookings hide it again.
+/// The professional sees the exact address once the booking is
+/// confirmed (FR-SYS-009, FR-SYS-010). firestore.rules refuse it before
+/// that, after a cancellation, and 7 days after completion.
 bool bookingAddressVisible(Object? status) => const {
-      'awaiting_acceptance',
       'booked',
       'on_the_way',
       'in_progress',
@@ -389,14 +379,15 @@ bool bookingAddressVisible(Object? status) => const {
       'disputed',
     }.contains(status);
 
-/// Address lives on the request's location map (booking docs never
-/// copied it); legacy booking fields win when present.
+/// The address of a job: from its private record ([place]), or from the
+/// request or booking itself for jobs made by older app versions.
 ({String address, String area, String landmark}) bookingAddressOf({
   Map<String, dynamic>? booking,
   Map<String, dynamic>? request,
+  Map<String, dynamic>? place,
 }) {
   String pick(Object? v) => v is String ? v.trim() : '';
-  final loc = request?['location'];
+  final loc = place ?? request?['location'];
   final locMap = loc is Map ? loc.cast<String, dynamic>() : const {};
   var address = pick(booking?['address']);
   if (address.isEmpty) address = pick(locMap['address']);
@@ -415,6 +406,7 @@ const notificationTypes = [
   'offer_accepted',
   'offer_declined',
   'offer_withdrawn',
+  'request_updated',
   'booking_update',
   'announcement',
   'chat_message',

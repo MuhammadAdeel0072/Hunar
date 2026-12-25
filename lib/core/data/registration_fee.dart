@@ -12,22 +12,39 @@ library;
 /// the approval transaction checks this document first.
 String registrationFeeLedgerId(String workerId) => 'regfee_$workerId';
 
-/// Fee in paisa from settings/fees.registrationFee (PKR, default
-/// 500, matching the existing fee settings screen).
+/// True only when `settings/fees.registrationFeeEnabled` is exactly true and
+/// the amount is valid. A missing or invalid setting means no fee, and no
+/// amount is assumed (FR-ADM-018). Same test as feeSettingOk() in the rules.
+bool registrationFeeEnabled(Map<String, dynamic>? settings) {
+  final paisa = registrationFeePaisa(settings);
+  return settings?['registrationFeeEnabled'] == true &&
+      paisa > 0 &&
+      paisa <= 10000000;
+}
+
+/// Amount in paisa from settings/fees.registrationFee (PKR); 0 when it is
+/// missing or not a number. Matches feeSettingPaisa() in the rules exactly:
+/// int(registrationFee * 100).
 int registrationFeePaisa(Map<String, dynamic>? settings) {
-  // Tolerate a legacy float/string setting instead of throwing a
-  // cast error that surfaces as a bare payment failure.
   final raw = settings?['registrationFee'];
-  final num value = raw is num
-      ? raw
-      : raw is String
-          ? (num.tryParse(raw.trim()) ?? 500)
-          : 500;
-  // Match rules feeSettingPaisa() exactly: int(registrationFee * 100).
-  // Truncating PKR first made a fractional setting (500.50) charge
-  // a different amount than rules bound, denying the payment.
-  final paisa = (value * 100).toInt();
+  if (raw is! num || !raw.isFinite) return 0;
+  final paisa = (raw * 100).toInt();
   return paisa < 0 ? 0 : paisa;
+}
+
+/// Why the amount typed in Fee settings cannot be saved, or null.
+String? registrationFeeInputError(String text, {required bool enabled}) {
+  final value = text.trim();
+  if (value.isEmpty) {
+    return enabled ? 'Enter the fee amount before you switch it on.' : null;
+  }
+  final fee = int.tryParse(value);
+  if (fee == null || fee < 0 || fee > 100000) {
+    return 'Enter a whole amount from 0 to 100000.';
+  }
+  if (enabled && fee == 0)
+    return 'Enter an amount above 0, or switch the fee off.';
+  return null;
 }
 
 /// Charge only when the fee is required, not already verified and
@@ -44,35 +61,36 @@ int availableAfterRegistrationFee(
         {required int availablePaisa, required int feePaisa}) =>
     availablePaisa - feePaisa;
 
-/// Result of a top-up against a possibly negative balance.
+/// Result of a top-up against a possibly negative balance. A negative
+/// balance comes from commission, so clearing it never pays the
+/// registration fee.
 class TopUpResult {
   const TopUpResult({
     required this.availablePaisa,
     required this.feeCoveredPaisa,
-    required this.feeFullyCovered,
   });
 
   /// Spendable remainder shown in the worker wallet.
   final int availablePaisa;
 
-  /// Part of this deposit consumed by the outstanding fee.
+  /// Part of this deposit that covered the negative balance.
   final int feeCoveredPaisa;
-
-  /// True when this deposit cleared the whole outstanding fee.
-  final bool feeFullyCovered;
 }
 
 TopUpResult applyTopUp(
     {required int availablePaisa, required int amountPaisa}) {
   final outstanding = availablePaisa < 0 ? -availablePaisa : 0;
-  final covered = amountPaisa < outstanding ? amountPaisa : outstanding;
-  final next = availablePaisa + amountPaisa;
   return TopUpResult(
-    availablePaisa: next,
-    feeCoveredPaisa: covered,
-    feeFullyCovered: outstanding > 0 && next >= 0,
+    availablePaisa: availablePaisa + amountPaisa,
+    feeCoveredPaisa: amountPaisa < outstanding ? amountPaisa : outstanding,
   );
 }
+
+/// True when another professional already sent this transfer reference. A
+/// warning only: two banks can issue the same reference.
+bool referenceUsedByAnother(
+        Iterable<Map<String, dynamic>> requests, Object? workerId) =>
+    requests.any((r) => r['workerId'] != workerId);
 
 /// Outstanding registration fee still owed, from the balance.
 int outstandingFeePaisa(int availablePaisa) =>

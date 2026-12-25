@@ -67,6 +67,41 @@ void main() {
   test('rules allow owner reserve to -250, no self-credit', () {
     final rules = File('firestore.rules').readAsStringSync();
     expect(rules, contains('availablePaisa >= -25000'));
-    expect(rules, contains('availBefore() >= feeSettingPaisa()'));
+    // A fee debit must equal the configured fee: the wallet may only go
+    // down, by the ledger amount, and the ledger amount is the setting.
+    expect(rules,
+        contains('availBefore() > request.resource.data.availablePaisa'));
+    expect(rules,
+        contains('request.resource.data.amountPaisa == feeSettingPaisa()'));
+  });
+
+  // The balance check is written twice, so the emulator tests in
+  // rules-tests/ stay green while either copy remains. This guards each.
+  test('rules: wallet balance must cover the registration fee, in both places',
+      () {
+    // Comments removed and spacing collapsed, so a commented-out check
+    // does not count and reformatting does not matter.
+    final rules = File('firestore.rules')
+        .readAsLinesSync()
+        .map((l) => l.replaceFirst(RegExp(r'//.*'), ''))
+        .join(' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    String ruleWith(String marker) => rules
+        .split(RegExp(r'(?=\ballow )'))
+        .singleWhere((r) => r.startsWith('allow ') && r.contains(marker));
+
+    final ledger = ruleWith("request.resource.data.type == 'registration_fee'");
+    expect(
+        ledger,
+        contains('&& walletBeforeAvail(request.resource.data.workerId)'
+            ' >= request.resource.data.amountPaisa &&'));
+
+    final worker = ruleWith(
+        ".hasOnly(['feeStatus', 'feeVerifiedRef', 'feePaidAt', 'updatedAt'])");
+    expect(
+        worker,
+        contains('&& walletBeforeAvail(uid) >= getAfter(/databases/\$(db)'
+            '/documents/walletTransactions/\$(\'regfee_\' + uid))'
+            '.data.amountPaisa &&'));
   });
 }

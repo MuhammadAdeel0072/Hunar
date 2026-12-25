@@ -31,5 +31,25 @@ const bool kAdminBuild =
 @Deprecated('Prototype gallery removed from routing; always false')
 const bool kShowGallery = false;
 
+/// Where money decisions run: `rules` (default, free plan) or `functions`
+/// (needs the reviewed Cloud Functions). See server_operations.dart.
+const String kCriticalBackend =
+    String.fromEnvironment('CRITICAL_BACKEND', defaultValue: 'rules');
+
+/// Connects a development web build to the local Firebase emulators.
+const bool kUseEmulators =
+    bool.fromEnvironment('USE_EMULATORS', defaultValue: false);
+
+/// Why this build may not use the emulators, or null when it may. Phones
+/// always start with the live project from google-services.json, so only a
+/// web build can be sure to stay on the demo project.
+String? emulatorProblem(
+    {required bool useEmulators, required bool release, required bool web}) {
+  if (!useEmulators) return null;
+  if (release) return 'USE_EMULATORS is not allowed in a release build.';
+  if (!web) return 'USE_EMULATORS works in a web build only.';
+  return null;
+}
+
 /// Launcher / app-bar label for this build.
 String get appLabel => 'Hunar';

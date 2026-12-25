@@ -573,6 +573,7 @@ void main() {
         (tester) async {
       _phoneSize(tester);
       final h = Harness();
+      h.gateway.verified = true;
       h.store.user = {
         'name': 'Test Customer',
         'roles': ['customer'],
@@ -617,7 +618,40 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('verify screen from profile: skip leaves, no overflow',
+    testWidgets('login with an unverified e-mail goes to verification',
+        (tester) async {
+      _phoneSize(tester);
+      final h = Harness();
+      h.store.user = {
+        'name': 'Test Customer',
+        'roles': ['customer'],
+        'status': 'active',
+        'createdAt': '2026-12-13',
+      };
+      final router = GoRouter(routes: [
+        GoRoute(path: '/', builder: (_, __) => const LoginScreen()),
+        GoRoute(
+            path: '/verify-email',
+            builder: (_, __) => const Scaffold(body: Text('verify-step'))),
+        GoRoute(
+            path: '/home',
+            builder: (_, __) => const Scaffold(body: Text('home-step'))),
+      ]);
+      await tester
+          .pumpWidget(h.scope(MaterialApp.router(routerConfig: router)));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'user@example.com');
+      await tester.enterText(fields.at(1), 'secret123');
+      await tester.ensureVisible(find.text('Login'));
+      await tester.tap(find.text('Login'));
+      await tester.pumpAndSettle();
+      expect(find.text('verify-step'), findsOneWidget);
+      expect(find.text('home-step'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('verify screen: Verify later signs out to login, no overflow',
         (tester) async {
       _phoneSize(tester);
       final h = Harness();
@@ -631,17 +665,22 @@ void main() {
         GoRoute(
             path: '/profile',
             builder: (_, __) => const Scaffold(body: Text('profile-step'))),
+        GoRoute(
+            path: '/login',
+            builder: (_, __) => const Scaffold(body: Text('login-step'))),
       ]);
       await tester
           .pumpWidget(h.scope(MaterialApp.router(routerConfig: router)));
       await tester.pumpAndSettle();
       expect(find.text('us•••@example.com'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.textContaining('Later'));
+      await tester.ensureVisible(find.textContaining('Verify later'));
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('Later'));
+      await tester.tap(find.textContaining('Verify later'));
       await tester.pumpAndSettle();
-      expect(find.text('profile-step'), findsOneWidget);
+      expect(find.text('login-step'), findsOneWidget);
+      expect(find.text('profile-step'), findsNothing);
+      expect(h.gateway.calls, contains('signOut'));
     });
 
     testWidgets('add mobile links number after SMS code', (tester) async {

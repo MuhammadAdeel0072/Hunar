@@ -87,7 +87,7 @@ void main() {
     await tester.pumpWidget(const ProviderScope(
         child: MaterialApp(home: SignupScreen(role: 'worker'))));
     await tester.pumpAndSettle();
-    expect(find.text('Select Your Main Profession'), findsOneWidget);
+    expect(find.text('Select Your Professions'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

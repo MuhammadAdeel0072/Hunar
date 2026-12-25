@@ -60,6 +60,10 @@ String mapAuthError(String? code, [String? message]) {
         'on the Firebase project, so no code was sent. Please contact support.';
   }
   switch (code) {
+    // An account with an authenticator can only finish in Admin login.
+    case 'second-factor-required':
+    case 'multi-factor-auth-required':
+      return 'This is an administrator account. Use Admin login.';
     case 'invalid-phone-number':
     case 'missing-phone-number':
       return 'This mobile number is not valid. Check it and try again.';

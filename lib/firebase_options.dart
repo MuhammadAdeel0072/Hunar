@@ -12,5 +12,14 @@ const FirebaseOptions webFirebaseOptions = FirebaseOptions(
   appId: '1:666902856505:web:2a6e4a33a0172eb46fdee8',
 );
 
+/// A `demo-` project exists only inside the emulators, so nothing started
+/// with these options can reach live data.
+const FirebaseOptions emulatorFirebaseOptions = FirebaseOptions(
+  apiKey: 'demo',
+  projectId: 'demo-hunar',
+  messagingSenderId: '0',
+  appId: '1:0:web:0',
+);
+
 FirebaseOptions? get platformFirebaseOptions =>
     kIsWeb ? webFirebaseOptions : null;

@@ -38,7 +38,8 @@ bool bookingTransitionAllowed({
     // the Spark pilot; no payment is collected here.
     ('awaiting_acceptance', 'booked') => isWorker,
     ('awaiting_acceptance', 'declined') => isWorker,
-    ('awaiting_acceptance', 'cancelled') => true,
+    // Withdrawing the selection; the professional declines instead.
+    ('awaiting_acceptance', 'cancelled') => isCustomer,
     // Progress is professional-only (FR-BOOK-005); the customer can
     // never force progress or completion.
     ('booked', 'on_the_way') => isWorker,

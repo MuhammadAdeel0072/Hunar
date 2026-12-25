@@ -43,9 +43,12 @@ before any launch claim.
 
 `ADMIN_BUILD` defaults to **false** (fail-closed): forgetting
 the define produces a public build, never an admin build.
-Admin access itself is email/password plus Firebase custom
-claims (`adminRole`/`adminModules`); there is no TOTP and no
-admin self-registration. Never share the Admin APK.
+Admin access itself is email/password, a code from an
+authenticator app (TOTP) and Firebase custom claims
+(`adminRole`/`adminModules`), given only with
+`scripts/r1/admin_roles.mjs`; there is no admin
+self-registration. Never share the Admin APK. The order of an R1
+release is in `scripts/r1/README.md`.
 
 Web (public only): `flutter build web --release
 --dart-define=ADMIN_BUILD=false --base-href /Hunar/`
@@ -71,19 +74,24 @@ node scripts/seed_firestore.mjs
 ## CI and release
 
 GitHub Actions (`.github/workflows/`), all pinned to Flutter
-3.50.1, all gated on `flutter analyze` (errors fatal;
-infos/warnings reported) **and** `flutter test` before any
-deploy/build job runs:
+3.50.1. Pages and APK builds start only after every `ci.yml`
+check passes:
 
-- `ci.yml` — analyze + test on push/PR.
-- `pages.yml` — gate, then build web with `ADMIN_BUILD=false`
-  and deploy GitHub Pages.
-- `build-apk.yml` — gate, then build the public APK and publish
-  `hunar.apk` to the GitHub Release tagged `latest`.
+- `ci.yml` — runs on every pull request, and is called by the two
+  workflows below. It runs `flutter analyze` (errors and warnings
+  fatal; infos reported), `flutter test`, and the Firestore rules
+  tests in the emulator.
+- `pages.yml` — on push to `main`: checks, then build web with
+  `ADMIN_BUILD=true` and deploy GitHub Pages.
+- `build-apk.yml` — **manual only** until a release signing key and
+  release process exist: checks, then build the public-flavour APK.
+  It is published as `hunar.apk` to the GitHub Release tagged
+  `latest` only when it is release-signed. Without the signing
+  secrets the debug-signed APK is kept for 7 days as a test
+  artifact of the run and is not released.
 
-Known gate blockers today: golden-test drift. Goldens must be
-regenerated on the pinned SDK and visually reviewed; do not
-blindly `--update-goldens`.
+Golden images are generated on Linux with the pinned SDK and must
+be visually reviewed; do not blindly `--update-goldens`.
 
 `pubspec.lock` note: the lockfile may drift from `pubspec.yaml`
 (it was generated on a newer SDK than some checkouts). CI runs
@@ -110,10 +118,9 @@ committed and none must be invented.
 
 ## Rules tests
 
-Firestore rules have an emulator test scaffold in
-`rules-tests/` (see its README). It needs Java + firebase-tools;
-it is **not** run in CI yet and must not be claimed as passing
-until actually run.
+Firestore rules have emulator tests in `rules-tests/` (see its
+README). CI runs them on every pull request. They cover only part
+of the rules so far.
 
 ## Legacy directories (report-only)
 

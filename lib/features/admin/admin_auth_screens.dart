@@ -12,14 +12,20 @@ import 'admin_core.dart';
 /// Admin sign-in flow (private Admin build only):
 ///
 /// AdminLoginScreen → (no admin claim) access denied
-///                  → (admin claim) dashboard
+///                  → (admin claim, no authenticator) set it up
+///                  → (admin claim and authenticator code) dashboard
 ///
-/// Owner-approved 2026-12-15: Admin authentication is Firebase
-/// e-mail/password plus custom claims (`adminRole`/`adminModules`)
-/// only. There is no authenticator-code step, so sign-in works on
-/// Firebase Spark without deployed Cloud Functions. Admin claims
-/// are provisioned only by the owner with the Firebase Admin SDK;
-/// the app never grants Admin privileges itself.
+/// FR-ADM-001: e-mail and password, a code from an authenticator app,
+/// and custom claims (`adminRole`/`adminModules`). The owner can exempt
+/// one account with the `adminPasswordOnly` claim until OD-27 is
+/// decided. Claims are given only with scripts/r1/admin_roles.mjs; the
+/// app never grants Admin privileges itself.
+
+/// The new key of an authenticator, shown once during setup.
+typedef SecondFactorSetup = ({
+  String secretKey,
+  Future<void> Function() openInApp
+});
 
 /// Seam so tests can drive the flow with a fake (no Firebase).
 abstract class AdminAuthGateway {
@@ -27,6 +33,12 @@ abstract class AdminAuthGateway {
   Future<Map<String, dynamic>?> signIn(String email, String password);
 
   Future<Map<String, dynamic>?> refreshClaims();
+
+  /// Makes a new authenticator key for the signed-in account.
+  Future<SecondFactorSetup> startSecondFactor();
+
+  /// Turns it on with a first [code] and returns the fresh claims.
+  Future<Map<String, dynamic>?> finishSecondFactor(String code);
 
   /// Reauthenticates with [currentPassword], then updates the
   /// signed-in Admin account password via Firebase Auth.
@@ -36,11 +48,52 @@ abstract class AdminAuthGateway {
 }
 
 class FirebaseAdminAuthGateway implements AdminAuthGateway {
+  FirebaseAdminAuthGateway(this.askCode);
+
+  /// Asks for the authenticator code; null when the person cancels.
+  final Future<String?> Function(String? error) askCode;
+  TotpSecret? _secret;
+
+  static FirebaseAuthException _cancelled() => FirebaseAuthException(
+      code: 'code-needed',
+      message: 'The authenticator code is needed to continue.');
+
   @override
   Future<Map<String, dynamic>?> signIn(String email, String password) async {
-    final cred = await FirebaseAuth.instance
-        .signInWithEmailAndPassword(email: email.trim(), password: password);
+    final cred = await withAuthenticatorCode(
+        () => FirebaseAuth.instance.signInWithEmailAndPassword(
+            email: email.trim(), password: password),
+        askCode);
+    if (cred == null) throw _cancelled();
     return await cred.user?.getIdTokenResult(true).then((t) => t.claims);
+  }
+
+  @override
+  Future<SecondFactorSetup> startSecondFactor() async {
+    final user = FirebaseAuth.instance.currentUser!;
+    if (!user.emailVerified) {
+      await user.sendEmailVerification();
+      throw FirebaseAuthException(
+          code: 'unverified-email',
+          message: 'Confirm your e-mail first: open the link we just sent, '
+              'then sign in again.');
+    }
+    final secret = _secret = await TotpMultiFactorGenerator.generateSecret(
+        await user.multiFactor.getSession());
+    return (
+      secretKey: secret.secretKey,
+      openInApp: () async => secret.openInOtpApp(await secret
+          .generateQrCodeUrl(accountName: user.email, issuer: 'Hunar Admin')),
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>?> finishSecondFactor(String code) async {
+    await FirebaseAuth.instance.currentUser!.multiFactor.enroll(
+        await TotpMultiFactorGenerator.getAssertionForEnrollment(
+            _secret!, code),
+        displayName: 'Authenticator app');
+    return refreshClaims();
   }
 
   @override
@@ -61,8 +114,11 @@ class FirebaseAdminAuthGateway implements AdminAuthGateway {
           code: 'user-not-found',
           message: 'Your Admin session has expired. Sign in again.');
     }
-    await user.reauthenticateWithCredential(
-        EmailAuthProvider.credential(email: email, password: currentPassword));
+    final confirmed = await withAuthenticatorCode(
+        () => user.reauthenticateWithCredential(EmailAuthProvider.credential(
+            email: email, password: currentPassword)),
+        askCode);
+    if (confirmed == null) throw _cancelled();
     await user.updatePassword(newPassword);
   }
 
@@ -80,6 +136,11 @@ String plainAdminAuthError(Object e) {
       case 'wrong-password':
       case 'invalid-credential':
         return 'Wrong admin email or password.';
+      case 'invalid-verification-code':
+        return 'That code is not right. Use the newest one.';
+      case 'operation-not-allowed':
+        return 'Authenticator codes are not turned on for this project yet. '
+            'The owner must turn them on in the Firebase console.';
       case 'user-disabled':
         return 'This account has been disabled.';
       case 'weak-password':
@@ -184,7 +245,7 @@ class AdminLoginScreen extends ConsumerStatefulWidget {
   ConsumerState<AdminLoginScreen> createState() => _AdminLoginState();
 }
 
-enum _LoginStep { form, denied }
+enum _LoginStep { form, setUp, denied }
 
 class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
   final _email = TextEditingController();
@@ -192,8 +253,43 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
   bool _busy = false;
   String? _error;
   _LoginStep _step = _LoginStep.form;
+  SecondFactorSetup? _setup;
+  final _code = TextEditingController();
 
-  AdminAuthGateway get _gw => widget.gateway ?? FirebaseAdminAuthGateway();
+  /// Turns the authenticator on. If this session does not carry it yet,
+  /// one new sign-in with a code finishes the job.
+  Future<void> _turnOn() async {
+    if (!RegExp(r'^\d{6}$').hasMatch(_code.text.trim())) {
+      setState(() => _error = 'Enter the 6-digit code from the app.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final claims = await _gw.finishSecondFactor(_code.text.trim());
+      ref.invalidate(adminClaimsProvider);
+      if (!mounted) return;
+      if (hasSecondFactor(claims)) return await _afterClaim();
+      await _gw.signOut();
+      if (mounted) {
+        setState(() {
+          _step = _LoginStep.form;
+          _password.clear();
+          _error = 'The authenticator is on. Sign in once more with a code.';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = plainAdminAuthError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  late final AdminAuthGateway _gw = widget.gateway ??
+      FirebaseAdminAuthGateway((error) async =>
+          mounted ? await askAuthenticatorCode(context, error: error) : null);
 
   Future<void> _login() async {
     final email = _email.text.trim();
@@ -214,6 +310,16 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
         setState(() => _step = _LoginStep.denied);
         return;
       }
+      if (!hasSecondFactor(claims)) {
+        final setup = await _gw.startSecondFactor();
+        if (mounted) {
+          setState(() {
+            _setup = setup;
+            _step = _LoginStep.setUp;
+          });
+        }
+        return;
+      }
       await _afterClaim();
     } catch (e) {
       if (mounted) setState(() => _error = plainAdminAuthError(e));
@@ -224,7 +330,7 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
 
   Future<void> _afterClaim() async {
     AdminSession.markUnlocked();
-    await auditAdmin('admin_mode_open');
+    await auditAdminOpened();
     if (mounted) context.go('/admin');
   }
 
@@ -277,6 +383,52 @@ class _AdminLoginState extends ConsumerState<AdminLoginScreen> {
               TextButton(
                   onPressed: () => context.push('/forgot-password'),
                   child: const Text('Forgot password?')),
+            ] else if (_step == _LoginStep.setUp) ...[
+              _adminAuthHeader('Set up your authenticator',
+                  'Admin accounts need a code from an app such as Google Authenticator at every sign-in.'),
+              const Text('1. Add this key in your authenticator app:'),
+              const SizedBox(height: 8),
+              SelectableText(_setup!.secretKey,
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              OutlineButtonX(
+                  label: 'Open authenticator app',
+                  icon: Icons.open_in_new,
+                  onPressed: () async {
+                    try {
+                      await _setup!.openInApp();
+                    } catch (_) {
+                      if (context.mounted) {
+                        adminSnack(context,
+                            'No authenticator app was found. Add the key by hand.');
+                      }
+                    }
+                  }),
+              const SizedBox(height: 16),
+              const Text('2. Enter the code it shows:'),
+              const SizedBox(height: 8),
+              TextField(
+                  key: const ValueKey('authenticator-code'),
+                  controller: _code,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  decoration: const InputDecoration(
+                      labelText: '6-digit code', counterText: '')),
+              const SizedBox(height: 8),
+              const Text(
+                  'Keep the key somewhere safe. Without it or the app, only '
+                  'the owner can restore your access.',
+                  style: TextStyle(color: AppColors.textSecondary)),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: const TextStyle(color: AppColors.danger)),
+              ],
+              const SizedBox(height: 18),
+              PrimaryButton(
+                  label: 'Turn on',
+                  loading: _busy,
+                  onPressed: _busy ? null : _turnOn),
             ] else if (_step == _LoginStep.denied) ...[
               _adminAuthHeader('No Admin access',
                   'This account has no admin role, so the dashboard will not open.'),
@@ -323,7 +475,9 @@ class _AdminChangePasswordState
   String? _error;
   String? _success;
 
-  AdminAuthGateway get _gw => widget.gateway ?? FirebaseAdminAuthGateway();
+  late final AdminAuthGateway _gw = widget.gateway ??
+      FirebaseAdminAuthGateway((error) async =>
+          mounted ? await askAuthenticatorCode(context, error: error) : null);
 
   @override
   void dispose() {

@@ -59,19 +59,19 @@ void main() {
 
     test('new request screen uses category options and saves the pick', () {
       final src =
-          File('lib/features/request/request_screens.dart').readAsStringSync();
+          File('lib/features/request/request_form_screens.dart').readAsStringSync();
       expect(src, contains('categorySubOptionsProvider'));
-      expect(src, contains('resolveRequestOptions(cat, liveOptions[key]'));
-      expect(src, contains('effectiveRequestOptionFrom(subs, _sub)'));
-      expect(src, contains('subService: sub'));
+      expect(src, contains('resolveRequestOptions(category, live[key]'));
+      expect(src, contains("services.contains(_service) ? _service : ''"));
+      expect(src, contains('subService: service'));
       expect(src, isNot(contains("static const _subs")));
     });
 
     test('what do you need is a single dropdown, not option chips', () {
       final src =
-          File('lib/features/request/request_screens.dart').readAsStringSync();
+          File('lib/features/request/request_form_screens.dart').readAsStringSync();
       expect(src, contains('DropdownButtonFormField<String>'));
-      expect(src, contains("ValueKey('what-do-you-need-\$cat-"));
+      expect(src, contains("ValueKey('what-do-you-need-\$category-"));
       expect(src, contains('DropdownMenuItem(value: s, child: Text(s))'));
       expect(src, isNot(contains('SelectChip(')));
     });

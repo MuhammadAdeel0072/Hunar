@@ -36,7 +36,9 @@ void main() {
     String read(String p) => File(p).readAsStringSync();
     final journey = read('lib/features/journey/journey_screens.dart');
     final worker = read('lib/features/worker/worker_screens.dart');
-    final request = read('lib/features/request/request_screens.dart');
+    final request = read('lib/features/request/request_screens.dart') +
+        read('lib/features/request/request_recovery.dart');
+    final bookings = read('lib/core/data/booking_repository.dart');
     final chat = read('lib/features/chat/chat_screens.dart');
     final adminWallet = read('lib/features/admin/admin_wallet.dart');
     final adminCore = read('lib/features/admin/admin_core.dart');
@@ -46,10 +48,13 @@ void main() {
     // Customer accepts offer -> worker; counter -> worker;
     // decline -> worker; dispute -> worker; review -> worker;
     // booking lifecycle -> other party.
-    expect(journey, contains("type: 'offer_accepted'"));
+    expect(bookings, contains("type: 'offer_accepted'"));
+    // Not selected and changed requests -> quoting professionals.
+    expect(bookings, contains("title: 'Another professional was selected'"));
+    expect(bookings, contains("type: 'request_updated'"));
     expect(journey, contains("type: 'offer_countered'"));
     expect(journey, contains("type: 'offer_declined'"));
-    expect(journey, contains("title: 'Dispute raised on your booking'"));
+    expect(journey, contains("'Dispute raised on your booking'"));
     expect(journey, contains('star review'));
     expect(journey, contains("type: 'booking_update'"));
     // Worker bid/edit -> customer; withdraw -> customer.
