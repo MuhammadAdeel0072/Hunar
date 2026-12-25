@@ -1,0 +1,70 @@
+name: CI
+# The test gate. It runs on every pull request, and pages.yml and
+# build-apk.yml call it so nothing is published unless it passes.
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  flutter:
+    name: Flutter analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+      - run: flutter pub get
+      # Errors and warnings fail the job. Infos are only reported.
+      - run: flutter analyze --no-fatal-infos
+      # Old difference images are tracked in the repository; clear them so
+      # the artifact below holds only this run's.
+      - run: rm -rf test/failures
+      - run: flutter test
+      - name: Keep golden differences for review
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures
+          path: test/failures/
+          if-no-files-found: ignore
+          retention-days: 7
+  rules:
+    name: Firestore rules tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: rules-tests
+      - run: npm test
+        working-directory: rules-tests
+  functions:
+    name: Cloud Functions and data tools tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: functions
+      # Emulator only: the demo- project does not exist outside it.
+      - run: npm run test:emulator
+        working-directory: functions

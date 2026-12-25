@@ -3,9 +3,9 @@
 Spark pilot scope; not production-ready.
 
 - No trusted server on Spark: Safepay crediting, push sending, scheduled expiry, tamper-proof audit, server rate limits unavailable/fail-closed or lazy.
-- CNIC/identity verification, private media uploads, live tracking deferred (private storage). Chat media/profile/portfolio are capped base64 inside Firestore (650 KB raw, 900k-char rules cap); delete-for-everyone clears the media fields, but there is no server-side retention/erasure job, and deleted-for-me copies remain in the document for the other participant.
-- Firestore rules cannot hide exact-location fields on readable documents; public/private split deferred.
-- Admin login is e-mail/password + custom claims only (owner decision 2026-12-15); claims assignment/password reset remain owner-local.
+- Identity is checked in person; the app stores only the result, never CNIC images or numbers (OD-29). Private media uploads and live tracking deferred (private storage). Chat media/profile/portfolio are capped base64 inside Firestore (650 KB raw, 900k-char rules cap); delete-for-everyone clears the media fields, but there is no server-side retention/erasure job, and deleted-for-me copies remain in the document for the other participant.
+- Exact request addresses and base points are private documents. Records from older versions stay as they were until `scripts/r1/migrate.mjs` is applied.
+- Admin login needs an authenticator code (SRS 2.0, FR-ADM-001). This replaces the password-only decision of 2026-12-15; the owner can exempt an account with the `adminPasswordOnly` claim until OD-27 is decided. TOTP must be turned on in the Firebase project. Claims are given only with `scripts/r1/admin_roles.mjs`.
 - App Check enforcement OFF; web reCAPTCHA + iOS APNs not configured.
 - Android release debug-signed until the owner provides an upload keystore (CI fails closed when signing secrets are configured but incomplete); no Play Store build. iOS: usage strings present, but no Podfile/APNs/macOS build verification.
 - Latest Firestore rules not published by the owner yet; several Stage 2-4 client paths (rating aggregate, reviewed-flag binding, deterministic chat ids) require the new rules to be published together with the new build. Rules emulator tests exist as a scaffold in `rules-tests/` but have not been run (no Java/firebase-tools in the VM).

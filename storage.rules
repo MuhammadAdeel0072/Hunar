@@ -42,7 +42,10 @@ service firebase.storage {
     function isSuper() {
       return signedIn()
         && 'adminRole' in request.auth.token
-        && request.auth.token.adminRole == 'superAdmin';
+        && request.auth.token.adminRole == 'superAdmin'
+        // A password alone is not enough, as in firestore.rules.
+        && ('sign_in_second_factor' in request.auth.token.firebase
+            || request.auth.token.get('adminPasswordOnly', false) == true);
     }
 
     // Chat media: closed (see header). Media travels inside

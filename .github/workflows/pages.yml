@@ -5,27 +5,36 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
+  # flutter analyze, flutter test and the rules tests must pass first.
+  checks:
+    uses: ./.github/workflows/ci.yml
   build:
+    needs: checks
+    permissions:
+      contents: read
+      pages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.50.1
       - run: flutter pub get
-      - run: flutter build web --release --base-href /Hunar/
+      - run: flutter build web --release --dart-define=ADMIN_BUILD=true --base-href /Hunar/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
   deploy:
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
